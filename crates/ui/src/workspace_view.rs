@@ -5,7 +5,9 @@ pub(crate) mod session;
 use session::Desktop;
 mod editor;
 mod execution;
+mod language;
 mod layout;
+use language::tr;
 mod migration;
 mod panels;
 mod responses;
@@ -450,6 +452,68 @@ impl InsomniaAppView {
             });
         })
         .detach()
+    }
+    fn move_folder(&mut self, id: Uuid, parent: Option<Uuid>, w: &mut Window, cx: &mut Cx) {
+        if parent == Some(id) {
+            return;
+        }
+        fn take(nodes: &mut Vec<Collection>, id: Uuid) -> Option<Collection> {
+            if let Some(i) = nodes.iter().position(|f| f.id == id) {
+                return Some(nodes.remove(i));
+            }
+            nodes.iter_mut().find_map(|f| take(&mut f.collections, id))
+        }
+        let mut ws = self.ws().clone();
+        let Some(node) = take(&mut ws.collections, id) else {
+            return;
+        };
+        if let Some(dest) = parent {
+            let Some(target) = folder_mut(&mut ws.collections, dest) else {
+                return self.note("A folder cannot contain itself", true, cx);
+            };
+            target.collections.push(node);
+        } else {
+            ws.collections.push(node)
+        }
+        self.persist(
+            ws,
+            move |v, _, _| {
+                if let Some(parent) = parent {
+                    v.expanded.insert(parent);
+                }
+            },
+            w,
+            cx,
+        )
+    }
+    fn move_before(&mut self, id: Uuid, before: Uuid, w: &mut Window, cx: &mut Cx) {
+        if id == before {
+            return;
+        }
+        let mut ws = self.ws().clone();
+        let Some(request) = remove_request(&mut ws.collections, id) else {
+            return;
+        };
+        let Some((folder, _)) = locate(&ws.collections, before) else {
+            return;
+        };
+        let Some(dest) = folder_mut(&mut ws.collections, folder) else {
+            return;
+        };
+        let Some(i) = dest.requests.iter().position(|r| r.id == before) else {
+            return;
+        };
+        dest.requests.insert(i, request);
+        self.persist(
+            ws,
+            move |v, _, _| {
+                if let Some(t) = v.tab(id) {
+                    t.folder = Some(folder)
+                }
+            },
+            w,
+            cx,
+        )
     }
     fn move_to(&mut self, id: Uuid, folder: Uuid, w: &mut Window, cx: &mut Cx) {
         let mut ws = self.ws().clone();

@@ -12,16 +12,39 @@ pub(super) fn btn(
     label: impl Into<SharedString>,
     tip: &str,
 ) -> Button {
-    Button::new(id)
+    use gpui_kit_assets::IconName as Icon;
+    let label = label.into();
+    let tip = tr(tip);
+    let icon = match label.as_ref() {
+        "×" => Some(Icon::X),
+        "+" => Some(Icon::Plus),
+        "···" => Some(Icon::Ellipsis),
+        "★" => Some(Icon::Star),
+        "☰" => Some(Icon::PanelLeft),
+        "↗" => Some(Icon::ArrowUpRight),
+        "⤢" => Some(Icon::Maximize),
+        _ => None,
+    };
+    let button = Button::new(id)
         .ghost()
         .small()
-        .label(label)
         .accessibility_label(tip.to_owned())
-        .tooltip(tip.to_owned())
+        .tooltip(tip.to_owned());
+    if let Some(icon) = icon {
+        button.icon(icon)
+    } else {
+        button.label(label)
+    }
 }
 pub(super) fn command(a: Action, label: impl Into<SharedString>, cx: &Cx) -> Button {
     let (_, title, _) = COMMANDS.iter().find(|c| c.0 == a).unwrap();
-    btn(SharedString::from(format!("cmd-{a:?}")), label, title)
+    let label = label.into();
+    let label = if a == Action::Environment {
+        label
+    } else {
+        SharedString::from(tr(label.as_ref()).to_owned())
+    };
+    btn(SharedString::from(format!("cmd-{a:?}")), label, tr(title))
         .on_click(cx.listener(move |v, _, w, cx| v.run(a, w, cx)))
 }
 pub(super) fn input(f: &Field, name: &'static str) -> gpui::Div {
@@ -43,6 +66,20 @@ fn method_color(m: &SomniaMethod) -> Hsla {
 }
 #[derive(Clone)]
 struct DragRequest(Uuid, String);
+#[derive(Clone)]
+struct DragFolder(Uuid, String);
+impl Render for DragFolder {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let t = Theme::default();
+        div()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .bg(t.bg_selected)
+            .text_color(t.text_primary)
+            .child(format!("▸  {}", self.1))
+    }
+}
 impl Render for DragRequest {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::default();
@@ -106,9 +143,21 @@ impl InsomniaAppView {
                         .id(SharedString::from(format!("folder-{id}")))
                         .pl(pad)
                         .rounded_md()
-                        .h(px(30.))
+                        .h(px(if self.desktop.compact { 25. } else { 32. }))
                         .cursor_pointer()
                         .hover(move |s| s.bg(theme.bg_hover))
+                        .drag_over::<DragFolder>(move |s, d, _, _| {
+                            if d.0 != id {
+                                s.bg(theme.bg_selected)
+                                    .border_b_2()
+                                    .border_color(theme.accent)
+                            } else {
+                                s
+                            }
+                        })
+                        .on_drop(cx.listener(move |v, d: &DragFolder, w, cx| {
+                            v.move_folder(d.0, Some(id), w, cx)
+                        }))
                         .drag_over::<DragRequest>(move |s, _, _, _| {
                             s.bg(theme.bg_selected)
                                 .border_1()
@@ -124,6 +173,10 @@ impl InsomniaAppView {
                         .child(
                             row()
                                 .id(SharedString::from(format!("fold-{id}")))
+                                .on_drag(
+                                    DragFolder(id, folder.name.chars().take(42).collect()),
+                                    |d, _, _, cx| cx.new(|_| d.clone()),
+                                )
                                 .h_full()
                                 .flex_1()
                                 .on_click(cx.listener(move |v, _, _, cx| {
@@ -173,9 +226,19 @@ impl InsomniaAppView {
                     row()
                         .id(SharedString::from(format!("request-{id}")))
                         .pl(pad + px(8.))
-                        .h(px(30.))
+                        .h(px(if self.desktop.compact { 25. } else { 32. }))
                         .rounded_md()
                         .when(active, |s| s.bg(theme.bg_selected))
+                        .drag_over::<DragRequest>(move |s, d, _, _| {
+                            if d.0 != id {
+                                s.border_t_2().border_color(theme.accent).pt_2()
+                            } else {
+                                s
+                            }
+                        })
+                        .on_drop(cx.listener(move |v, d: &DragRequest, w, cx| {
+                            v.move_before(d.0, id, w, cx)
+                        }))
                         .hover(move |s| s.bg(theme.bg_hover))
                         .on_mouse_down(
                             MouseButton::Right,
@@ -250,7 +313,26 @@ impl InsomniaAppView {
             )
             .child(
                 row()
-                    .child(div().flex_1().text_xs().pl_1().child("COLLECTIONS"))
+                    .id("collection-root")
+                    .drag_over::<DragFolder>(move |s, _, _, _| {
+                        s.bg(theme.bg_selected)
+                            .border_b_2()
+                            .border_color(theme.accent)
+                    })
+                    .on_drop(
+                        cx.listener(|v, d: &DragFolder, w, cx| v.move_folder(d.0, None, w, cx)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_xs()
+                            .pl_1()
+                            .child(if self.desktop.russian {
+                                "КОЛЛЕКЦИИ"
+                            } else {
+                                "COLLECTIONS"
+                            }),
+                    )
                     .child(command(Action::Folder, "+ Folder", cx)),
             )
             .child(
@@ -399,6 +481,26 @@ impl InsomniaAppView {
                     ),
             );
         }
+        if self.tabs.len() > 1 {
+            list = list.child(
+                div()
+                    .id("tab-end")
+                    .w(px(18.))
+                    .h_full()
+                    .flex_shrink_0()
+                    .drag_over::<DragTab>(move |s, _, _, _| {
+                        s.border_l_2().border_color(theme.accent)
+                    })
+                    .on_drop(cx.listener(|v, d: &DragTab, w, cx| {
+                        if let Some(i) = v.tabs.iter().position(|t| t.id == d.0) {
+                            let t = v.tabs.remove(i);
+                            v.tabs.push(t);
+                            v.tabs.sort_by_key(|t| !v.desktop.pinned.contains(&t.id));
+                            v.select(d.0, w, cx)
+                        }
+                    })),
+            );
+        }
         row()
             .h(px(39.))
             .px_2()
@@ -524,6 +626,16 @@ impl Render for InsomniaAppView {
             .text_sm()
             .text_color(t.text_secondary)
             .capture_key_up(cx.listener(|v, _, _, _| v.held = None))
+            .on_scroll(cx.listener(|v, e: &gpui::ScrollEvent, w, cx| {
+                if e.modifiers.control {
+                    let dy: f32 = e.delta.pixel_delta(px(16.)).y.into();
+                    v.desktop.zoom = (v.desktop.zoom + dy.signum() as i8).clamp(-4, 5);
+                    w.set_rem_size(px(16. + 0.8 * v.desktop.zoom as f32));
+                    v.revision += 1;
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
             .on_mouse_move(cx.listener(Self::resize))
             .on_mouse_up(MouseButton::Left, cx.listener(|v, _, _, _| v.resize = None))
             .child(
@@ -557,7 +669,7 @@ impl Render for InsomniaAppView {
                                         .chars()
                                         .take(if width < 820. { 14 } else { 22 })
                                         .collect::<String>())
-                                    .unwrap_or_else(|| "No environment".into())
+                                    .unwrap_or_else(|| tr("No environment").into())
                             ),
                             cx,
                         )
@@ -596,11 +708,18 @@ impl Render for InsomniaAppView {
                         .flex_1()
                         .truncate()
                         .text_color(if error { t.danger } else { t.text_secondary })
-                        .child(msg),
+                        .child(tr(&msg).to_owned()),
                 )
                 .when(self.zen, |s| s.child(command(Action::Zen, "Exit Zen", cx)))
                 .when(self.full_response, |s| {
-                    s.child(command(Action::FullResponse, "Restore", cx))
+                    s.child(
+                        btn("restore-pane", "Restore", "Restore split view").on_click(cx.listener(
+                            |v, _, _, cx| {
+                                v.full_response = false;
+                                cx.notify()
+                            },
+                        )),
+                    )
                 })
                 .child(command(Action::Settings, "Settings", cx))
                 .child(command(Action::Cookies, "Cookies", cx))

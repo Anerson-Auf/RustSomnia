@@ -64,7 +64,7 @@ pub(super) struct Panel {
     rows: Vec<Pair>,
     previous: Option<FocusHandle>,
     index: usize,
-    scroll: gpui::ScrollHandle,
+    scroll: gpui::UniformListScrollHandle,
     error: Option<String>,
 }
 fn items(nodes: &[Collection], path: &str, menu: Menu, out: &mut Vec<Item>) {
@@ -99,13 +99,13 @@ impl InsomniaAppView {
         cx.notify()
     }
     pub(super) fn show(&mut self, menu: Menu, w: &mut Window, cx: &mut Cx) {
-        let input = field("", "Type to filter…", false, w, cx);
+        let input = field("", tr("Type to filter…"), false, w, cx);
         cx.subscribe(&input, |view, _, e: &InputEvent, cx| {
             if matches!(e, InputEvent::Change)
                 && let Some(p) = &mut view.panel
             {
                 p.index = 0;
-                p.scroll.scroll_to_item(0);
+                p.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
                 cx.notify()
             }
         })
@@ -116,7 +116,7 @@ impl InsomniaAppView {
             input: input.clone(),
             rows: vec![],
             index: 0,
-            scroll: gpui::ScrollHandle::new(),
+            scroll: gpui::UniformListScrollHandle::new(),
             previous: w.focused(cx),
             error: None,
         });
@@ -246,7 +246,7 @@ impl InsomniaAppView {
             input: input.clone(),
             rows,
             index: 0,
-            scroll: gpui::ScrollHandle::new(),
+            scroll: gpui::UniformListScrollHandle::new(),
             previous: w.focused(cx),
             error: None,
         });
@@ -256,9 +256,13 @@ impl InsomniaAppView {
     fn choices(&self, menu: Menu, cx: &App) -> Vec<Item> {
         let mut list = Vec::new();
         let mut add = |label: &str, detail: &str, action| {
+            let translate = matches!(
+                menu,
+                Menu::Settings | Menu::Commands | Menu::Keys | Menu::Request(_) | Menu::Folder(_)
+            );
             list.push(Item {
-                label: label.into(),
-                detail: detail.into(),
+                label: if translate { tr(label) } else { label }.into(),
+                detail: if translate { tr(detail) } else { detail }.into(),
                 action,
             })
         };
@@ -269,6 +273,38 @@ impl InsomniaAppView {
                 }
             }
             Menu::Settings => {
+                add(
+                    "Appearance · Theme",
+                    match self.desktop.palette {
+                        1 => "Lagoon",
+                        2 => "Midnight",
+                        _ => "Graphite",
+                    },
+                    Pick::Pref("theme"),
+                );
+                add(
+                    "Appearance · Compact rows",
+                    if self.desktop.compact {
+                        "✓ On"
+                    } else {
+                        "Off"
+                    },
+                    Pick::Pref("compact"),
+                );
+                add(
+                    "Appearance · Reset zoom",
+                    &format!("{}% · Ctrl + wheel", 100 + self.desktop.zoom as i32 * 5),
+                    Pick::Pref("zoom"),
+                );
+                add(
+                    "Language · Язык",
+                    if self.desktop.russian {
+                        "Русский"
+                    } else {
+                        "English"
+                    },
+                    Pick::Pref("language"),
+                );
                 add(
                     "General · Request timeout",
                     &format!("{} s", self.timeout),
@@ -523,6 +559,19 @@ impl InsomniaAppView {
                         .detach();
                         return;
                     }
+                    "language" => {
+                        self.desktop.russian ^= true;
+                        language::RUSSIAN.set(self.desktop.russian)
+                    }
+                    "theme" => {
+                        self.desktop.palette = (self.desktop.palette + 1) % 3;
+                        crate::apply_colors(self.desktop.palette, cx);
+                    }
+                    "zoom" => {
+                        self.desktop.zoom = 0;
+                        w.set_rem_size(px(16.));
+                    }
+                    "compact" => self.desktop.compact ^= true,
                     "tabs" => self.desktop.no_restore ^= true,
                     "drafts" => self.desktop.no_drafts ^= true,
                     "history" => self.desktop.no_history ^= true,
@@ -996,6 +1045,7 @@ impl InsomniaAppView {
                 Form::Environment(_) => "Environment · save to activate",
             },
         };
+        let title = tr(title);
         let height: f32 = w.viewport_size().height.into();
         let mut card = column()
             .w(px(560.))
@@ -1026,56 +1076,67 @@ impl InsomniaAppView {
             .child(Input::new(&p.input).aria_label(title));
         if let Some(menu) = p.menu {
             let list = self.choices(menu, cx);
-            let mut rows = column()
-                .id("options")
-                .track_scroll(&p.scroll)
-                .overflow_y_scroll()
-                .min_h_0()
-                .max_h(px((height - 215.).min(390.)));
+            let mut rows = column().min_h_0();
             if list.is_empty() {
                 rows = rows.child(div().py_2().child(if menu == Menu::Cookies {
                     "No matching cookies. Only persistent cookies survive restart."
                 } else if menu == Menu::Variables {
                     "No matching variables. Use Ctrl+E to edit environments."
                 } else {
-                    "No matching items"
+                    tr("No matching items")
                 }))
             }
-            for (i, item) in list.into_iter().enumerate() {
-                let action = item.action;
-                let selected = p.index == i;
+            if !list.is_empty() {
+                let selected = p.index;
+                let visible = (list.len() as f32 * 34.).min((height - 215.).min(390.));
                 rows = rows.child(
-                    row()
-                        .id(("choice", i))
-                        .px_2()
-                        .h(px(34.))
-                        .flex_shrink_0()
-                        .rounded_md()
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(theme.bg_hover))
-                        .when(selected, |s| s.bg(theme.bg_selected))
-                        .on_click(cx.listener(move |v, _, w, cx| v.pick(action.clone(), w, cx)))
-                        .child(if selected { "›" } else { " " })
-                        .child(
-                            div()
-                                .flex_1()
-                                .truncate()
-                                .text_color(theme.text_primary)
-                                .child(item.label),
-                        )
-                        .child(
-                            div()
-                                .max_w(px(245.))
-                                .truncate()
-                                .text_xs()
-                                .child(item.detail),
-                        ),
-                );
+                    gpui::uniform_list(
+                        "options",
+                        list.len(),
+                        cx.processor(move |_, range: std::ops::Range<usize>, _, cx| {
+                            range
+                                .filter_map(|i| {
+                                    list.get(i).map(|item| {
+                                        let action = item.action.clone();
+                                        row()
+                                            .id(("choice", i))
+                                            .px_2()
+                                            .h(px(34.))
+                                            .rounded_md()
+                                            .cursor_pointer()
+                                            .hover(move |s| s.bg(theme.bg_hover))
+                                            .when(selected == i, |s| s.bg(theme.bg_selected))
+                                            .on_click(cx.listener(move |v, _, w, cx| {
+                                                v.pick(action.clone(), w, cx)
+                                            }))
+                                            .child(if selected == i { "›" } else { " " })
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .truncate()
+                                                    .text_color(theme.text_primary)
+                                                    .child(item.label.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .max_w(px(245.))
+                                                    .truncate()
+                                                    .text_xs()
+                                                    .child(item.detail.clone()),
+                                            )
+                                    })
+                                })
+                                .collect()
+                        }),
+                    )
+                    .track_scroll(&p.scroll)
+                    .h(px(visible)),
+                )
             }
             card = card.child(rows).child(
                 div()
                     .text_xs()
-                    .child("↑ ↓  Select      Enter  Open      Esc  Close"),
+                    .child(tr("↑ ↓  Select      Enter  Open      Esc  Close")),
             );
         } else {
             if let Some(Form::Transport(id) | Form::OAuth(id)) = p.form {
@@ -1280,7 +1341,8 @@ impl InsomniaAppView {
                         } else {
                             (p.index + 1).min(list.len().saturating_sub(1))
                         };
-                        p.scroll.scroll_to_item(p.index);
+                        p.scroll
+                            .scroll_to_item(p.index, gpui::ScrollStrategy::Nearest);
                         cx.notify()
                     }
                 }

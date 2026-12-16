@@ -29,9 +29,13 @@ pub struct Theme {
     pub method_other: Hsla,
 }
 
+thread_local! {static PALETTE:std::cell::Cell<u8>=const{std::cell::Cell::new(0)};}
+pub(crate) fn set_palette(index: u8) {
+    PALETTE.set(index)
+}
 impl Default for Theme {
     fn default() -> Self {
-        Self {
+        let mut t = Self {
             // Deep graphite surfaces with a restrained violet accent.
             bg_app: rgb(0x101016).into(),
             bg_sidebar: rgb(0x15151F).into(),
@@ -57,6 +61,36 @@ impl Default for Theme {
             method_patch: rgb(0xB095FF).into(),
             method_delete: rgb(0xFF6B81).into(),
             method_other: rgb(0xA09AAF).into(),
+        };
+        match PALETTE.get() {
+            1 => {
+                t.bg_app = rgb(0x081718).into();
+                t.bg_panel = rgb(0x112224).into();
+                t.bg_sidebar = rgb(0x0C1C1E).into();
+                t.bg_input = rgb(0x081516).into();
+                t.bg_elevated = rgb(0x173034).into();
+                t.bg_selected = rgb(0x164243).into();
+                t.bg_hover = rgb(0x1C3839).into();
+                t.accent = rgb(0x45D6B6).into();
+                t.accent_hover = rgb(0x83E9D1).into();
+                t.border = rgb(0x264042).into();
+                t.border_focus = t.accent;
+            }
+            2 => {
+                t.bg_app = rgb(0x090E19).into();
+                t.bg_panel = rgb(0x111C32).into();
+                t.bg_sidebar = rgb(0x0C1628).into();
+                t.bg_input = rgb(0x090E19).into();
+                t.bg_elevated = rgb(0x182744).into();
+                t.bg_selected = rgb(0x16355D).into();
+                t.bg_hover = rgb(0x1D304B).into();
+                t.accent = rgb(0x7EBFFF).into();
+                t.accent_hover = rgb(0xA6D8FF).into();
+                t.border = rgb(0x223653).into();
+                t.border_focus = t.accent;
+            }
+            _ => (),
         }
+        t
     }
 }

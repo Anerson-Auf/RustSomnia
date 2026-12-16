@@ -42,6 +42,10 @@ pub(crate) struct Desktop {
     pub no_history: bool,
     pub no_restore: bool,
     pub no_drafts: bool,
+    pub palette: u8,
+    pub zoom: i8,
+    pub compact: bool,
+    pub russian: bool,
     pub confirm_prod: bool,
     pub profiles: HashMap<String, crate::bridge::Transport>,
     pub defaults: HashMap<Uuid, automation::Defaults>,
@@ -122,6 +126,9 @@ impl InsomniaAppView {
         }
     }
     pub(super) fn restore(&mut self, w: &mut Window, cx: &mut Cx) {
+        language::RUSSIAN.set(self.desktop.russian);
+        self.desktop.zoom = self.desktop.zoom.clamp(-4, 5);
+        w.set_rem_size(px(16. + 0.8 * self.desktop.zoom as f32));
         if let Some((sidebar, stack, left, right, timeout)) = self.desktop.layout {
             self.sidebar = sidebar;
             self.stack = stack;

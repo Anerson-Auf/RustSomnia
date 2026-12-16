@@ -199,6 +199,7 @@ impl InsomniaAppView {
             if t.method.is_stream() && section == Section::Body {
                 continue;
             }
+            let label = tr(label);
             let title = if n == 0 {
                 label.to_owned()
             } else {
@@ -234,7 +235,12 @@ impl InsomniaAppView {
                     .flex_shrink_0()
                     .child(input(&t.name, "Request name"))
                     .when(t.dirty, |el| {
-                        el.child(div().text_xs().text_color(theme.warning).child("Unsaved"))
+                        el.child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.warning)
+                                .child(tr("Unsaved")),
+                        )
                     })
                     .child(command(Action::Save, "Save", cx).secondary())
                     .child(
@@ -278,8 +284,53 @@ impl InsomniaAppView {
                         command(Action::Send, "Send  ↵", cx).primary()
                     }),
             )
+            .when_some(self.completions(t, cx), |s, choices| {
+                let id = t.id;
+                let mut strip = row().flex_shrink_0().id("complete-url").overflow_x_scroll();
+                for (i, key) in choices.into_iter().enumerate() {
+                    strip = strip.child(
+                        btn(("completion", i), key.clone(), "Insert URL variable").on_click(
+                            cx.listener(move |v, _, w, cx| {
+                                if let Some(t) = v.tab(id) {
+                                    let old = read(&t.url, cx);
+                                    if let Some((head, _)) = old.rsplit_once("{{") {
+                                        let next = format!("{head}{{{{{key}}}}}");
+                                        t.url.update(cx, |x, cx| {
+                                            x.set_value(next, w, cx);
+                                            x.focus(w, cx)
+                                        });
+                                        v.changed(id, cx)
+                                    }
+                                }
+                            }),
+                        ),
+                    )
+                }
+                s.child(strip)
+            })
             .child(bar)
             .child(content)
+    }
+    fn completions(&self, t: &Tab, cx: &Cx) -> Option<Vec<String>> {
+        let text = read(&t.url, cx);
+        let (_, tail) = text.rsplit_once("{{")?;
+        if tail.contains(['}', '/', '?', '&', ' ']) {
+            return None;
+        }
+        let mut keys: Vec<_> = ["$uuid", "$timestamp", "$random"]
+            .into_iter()
+            .map(str::to_owned)
+            .chain(self.environment().into_iter().flat_map(|env| {
+                env.variables
+                    .iter()
+                    .filter(|(_, v)| v.enabled)
+                    .map(|(k, _)| k.clone())
+            }))
+            .filter(|key| key.starts_with(tail))
+            .collect();
+        keys.sort();
+        keys.truncate(8);
+        (!keys.is_empty()).then_some(keys)
     }
     pub(super) fn response_view(&self, t: &Tab, cx: &Cx) -> gpui::Div {
         if t.method.is_stream() {
@@ -311,8 +362,8 @@ impl InsomniaAppView {
             return view
                 .justify_center()
                 .items_center()
-                .child(div().text_color(color).child(title))
-                .child(div().text_sm().child(hint.to_owned()));
+                .child(div().text_color(color).child(tr(title)))
+                .child(div().text_sm().child(tr(hint).to_owned()));
         };
         let res = &r.result;
         let id = t.id;
@@ -347,7 +398,7 @@ impl InsomniaAppView {
             bar = bar.child(
                 btn(
                     ("page", i),
-                    label,
+                    tr(label),
                     if i == responses::DIFF {
                         "Compare with previous response"
                     } else {

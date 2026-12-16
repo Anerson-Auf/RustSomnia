@@ -19,21 +19,7 @@ pub fn run_ui_with_platform(
         .run(move |cx: &mut App| {
             gpui_component::init(cx);
             gpui_component::Theme::change(ThemeMode::Dark, None, cx);
-            let t = theme::Theme::default();
-            gpui_component::Theme::update(cx, |theme| {
-                theme.background = t.bg_input;
-                theme.foreground = t.text_primary;
-                theme.primary = t.accent;
-                theme.primary_foreground = t.bg_app;
-                theme.primary_hover = t.accent_hover;
-                theme.border = t.border;
-                theme.input = t.border;
-                theme.ring = t.border_focus;
-                theme.muted_foreground = t.text_secondary;
-                theme.secondary = t.bg_elevated;
-                theme.popover = t.bg_panel;
-                theme.accent = t.bg_hover;
-            });
+            apply_colors(desktop.as_ref().map(|d| d.palette).unwrap_or_default(), cx);
             let bounds = desktop
                 .as_ref()
                 .ok()
@@ -67,4 +53,23 @@ pub fn run_ui_with_platform(
             .expect("Open Rustsomnia");
             cx.activate(true);
         });
+}
+
+fn apply_colors(index: u8, cx: &mut App) {
+    theme::set_palette(index);
+    let t = theme::Theme::default();
+    gpui_component::Theme::update(cx, |theme| {
+        theme.background = t.bg_input;
+        theme.foreground = t.text_primary;
+        theme.primary = t.accent;
+        theme.primary_foreground = t.bg_app;
+        theme.primary_hover = t.accent_hover;
+        theme.border = t.border;
+        theme.input = t.border;
+        theme.ring = t.border_focus;
+        theme.muted_foreground = t.text_secondary;
+        theme.secondary = t.bg_elevated;
+        theme.popover = t.bg_panel;
+        theme.accent = t.bg_hover;
+    });
 }
