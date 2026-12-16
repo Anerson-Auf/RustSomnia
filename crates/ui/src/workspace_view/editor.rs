@@ -260,6 +260,7 @@ impl InsomniaAppView {
                         .on_click(cx.listener(|v, _, w, cx| v.show(Menu::Method, w, cx))),
                     )
                     .child(input(&t.url, "Request URL"))
+                    .child(command(Action::PreviewUrl, "↗", cx))
                     .child(if sending {
                         command(
                             Action::Cancel,

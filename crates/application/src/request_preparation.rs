@@ -21,7 +21,40 @@ impl RequestPreparation {
         request: &Request,
         environment: Option<&Environment>,
     ) -> Result<PreparedRequest, PreparationError> {
-        let resolve = |value: &str| resolve_variables(value, environment);
+        let generated = std::cell::OnceCell::new();
+        let resolve = |value: &str| {
+            if !value.contains("{{$") && !value.contains("{{ $") {
+                return resolve_variables(value, environment);
+            }
+            let env = generated.get_or_init(|| {
+                let mut env = environment
+                    .cloned()
+                    .unwrap_or_else(|| Environment::new("Generated"));
+                for (key, value) in [
+                    ("$uuid", uuid::Uuid::new_v4().to_string()),
+                    (
+                        "$timestamp",
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_secs()
+                            .to_string(),
+                    ),
+                    ("$random", uuid::Uuid::new_v4().simple().to_string()),
+                ] {
+                    env.variables.insert(
+                        key.into(),
+                        insomnia_domain::EnvironmentValue {
+                            value,
+                            enabled: true,
+                            secret: false,
+                        },
+                    );
+                }
+                env
+            });
+            resolve_variables(value, Some(env))
+        };
 
         let url = resolve(&request.url)?;
 

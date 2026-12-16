@@ -5,6 +5,8 @@ use super::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Action {
+    PreviewUrl,
+    Capture,
     Settings,
     Shortcuts,
     Reopen,
@@ -48,6 +50,8 @@ pub(super) enum Action {
 }
 use Action::*;
 pub(super) const COMMANDS: &[(Action, &str, &str)] = &[
+    (PreviewUrl, "Preview resolved URL", "Ctrl+Shift+L"),
+    (Capture, "Save JSONPath to environment on success", ""),
     (Settings, "Settings", "Ctrl+,"),
     (Shortcuts, "Keyboard shortcuts", ""),
     (Reopen, "Reopen closed tab", "Ctrl+Shift+T"),
@@ -310,6 +314,17 @@ impl InsomniaAppView {
                     self.remove_tab(id, w, cx)
                 }
                 return self.note("Kept pinned, running and unsaved tabs", false, cx);
+            }
+            PreviewUrl => return self.preview_url(w, cx),
+            Capture => {
+                if !t.saved || self.environment().is_none() {
+                    return self.note(
+                        "Save the request and select an environment first",
+                        false,
+                        cx,
+                    );
+                }
+                return self.form(Form::Capture(id), "", w, cx);
             }
             FocusUrl => focus(&t.url, w, cx),
             Rename => focus(&t.name, w, cx),

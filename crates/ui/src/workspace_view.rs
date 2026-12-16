@@ -1,3 +1,4 @@
+mod automation;
 mod commands;
 pub(crate) mod session;
 use session::Desktop;

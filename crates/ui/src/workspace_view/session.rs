@@ -42,6 +42,8 @@ pub(crate) struct Desktop {
     pub no_restore: bool,
     pub no_drafts: bool,
     pub confirm_prod: bool,
+    pub defaults: HashMap<Uuid, automation::Defaults>,
+    pub captures: HashMap<Uuid, (String, String)>,
 }
 const KEY: &str = "desktop-v1";
 impl Desktop {

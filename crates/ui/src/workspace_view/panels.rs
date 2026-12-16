@@ -19,6 +19,8 @@ pub(super) enum Menu {
 }
 #[derive(Clone, Copy)]
 pub(super) enum Form {
+    Defaults(Uuid),
+    Capture(Uuid),
     Key(Action),
     NewFolder(Option<Uuid>),
     RenameFolder(Uuid),
@@ -115,9 +117,32 @@ impl InsomniaAppView {
         cx.notify();
     }
     pub(super) fn form(&mut self, form: Form, value: &str, w: &mut Window, cx: &mut Cx) {
+        let defaults = if let Form::Defaults(id) = form {
+            self.desktop.defaults.get(&id).cloned().unwrap_or_default()
+        } else {
+            Default::default()
+        };
+        let capture = if let Form::Capture(id) = form {
+            self.desktop
+                .captures
+                .get(&id)
+                .cloned()
+                .unwrap_or(("access_token".into(), "$.access_token".into()))
+        } else {
+            Default::default()
+        };
+        let value = match form {
+            Form::Defaults(_) => defaults.base.as_str(),
+            Form::Capture(_) => capture.0.as_str(),
+            _ => value,
+        };
         let input = field(
             value,
-            if matches!(form, Form::Key(_)) {
+            if matches!(form, Form::Defaults(_)) {
+                "Base URL for /paths, e.g. {{base_url}}"
+            } else if matches!(form, Form::Capture(_)) {
+                "Variable name · use - to disable"
+            } else if matches!(form, Form::Key(_)) {
                 "Ctrl+Shift+K or - to unbind"
             } else {
                 "Name"
@@ -127,6 +152,30 @@ impl InsomniaAppView {
             cx,
         );
         let mut rows = Vec::new();
+        if matches!(form, Form::Defaults(_)) {
+            rows.push(Pair {
+                key: field(&defaults.bearer, "Bearer token or {{token}}", true, w, cx),
+                value: field("", "", false, w, cx),
+                enabled: true,
+                file: true,
+            });
+            for h in defaults.headers {
+                rows.push(Pair {
+                    key: field(&h.name, "Header", false, w, cx),
+                    value: field(&h.value, "Value", true, w, cx),
+                    enabled: h.enabled,
+                    file: true,
+                });
+            }
+        }
+        if matches!(form, Form::Capture(_)) {
+            rows.push(Pair {
+                key: field(&capture.1, "JSONPath · $.data.access_token", false, w, cx),
+                value: field("", "", false, w, cx),
+                enabled: true,
+                file: false,
+            });
+        }
         if let Form::Environment(Some(id)) = form
             && let Some(env) = self.ws().environments.iter().find(|e| e.id == id)
         {
@@ -240,6 +289,11 @@ impl InsomniaAppView {
                 }
             }
             Menu::Folder(id) => {
+                add(
+                    "Request defaults…",
+                    "Base URL · Bearer · Headers",
+                    Pick::Form(Form::Defaults(id)),
+                );
                 add("New request", "", Pick::New(id));
                 add("New subfolder", "", Pick::Form(Form::NewFolder(Some(id))));
                 add("Rename folder", "", Pick::Form(Form::RenameFolder(id)));
@@ -304,6 +358,13 @@ impl InsomniaAppView {
                 add("New environment…", "", Pick::Form(Form::Environment(None)))
             }
             Menu::Variables => {
+                for key in ["$uuid", "$timestamp", "$random"] {
+                    add(
+                        key,
+                        "Generated at send",
+                        Pick::Insert(format!("{{{{{key}}}}}")),
+                    )
+                }
                 if let Some(env) = self.environment() {
                     let mut keys = env
                         .variables
@@ -587,11 +648,50 @@ impl InsomniaAppView {
         let Some(p) = self.panel.as_ref() else { return };
         let Some(form) = p.form else { return };
         let name = read(&p.input, cx).trim().to_owned();
-        if name.is_empty() {
+        if name.is_empty() && !matches!(form, Form::Defaults(_)) {
             return self.panel_error("Enter a value", cx);
         }
         if self.writing {
             return self.panel_error("Save in progress", cx);
+        }
+        if let Form::Defaults(id) = form {
+            let bearer = read(&p.rows[0].key, cx);
+            let mut headers = vec![];
+            for row in p.rows.iter().skip(1) {
+                let key = read(&row.key, cx);
+                if !key.trim().is_empty() {
+                    headers.push(Header {
+                        name: key.trim().into(),
+                        value: read(&row.value, cx),
+                        enabled: row.enabled,
+                    })
+                }
+            }
+            self.desktop.defaults.insert(
+                id,
+                automation::Defaults {
+                    base: name,
+                    bearer,
+                    headers,
+                },
+            );
+            self.revision += 1;
+            self.dismiss(w, cx);
+            return self.note("Updated collection defaults", false, cx);
+        }
+        if let Form::Capture(id) = form {
+            let path = read(&p.rows[0].key, cx);
+            if name == "-" {
+                self.desktop.captures.remove(&id);
+            } else {
+                if name.starts_with('$') || serde_json_path::JsonPath::parse(&path).is_err() {
+                    return self.panel_error("Use a variable name and valid JSONPath", cx);
+                }
+                self.desktop.captures.insert(id, (name, path));
+            }
+            self.revision += 1;
+            self.dismiss(w, cx);
+            return self.note("Updated response rule", false, cx);
         }
         if let Form::Key(a) = form {
             if let Err(e) = self.rebind(a, &name) {
@@ -602,7 +702,7 @@ impl InsomniaAppView {
         }
         let mut ws = self.ws().clone();
         match form {
-            Form::Key(_) => unreachable!(),
+            Form::Defaults(_) | Form::Capture(_) | Form::Key(_) => unreachable!(),
             Form::Timeout => {
                 let Ok(n @ 1..=3600) = name.parse::<u64>() else {
                     return self.panel_error("Enter 1 to 3600 seconds", cx);
@@ -709,6 +809,8 @@ impl InsomniaAppView {
             Some(Menu::Destination(..)) => "Save in folder",
             Some(Menu::Move(_)) => "Move to folder",
             None => match p.form.unwrap() {
+                Form::Defaults(_) => "Collection defaults · applied to nested requests",
+                Form::Capture(_) => "After 2xx · overwrite secret in active environment",
                 Form::Key(a) => COMMANDS.iter().find(|x| x.0 == a).unwrap().1,
                 Form::Workspace => "New workspace",
                 Form::Timeout => "Timeout in seconds",
@@ -802,13 +904,28 @@ impl InsomniaAppView {
             if matches!(p.form, Some(Form::Key(_))) {
                 card = card.child("Ctrl+K, Ctrl+Shift+K, F1–F12 or - to unbind")
             }
-            if matches!(p.form, Some(Form::Environment(_))) {
+            if matches!(p.form, Some(Form::Capture(_))) {
+                card = card
+                    .child(input(&p.rows[0].key, "JSONPath"))
+                    .child("Variable name above · enter - to disable");
+            }
+            if matches!(p.form, Some(Form::Defaults(_))) {
+                card = card
+                    .child(input(&p.rows[0].key, "Bearer template"))
+                    .child("Inherited by all requests in this folder, including absolute URLs.");
+            }
+            if matches!(p.form, Some(Form::Environment(_) | Form::Defaults(_))) {
                 let mut rows = column()
                     .gap_1()
                     .id("variables")
                     .max_h(px(height - 300.))
                     .overflow_y_scroll();
-                for (i, pair) in p.rows.iter().enumerate() {
+                for (i, pair) in p
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .skip(usize::from(matches!(p.form, Some(Form::Defaults(_)))))
+                {
                     rows = rows.child(
                         row()
                             .flex_shrink_0()
@@ -865,21 +982,28 @@ impl InsomniaAppView {
                     );
                 }
                 card = card.child(rows).child(
-                    btn("add-var", "+ Add variable", "Add variable").on_click(cx.listener(
-                        |v, _, w, cx| {
-                            let key = field("", "Variable", false, w, cx);
-                            focus(&key, w, cx);
-                            if let Some(p) = &mut v.panel {
-                                p.rows.push(Pair {
-                                    key,
-                                    value: field("", "Value", false, w, cx),
-                                    enabled: true,
-                                    file: false,
-                                })
-                            }
-                            cx.notify()
+                    btn(
+                        "add-var",
+                        if matches!(p.form, Some(Form::Defaults(_))) {
+                            "+ Add header"
+                        } else {
+                            "+ Add variable"
                         },
-                    )),
+                        "Add row",
+                    )
+                    .on_click(cx.listener(|v, _, w, cx| {
+                        let key = field("", "Variable", false, w, cx);
+                        focus(&key, w, cx);
+                        if let Some(p) = &mut v.panel {
+                            p.rows.push(Pair {
+                                key,
+                                value: field("", "Value", false, w, cx),
+                                enabled: true,
+                                file: false,
+                            })
+                        }
+                        cx.notify()
+                    })),
                 )
             }
             if let Some(e) = &p.error {
@@ -964,7 +1088,12 @@ impl InsomniaAppView {
             }
         } else if key == "tab" {
             let fields = std::iter::once(&p.input)
-                .chain(p.rows.iter().flat_map(|row| [&row.key, &row.value]))
+                .chain(p.rows.iter().enumerate().flat_map(|(i, row)| {
+                    std::iter::once(&row.key).chain(
+                        (i != 0 || !matches!(p.form, Some(Form::Defaults(_) | Form::Capture(_))))
+                            .then_some(&row.value),
+                    )
+                }))
                 .collect::<Vec<_>>();
             let current = fields
                 .iter()

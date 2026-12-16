@@ -66,7 +66,7 @@ impl InsomniaAppView {
             return;
         }
         let id = t.id;
-        let req = t.snapshot(cx);
+        let req = self.effective(t, cx);
         let env = self.environment().cloned();
         let environment = env
             .as_ref()

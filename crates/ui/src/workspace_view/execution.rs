@@ -54,15 +54,23 @@ impl InsomniaAppView {
     fn send_http(&mut self, w: &mut Window, cx: &mut Cx) {
         let Some(t) = self.current() else { return };
         let previous = t.response.as_ref().map(|r| r.snapshot.clone());
-        let request = t.snapshot(cx);
+        let request = self.effective(t, cx);
         let id = t.id;
         let token = Uuid::new_v4();
+        let rule = self.environment().and_then(|env| {
+            self.desktop
+                .captures
+                .get(&id)
+                .cloned()
+                .map(|(name, path)| (env.id, name, path))
+        });
         let env = self.environment().cloned();
         let environment = env
             .as_ref()
             .map(|e| e.name.clone())
             .unwrap_or_else(|| "No environment".into());
         let sent = request.clone();
+
         let services = self.services.clone();
         let workspace = self.ws().id;
         let timeout = Duration::from_secs(self.timeout);
@@ -76,7 +84,17 @@ impl InsomniaAppView {
 
             tokio::task::spawn_blocking(move || {
                 let display = super::responses::preview(&result);
-                (result, display)
+                let extracted =
+                    rule.filter(|_| (200..300).contains(&result.status))
+                        .map(|(env, key, path)| {
+                            let value = if result.full_body.is_some() {
+                                Err("Response exceeds preview size".to_owned())
+                            } else {
+                                automation::extract(&result.body, &path)
+                            };
+                            (env, key, value)
+                        });
+                (result, display, extracted)
             })
             .await
             .map_err(|_| "Could not prepare response preview".to_owned())
@@ -98,7 +116,10 @@ impl InsomniaAppView {
                 }
                 t.running = None;
                 match result {
-                    Ok((result, display)) => {
+                    Ok((result, display, extracted)) => {
+                        if let Some((env, key, value)) = extracted {
+                            v.capture(env, key, value, w, cx)
+                        }
                         v.recent(sent, &result);
                         if let Some(t) = v.tab(id) {
                             t.response =
