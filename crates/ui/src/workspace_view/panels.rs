@@ -23,6 +23,8 @@ pub(super) enum Menu {
 pub(super) enum Form {
     Defaults(Uuid),
     Capture(Uuid),
+    Repeat,
+    XPath,
     Query,
     ImportUrl,
     OAuth(Uuid),
@@ -656,6 +658,7 @@ impl InsomniaAppView {
             }
             Pick::Workspace(i) => self.switch_workspace(i, w, cx),
             Pick::Environment(id) => {
+                self.repeat = None;
                 let mut ws = self.ws().clone();
                 ws.active_environment = id;
                 self.persist(ws, |_, _, _| {}, w, cx);
@@ -775,6 +778,7 @@ impl InsomniaAppView {
         }
         self.remember_tabs(cx, false);
         self.closed.clear();
+        self.repeat = None;
         self.tabs.clear();
         self.active = None;
 
@@ -897,6 +901,17 @@ impl InsomniaAppView {
             self.dismiss(w, cx);
             return self.note("Updated response rule", false, cx);
         }
+        if matches!(form, Form::Repeat) {
+            let Ok(seconds @ 1..=86400) = name.parse::<u64>() else {
+                return self.panel_error("Use an interval of 1–86400 seconds", cx);
+            };
+            self.dismiss(w, cx);
+            return self.poll_request(seconds, w, cx);
+        }
+        if matches!(form, Form::XPath) {
+            self.dismiss(w, cx);
+            return self.query_xml(name, w, cx);
+        }
         if matches!(form, Form::Query) {
             return match self.query_json(&name, w, cx) {
                 Ok(()) => self.dismiss(w, cx),
@@ -920,6 +935,8 @@ impl InsomniaAppView {
             | Form::Transport(_)
             | Form::Defaults(_)
             | Form::Capture(_)
+            | Form::Repeat
+            | Form::XPath
             | Form::Query
             | Form::ImportUrl
             | Form::Key(_) => unreachable!(),
@@ -1035,6 +1052,8 @@ impl InsomniaAppView {
                 Form::Transport(_) => "Request connection · proxy and trusted PEM files",
                 Form::Defaults(_) => "Collection defaults · applied to nested requests",
                 Form::Capture(_) => "After 2xx · overwrite secret in active environment",
+                Form::Repeat => "Repeat active GET, HEAD or OPTIONS · interval in seconds",
+                Form::XPath => "XPath · e.g. /users/user/name",
                 Form::Query => "JSONPath · e.g. $.items[*].name",
                 Form::ImportUrl => "Import · direct HTTP(S) specification URL",
                 Form::Key(a) => COMMANDS.iter().find(|x| x.0 == a).unwrap().1,

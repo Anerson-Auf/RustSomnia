@@ -1,6 +1,52 @@
 use super::*;
 
 impl InsomniaAppView {
+    pub(super) fn poll_request(&mut self, seconds: u64, w: &mut Window, cx: &mut Cx) {
+        let Some(t) = self.current() else { return };
+        if !matches!(
+            t.method,
+            SomniaMethod::Get | SomniaMethod::Head | SomniaMethod::Options
+        ) {
+            return self.note("Polling is available for GET, HEAD and OPTIONS", true, cx);
+        }
+        let id = t.id;
+        let token = Uuid::new_v4();
+        let scope = self.scope();
+        self.repeat = Some((id, token, seconds));
+        cx.spawn_in(w, async move |this, cx| {
+            loop {
+                tokio::time::sleep(Duration::from_secs(seconds)).await;
+                let keep = this
+                    .update_in(cx, |v, w, cx| {
+                        if !v.repeat.is_some_and(|r| r.1 == token) {
+                            return false;
+                        }
+                        if v.active != Some(id)
+                            || v.scope() != scope
+                            || v.current()
+                                .is_none_or(|t| t.error.is_some() || t.method.is_stream())
+                        {
+                            v.repeat = None;
+                            cx.notify();
+                            return false;
+                        }
+                        if v.panel.is_none()
+                            && !v.writing
+                            && v.current().is_some_and(|t| t.running.is_none())
+                        {
+                            v.send(w, cx)
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        })
+        .detach();
+        self.send(w, cx);
+    }
     pub(super) fn send(&mut self, w: &mut Window, cx: &mut Cx) {
         let Some(t) = self.current() else { return };
         if t.method.is_stream() {

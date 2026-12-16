@@ -234,6 +234,9 @@ impl InsomniaAppView {
                 row()
                     .flex_shrink_0()
                     .child(input(&t.name, "Request name"))
+                    .when_some(self.repeat.filter(|r| r.0 == t.id), |s, r| {
+                        s.child(command(Action::Repeat, format!("Stop · {} s", r.2), cx).danger())
+                    })
                     .when(t.dirty, |el| {
                         el.child(
                             div()
@@ -391,6 +394,7 @@ impl InsomniaAppView {
             (responses::IMAGE, "Image"),
             (responses::QUERY, "Matches"),
             (responses::INSPECT, "JWT"),
+            (responses::TEXT, "Text"),
         ] {
             if !r.supports(i) {
                 continue;
@@ -409,9 +413,16 @@ impl InsomniaAppView {
                 .on_click(cx.listener(move |v, _, w, cx| v.response_page(id, i, w, cx))),
             )
         }
+        if media::extension(&res.body).is_some() && !r.historical {
+            bar = bar.child(command(Action::PreviewMedia, "Open…", cx));
+        }
+        let xml = res.body.iter().copied().find(|c| !c.is_ascii_whitespace()) == Some(b'<');
         bar = bar
             .child(command(Action::Compare, "Compare", cx))
-            .child(command(Action::Query, "JSONPath", cx))
+            .when(xml, |s| s.child(command(Action::XPath, "XPath", cx)))
+            .when(r.supports(responses::TREE), |s| {
+                s.child(command(Action::Query, "JSONPath", cx))
+            })
             .child(command(Action::FullResponse, "⤢", cx));
         view.child(
             row()

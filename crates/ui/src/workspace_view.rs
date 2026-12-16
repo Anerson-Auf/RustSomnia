@@ -7,6 +7,7 @@ mod editor;
 mod execution;
 mod language;
 mod layout;
+mod media;
 use language::tr;
 mod migration;
 mod panels;
@@ -103,6 +104,7 @@ pub struct InsomniaAppView {
     checking: bool,
     update_phase: UpdatePhase,
     held: Option<String>,
+    repeat: Option<(Uuid, Uuid, u64)>,
 }
 impl InsomniaAppView {
     pub(crate) fn new(
@@ -162,6 +164,7 @@ impl InsomniaAppView {
             checking: false,
             update_phase: UpdatePhase::Idle,
             held: None,
+            repeat: None,
         };
         view.restore(w, cx);
         if recovery_error {
@@ -216,6 +219,9 @@ impl InsomniaAppView {
         self.tabs.iter_mut().find(|t| t.id == id)
     }
     fn changed(&mut self, id: Uuid, cx: &mut Cx) {
+        if self.repeat.is_some_and(|r| r.0 == id) {
+            self.repeat = None;
+        }
         self.defer_restart();
         if self.message.as_ref().is_some_and(|(_, error)| !*error) {
             self.message = None
@@ -232,6 +238,9 @@ impl InsomniaAppView {
         cx.notify()
     }
     fn select(&mut self, id: Uuid, w: &mut Window, cx: &mut Cx) {
+        if self.active != Some(id) {
+            self.repeat = None;
+        }
         if self.tab(id).is_none() {
             let Some((folder, r)) = locate(&self.ws().collections, id) else {
                 return;
@@ -250,6 +259,7 @@ impl InsomniaAppView {
     }
     fn draft(&mut self, req: Request, folder: Option<Uuid>, w: &mut Window, cx: &mut Cx) {
         let t = Tab::new(req, folder, false, w, cx);
+        self.repeat = None;
         self.active = Some(t.id);
         self.message = None;
         focus(&t.url, w, cx);
@@ -270,6 +280,9 @@ impl InsomniaAppView {
                 }
             }
             self.desktop.pinned.remove(&id);
+            if self.repeat.is_some_and(|r| r.0 == id) {
+                self.repeat = None;
+            }
             self.tabs.remove(i);
             if self.active == Some(id) {
                 self.active = self.tabs.get(i).or_else(|| self.tabs.last()).map(|t| t.id);

@@ -12,6 +12,7 @@ pub(super) const TIMELINE: usize = 5;
 pub(super) const IMAGE: usize = 6;
 pub(super) const QUERY: usize = 7;
 pub(super) const INSPECT: usize = 8;
+pub(super) const TEXT: usize = 9;
 fn raster(bytes: &[u8]) -> Option<Arc<gpui::Image>> {
     let kind = image::guess_format(bytes).ok()?;
     let format = match kind {
@@ -75,6 +76,7 @@ pub(super) struct Snapshot {
 pub(super) struct Preview {
     image: Option<Arc<gpui::Image>>,
     jwt: Option<String>,
+    text: Option<String>,
     snapshot: Snapshot,
     json: Option<Value>,
 }
@@ -89,7 +91,7 @@ pub(super) fn preview(result: &ExecutionResponse) -> Preview {
     } else {
         serde_json::from_slice::<Value>(bytes).ok()
     };
-    let body = if binary {
+    let mut body = if binary {
         let mut text = String::from("Binary · first 4 KiB in hex\n");
         for (i, chunk) in bytes[..bytes.len().min(4096)].chunks(16).enumerate() {
             let _ = write!(text, "\n{:06x}   ", i * 16);
@@ -112,7 +114,20 @@ pub(super) fn preview(result: &ExecutionResponse) -> Preview {
     } else {
         String::from_utf8_lossy(bytes).into_owned()
     };
+    let mut text = None;
+    if !partial && !binary && json.is_none() && body.trim_start().starts_with('<') {
+        let html = result.headers.iter().any(|h| {
+            h.name.eq_ignore_ascii_case("content-type") && h.value.to_lowercase().contains("html")
+        }) || body.trim_start().to_ascii_lowercase().starts_with("<html");
+        if let Some((pretty, plain)) = media::markup(bytes, html) {
+            body = pretty;
+            if html {
+                text = Some(plain)
+            }
+        }
+    }
     Preview {
+        text,
         image: if binary && !partial {
             raster(bytes)
         } else {
@@ -180,7 +195,7 @@ pub(super) struct Response {
     pub page: usize,
     pub environment: String,
     previous: Option<Snapshot>,
-    pages: [Option<Code>; 9],
+    pages: [Option<Code>; 10],
     image: Option<Arc<gpui::Image>>,
     lines: Vec<String>,
     pub historical: bool,
@@ -217,6 +232,7 @@ impl Response {
                 None,
                 None,
                 display.jwt.map(|s| code(s, false, w, cx)),
+                display.text.map(|s| code(s, false, w, cx)),
             ],
             image: display.image,
             lines: Vec::new(),
@@ -267,7 +283,7 @@ impl Response {
             DIFF => self.previous.is_some(),
             TIMELINE | 2 => !self.historical,
             IMAGE => self.image.is_some(),
-            INSPECT | QUERY => self.pages[page].is_some(),
+            TEXT | INSPECT | QUERY => self.pages[page].is_some(),
             1 => !self.snapshot.binary,
             _ => true,
         }
@@ -434,6 +450,38 @@ impl InsomniaAppView {
         r.lines.clear();
         r.comparing = false;
         self.response_page(id, DIFF, w, cx)
+    }
+    pub(super) fn query_xml(&mut self, path: String, w: &mut Window, cx: &mut Cx) {
+        let Some(t) = self.current() else { return };
+        let id = t.id;
+        let Some(r) = &t.response else {
+            return self.note("Open XML first", true, cx);
+        };
+        let bytes = r.result.body.clone();
+        let generation = r.generation;
+        cx.spawn_in(w, async move |this, cx| {
+            let result = tokio::task::spawn_blocking(move || media::xpath(&bytes, &path))
+                .await
+                .unwrap_or_else(|_| Err("XPath interrupted".into()));
+            let _ = this.update_in(cx, |v, w, cx| {
+                let Some(r) = v
+                    .tab(id)
+                    .and_then(|t| t.response.as_mut())
+                    .filter(|r| r.generation == generation)
+                else {
+                    return;
+                };
+                match result {
+                    Ok(s) => {
+                        r.pages[QUERY] = Some(code(s, false, w, cx));
+                        r.page = QUERY;
+                        cx.notify()
+                    }
+                    Err(e) => v.note(e, true, cx),
+                }
+            });
+        })
+        .detach()
     }
     pub(super) fn query_json(
         &mut self,

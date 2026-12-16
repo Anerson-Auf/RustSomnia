@@ -37,6 +37,9 @@ pub(super) enum Action {
     Palette,
     Environment,
     Cookies,
+    Repeat,
+    PreviewMedia,
+    XPath,
     Query,
     Compare,
     History,
@@ -90,6 +93,9 @@ pub(super) const COMMANDS: &[(Action, &str, &str)] = &[
     (Generate, "Generate code template…", ""),
     (Export, "Copy redacted cURL", ""),
     (FormatBody, "Format JSON", "Ctrl+Shift+F"),
+    (Repeat, "Start / stop periodic requests", ""),
+    (PreviewMedia, "Open PDF or audio in default viewer…", ""),
+    (XPath, "Query XML with XPath…", ""),
     (Query, "Query JSON response…", ""),
     (Compare, "Compare with history", ""),
     (History, "Recent responses", "Ctrl+H"),
@@ -268,6 +274,8 @@ impl InsomniaAppView {
             Environment => return self.show(Menu::Environments, w, cx),
             Cookies => return self.show(Menu::Cookies, w, cx),
             Workspace => return self.show(Menu::Workspaces, w, cx),
+            PreviewMedia => return self.preview_media(w, cx),
+            XPath => return self.form(Form::XPath, "/*", w, cx),
             Query => return self.form(Form::Query, "$", w, cx),
             Compare => return self.show(Menu::Compare, w, cx),
             History => return self.show(Menu::History, w, cx),
@@ -350,6 +358,12 @@ impl InsomniaAppView {
                     cx,
                 );
             }
+            Repeat => {
+                if self.repeat.take().is_some() {
+                    return self.note("Polling stopped", false, cx);
+                }
+                return self.form(Form::Repeat, "30", w, cx);
+            }
             PreviewUrl => return self.preview_url(w, cx),
             Capture => {
                 if !t.saved || self.environment().is_none() {
@@ -390,6 +404,7 @@ impl InsomniaAppView {
                 return self.select(self.tabs[index].id, w, cx);
             }
             Cancel => {
+                self.repeat = None;
                 if let Some(t) = self.tab(id)
                     && t.running.is_some()
                 {
