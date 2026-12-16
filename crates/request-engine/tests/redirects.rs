@@ -49,6 +49,33 @@ async fn reply(listener: &TcpListener, response: &str) -> String {
 }
 
 #[tokio::test]
+async fn cookies_follow_same_origin_redirects_without_overriding_explicit_headers() {
+    let (listener, url) = server().await;
+    let server = tokio::spawn(async move {
+        let redirect = FOUND.replace(
+            "Location:",
+            "Set-Cookie: sid=abc; HttpOnly; Path=/\r\nLocation:",
+        );
+        let ok = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        reply(&listener, &redirect).await;
+        let redirected = reply(&listener, ok).await;
+        let explicit = reply(&listener, ok).await;
+        (redirected, explicit)
+    });
+    let engine = RequestEngine::new();
+    engine.execute(request(url.clone())).await.unwrap();
+    let mut req = request(url);
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert(reqwest::header::COOKIE, "manual=yes".parse().unwrap());
+    req.headers = Some(headers);
+    engine.execute(req).await.unwrap();
+    let (redirected, explicit) = server.await.unwrap();
+    assert!(redirected.contains("\r\ncookie: sid=abc\r\n"));
+    assert!(explicit.contains("\r\ncookie: manual=yes\r\n"));
+    assert!(!explicit.contains("sid=abc"));
+}
+
+#[tokio::test]
 async fn stops_before_posting_to_another_port() {
     let (source, url) = server().await;
     let (destination, target) = server().await;

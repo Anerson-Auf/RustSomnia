@@ -4,6 +4,7 @@ pub(super) enum Menu {
     Search,
     Commands,
     Method,
+    Cookies,
     Environments,
     Variables,
     Workspaces,
@@ -26,6 +27,7 @@ enum Pick {
     Run(Action),
     Open(Uuid),
     Method(SomniaMethod),
+    ForgetCookies(String, Option<String>),
     Workspace(usize),
     Environment(Option<Uuid>),
     Insert(String),
@@ -175,6 +177,29 @@ impl InsomniaAppView {
                 for m in METHODS {
                     add(method(&m), "", Pick::Method(m))
                 }
+                add(
+                    "WebSocket",
+                    "ws:// or wss://",
+                    Pick::Method(SomniaMethod::WebSocket),
+                );
+                add("SSE", "Server-sent events", Pick::Method(SomniaMethod::Sse));
+            }
+            Menu::Cookies => {
+                for (origin, mut names) in self.services.cookies(self.scope()) {
+                    names.dedup();
+                    add(
+                        &origin,
+                        "Clear all…",
+                        Pick::ForgetCookies(origin.clone(), None),
+                    );
+                    for name in names {
+                        add(
+                            &format!("  {name}  ·  {origin}"),
+                            "Remove…",
+                            Pick::ForgetCookies(origin.clone(), Some(name)),
+                        );
+                    }
+                }
             }
             Menu::Workspaces => {
                 for (i, ws) in self.workspaces.iter().enumerate() {
@@ -255,10 +280,49 @@ impl InsomniaAppView {
             }
             Pick::New(folder) => self.draft(transfer::blank(), Some(folder), w, cx),
             Pick::Open(id) => self.select(id, w, cx),
+            Pick::ForgetCookies(origin, name) => {
+                let scope = self.scope();
+                let detail = name
+                    .as_ref()
+                    .map(|key| format!("{key} on all paths at {origin}"))
+                    .unwrap_or_else(|| origin.clone());
+                let prompt = w.prompt(
+                    PromptLevel::Warning,
+                    if name.is_some() {
+                        "Remove this cookie?"
+                    } else {
+                        "Clear cookies for this origin?"
+                    },
+                    Some(&detail),
+                    &["Cancel", "Remove"],
+                    cx,
+                );
+                cx.spawn(async move |this, cx| {
+                    if matches!(prompt.await, Ok(1)) {
+                        let _ = this.update(cx, |v, cx| {
+                            v.services.forget_cookies(scope, &origin, name.as_deref());
+                            v.note("Cookies removed", false, cx);
+                        });
+                    }
+                })
+                .detach();
+            }
             Pick::Method(m) => {
                 if let Some(id) = self.active
                     && let Some(t) = self.tab(id)
                 {
+                    if t.running.is_some() {
+                        return self.note("Stop the active request first", false, cx);
+                    }
+                    if t.method == m {
+                        return;
+                    }
+                    if m.is_stream() || t.method.is_stream() {
+                        t.live = None;
+                        t.response = None;
+                        t.error = None;
+                        t.section = Section::Params;
+                    }
                     t.method = m;
                     self.changed(id, cx)
                 }
@@ -494,7 +558,8 @@ impl InsomniaAppView {
         let title = match p.menu {
             Some(Menu::Search) => "Open request",
             Some(Menu::Commands) => "Commands",
-            Some(Menu::Method) => "Choose HTTP method",
+            Some(Menu::Method) => "HTTP method or stream",
+            Some(Menu::Cookies) => "Cookies · current workspace and environment",
             Some(Menu::Environments) => "Environments",
             Some(Menu::Workspaces) => "Workspaces",
             Some(Menu::History) => "Recent requests · this session",
@@ -548,7 +613,9 @@ impl InsomniaAppView {
                 .min_h_0()
                 .max_h(px((height - 215.).min(390.)));
             if list.is_empty() {
-                rows = rows.child(div().py_2().child(if menu == Menu::Variables {
+                rows = rows.child(div().py_2().child(if menu == Menu::Cookies {
+                    "No matching cookies. Sessions live until you quit."
+                } else if menu == Menu::Variables {
                     "No matching variables. Use Ctrl+E to edit environments."
                 } else {
                     "No matching items"

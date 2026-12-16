@@ -8,6 +8,14 @@ pub enum SomniaMethod {
     Delete,
     Head,
     Options,
+    WebSocket,
+    Sse,
+}
+
+impl SomniaMethod {
+    pub fn is_stream(&self) -> bool {
+        matches!(self, Self::WebSocket | Self::Sse)
+    }
 }
 
 #[derive(Debug, Clone)]

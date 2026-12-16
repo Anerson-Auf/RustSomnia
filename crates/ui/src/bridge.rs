@@ -24,7 +24,32 @@ pub enum UpdateProgress {
 /// Dropping a prepared update discards the staged files without restarting.
 pub type ApplyUpdate = Box<dyn FnOnce() -> Result<(), String> + Send>;
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SessionScope(pub Uuid, pub Option<Uuid>);
+
+pub enum StreamEvent {
+    Connected(String),
+    Incoming(String),
+    Outgoing(String),
+    Closed(String),
+}
+
+pub struct StreamChannels {
+    pub events: tokio::sync::mpsc::Sender<StreamEvent>,
+    pub messages: tokio::sync::mpsc::Receiver<String>,
+    pub timeout: std::time::Duration,
+}
+
 pub trait AppServices: Send + Sync + 'static {
+    fn cookies(&self, scope: SessionScope) -> Vec<(String, Vec<String>)>;
+    fn forget_cookies(&self, scope: SessionScope, origin: &str, name: Option<&str>);
+    fn stream(
+        &self,
+        workspace: Uuid,
+        request: Request,
+        environment: Option<Environment>,
+        channels: StreamChannels,
+    ) -> BoxFuture<'_, Result<(), String>>;
     fn window_ready(&self) -> Option<(String, bool)>;
     fn check_updates(&self, manual: bool) -> BoxFuture<'_, Result<Option<String>, String>>;
     fn postpone_update(&self, version: String) -> BoxFuture<'_, Result<(), String>>;
@@ -72,6 +97,7 @@ pub trait AppServices: Send + Sync + 'static {
     fn save_workspace(&self, workspace: Workspace) -> BoxFuture<'_, Result<(), StorageError>>;
     fn execute_request(
         &self,
+        workspace: Uuid,
         request: Request,
         environment: Option<Environment>,
     ) -> BoxFuture<'_, Result<ExecutionResponse, ExecuteRequestError>>;

@@ -1,5 +1,6 @@
-
 mod auth;
+mod cookies;
+pub use cookies::SessionCookies;
 mod builder_ext;
 mod errors;
 mod response;
@@ -37,6 +38,7 @@ pub struct Request {
 
 pub struct RequestEngine {
     client: Client,
+    cookies: std::sync::Arc<SessionCookies>,
 }
 impl Default for RequestEngine {
     fn default() -> Self {
@@ -45,7 +47,9 @@ impl Default for RequestEngine {
 }
 impl RequestEngine {
     pub fn new() -> Self {
+        let cookies = std::sync::Arc::new(SessionCookies::default());
         let client = Client::builder()
+            .cookie_provider(cookies.clone())
             .referer(false)
             .redirect(Policy::custom(|attempt| {
                 // Custom headers and replayable bodies can both carry credentials.
@@ -61,7 +65,15 @@ impl RequestEngine {
             }))
             .build()
             .expect("initialize HTTP client");
-        Self { client }
+        Self { client, cookies }
+    }
+
+    pub fn cookies(&self) -> &SessionCookies {
+        &self.cookies
+    }
+
+    pub fn client(&self) -> &Client {
+        &self.client
     }
 
     /// Follows redirects within the original HTTP origin. A change of scheme,

@@ -80,6 +80,8 @@ pub(crate) fn method_to_str(method: &SomniaMethod) -> &'static str {
         SomniaMethod::Delete => "DELETE",
         SomniaMethod::Head => "HEAD",
         SomniaMethod::Options => "OPTIONS",
+        SomniaMethod::WebSocket => "WS",
+        SomniaMethod::Sse => "SSE",
     }
 }
 
@@ -92,6 +94,8 @@ pub(crate) fn str_to_method(raw: &str) -> Result<SomniaMethod, String> {
         "DELETE" => Ok(SomniaMethod::Delete),
         "HEAD" => Ok(SomniaMethod::Head),
         "OPTIONS" => Ok(SomniaMethod::Options),
+        "WS" => Ok(SomniaMethod::WebSocket),
+        "SSE" => Ok(SomniaMethod::Sse),
         other => Err(format!("Unknown HTTP method: {other}")),
     }
 }

@@ -4,6 +4,9 @@ mod execution;
 mod layout;
 mod migration;
 mod panels;
+mod responses;
+use responses::Response;
+mod streams;
 mod tab;
 mod updates;
 use crate::{
@@ -156,6 +159,9 @@ impl InsomniaAppView {
             .environments
             .iter()
             .find(|env| Some(env.id) == self.ws().active_environment)
+    }
+    fn scope(&self) -> crate::bridge::SessionScope {
+        crate::bridge::SessionScope(self.ws().id, self.environment().map(|e| e.id))
     }
     fn current(&self) -> Option<&Tab> {
         self.tabs.iter().find(|t| Some(t.id) == self.active)

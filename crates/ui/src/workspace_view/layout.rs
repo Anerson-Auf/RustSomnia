@@ -61,77 +61,105 @@ impl Render for DragRequest {
     }
 }
 impl InsomniaAppView {
-    fn tree(&self, nodes: &[Collection], depth: usize, cx: &Cx) -> gpui::Div {
+    fn visible_count(&self, nodes: &[Collection]) -> usize {
+        nodes
+            .iter()
+            .map(|folder| {
+                if self.expanded.contains(&folder.id) {
+                    1 + folder.requests.len() + self.visible_count(&folder.collections)
+                } else {
+                    1
+                }
+            })
+            .sum()
+    }
+    fn visible_rows(
+        &self,
+        nodes: &[Collection],
+        depth: usize,
+        range: &std::ops::Range<usize>,
+        offset: &mut usize,
+        rows: &mut Vec<gpui::AnyElement>,
+        cx: &Cx,
+    ) {
         let theme = Theme::default();
-        let mut tree = column().flex_shrink_0().gap_1();
         for folder in nodes {
+            if *offset >= range.end {
+                return;
+            }
             let id = folder.id;
             let open = self.expanded.contains(&id);
             let pad = px(6. + (depth.min(5) as f32) * 12.);
-            tree = tree.child(
-                row()
-                    .id(SharedString::from(format!("folder-{id}")))
-                    .pl(pad)
-                    .rounded_md()
-                    .h(px(30.))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(theme.bg_hover))
-                    .drag_over::<DragRequest>(move |s, _, _, _| {
-                        s.bg(theme.bg_selected)
-                            .border_1()
-                            .border_color(theme.accent)
-                    })
-                    .on_drop(
-                        cx.listener(move |v, drag: &DragRequest, w, cx| {
+            if range.contains(&*offset) {
+                rows.push(
+                    row()
+                        .id(SharedString::from(format!("folder-{id}")))
+                        .pl(pad)
+                        .rounded_md()
+                        .h(px(30.))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(theme.bg_hover))
+                        .drag_over::<DragRequest>(move |s, _, _, _| {
+                            s.bg(theme.bg_selected)
+                                .border_1()
+                                .border_color(theme.accent)
+                        })
+                        .on_drop(cx.listener(move |v, drag: &DragRequest, w, cx| {
                             v.move_to(drag.0, id, w, cx)
-                        }),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |v, _, w, cx| v.show(Menu::Folder(id), w, cx)),
-                    )
-                    .child(
-                        row()
-                            .id(SharedString::from(format!("fold-{id}")))
-                            .h_full()
-                            .flex_1()
-                            .on_click(cx.listener(move |v, _, _, cx| {
-                                if !v.expanded.remove(&id) {
-                                    v.expanded.insert(id);
-                                }
-                                cx.notify()
-                            }))
-                            .child(if open { "▾" } else { "▸" })
-                            .child(div().truncate().child(folder.name.clone())),
-                    )
-                    .child(
-                        btn(
-                            SharedString::from(format!("new-{id}")),
-                            "+",
-                            "New request in this folder",
+                        }))
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |v, _, w, cx| v.show(Menu::Folder(id), w, cx)),
                         )
-                        .on_click(cx.listener(move |v, _, w, cx| {
-                            v.draft(transfer::blank(), Some(id), w, cx)
-                        })),
-                    )
-                    .child(
-                        btn(
-                            SharedString::from(format!("options-{id}")),
-                            "···",
-                            "Folder actions",
+                        .child(
+                            row()
+                                .id(SharedString::from(format!("fold-{id}")))
+                                .h_full()
+                                .flex_1()
+                                .on_click(cx.listener(move |v, _, _, cx| {
+                                    if !v.expanded.remove(&id) {
+                                        v.expanded.insert(id);
+                                    }
+                                    cx.notify()
+                                }))
+                                .child(if open { "▾" } else { "▸" })
+                                .child(div().truncate().child(folder.name.clone())),
                         )
-                        .on_click(cx.listener(move |v, _, w, cx| v.show(Menu::Folder(id), w, cx))),
-                    ),
-            );
+                        .child(
+                            btn(
+                                SharedString::from(format!("new-{id}")),
+                                "+",
+                                "New request in this folder",
+                            )
+                            .on_click(cx.listener(
+                                move |v, _, w, cx| v.draft(transfer::blank(), Some(id), w, cx),
+                            )),
+                        )
+                        .child(
+                            btn(
+                                SharedString::from(format!("options-{id}")),
+                                "···",
+                                "Folder actions",
+                            )
+                            .on_click(
+                                cx.listener(move |v, _, w, cx| v.show(Menu::Folder(id), w, cx)),
+                            ),
+                        )
+                        .into_any_element(),
+                );
+            }
+            *offset += 1;
             if !open {
                 continue;
             }
-            for r in &folder.requests {
+            let skip = range.start.saturating_sub(*offset);
+            let end = range.end.saturating_sub(*offset);
+            for r in folder.requests.iter().take(end).skip(skip) {
                 let id = r.id;
                 let active = self.active == Some(id);
                 let label = method(&r.method);
                 let drag = DragRequest(id, format!("{label}  {}", r.name));
-                tree = tree.child(
+                rows.push(
                     row()
                         .id(SharedString::from(format!("request-{id}")))
                         .pl(pad + px(8.))
@@ -175,12 +203,13 @@ impl InsomniaAppView {
                             .on_click(
                                 cx.listener(move |v, _, w, cx| v.show(Menu::Request(id), w, cx)),
                             ),
-                        ),
+                        )
+                        .into_any_element(),
                 );
             }
-            tree = tree.child(self.tree(&folder.collections, depth + 1, cx))
+            *offset += folder.requests.len();
+            self.visible_rows(&folder.collections, depth + 1, range, offset, rows, cx);
         }
-        tree
     }
     fn sidebar_view(&self, cx: &Cx) -> impl IntoElement {
         let theme = Theme::default();
@@ -216,8 +245,7 @@ impl InsomniaAppView {
             .child(
                 column()
                     .flex_1()
-                    .id("collection-tree")
-                    .overflow_y_scroll()
+                    .overflow_hidden()
                     .when(self.ws().collections.is_empty(), |el| {
                         el.child(
                             div()
@@ -226,10 +254,36 @@ impl InsomniaAppView {
                                 .child("Save a request to start a collection."),
                         )
                     })
-                    .child(self.tree(&self.ws().collections, 0, cx)),
+                    .when(!self.ws().collections.is_empty(), |el| {
+                        el.child(
+                            gpui::uniform_list(
+                                ("collection-tree", self.ws().id.as_u128() as usize),
+                                self.visible_count(&self.ws().collections),
+                                cx.processor(|v, range: std::ops::Range<usize>, _, cx| {
+                                    let mut rows = Vec::with_capacity(range.len());
+                                    let mut offset = 0;
+                                    v.visible_rows(
+                                        &v.ws().collections,
+                                        0,
+                                        &range,
+                                        &mut offset,
+                                        &mut rows,
+                                        cx,
+                                    );
+                                    rows
+                                }),
+                            )
+                            .size_full(),
+                        )
+                    }),
             )
             .when(!self.tabs.is_empty(), |el| {
-                el.child(command(Action::Import, "Paste cURL", cx))
+                el.child(
+                    row()
+                        .flex_wrap()
+                        .child(command(Action::Import, "Paste cURL", cx))
+                        .child(command(Action::Migrate, "Import JSON", cx)),
+                )
             })
     }
     fn tabs_view(&self, cx: &Cx) -> impl IntoElement {
@@ -244,7 +298,9 @@ impl InsomniaAppView {
             let active = self.active == Some(id);
             let name = read(&tab.name, cx);
             let label = if name.is_empty() { "Untitled" } else { &name };
-            let indicator = if tab.running.is_some() {
+            let indicator = if tab.live.as_ref().is_some_and(|s| s.connected) {
+                "↔ "
+            } else if tab.running.is_some() {
                 "… "
             } else if tab.dirty {
                 "● "
@@ -354,7 +410,11 @@ impl InsomniaAppView {
                     .child(command(Action::Import, "Paste cURL", cx).secondary()),
             )
             .child(command(Action::Find, "Open a saved request   Ctrl+P", cx))
-            .child(command(Action::Migrate, "Import Insomnia v4 JSON…", cx))
+            .child(command(
+                Action::Migrate,
+                "Import Postman or Insomnia JSON…",
+                cx,
+            ))
     }
 }
 impl Render for InsomniaAppView {
@@ -413,7 +473,15 @@ impl Render for InsomniaAppView {
                     .border_color(t.border)
                     .child(command(Action::Sidebar, "☰", cx))
                     .child(div().text_color(t.text_primary).child("Rustsomnia"))
-                    .child(command(Action::Palette, "Commands   Ctrl+Shift+P", cx))
+                    .child(command(
+                        Action::Palette,
+                        if width < 820. {
+                            "Commands"
+                        } else {
+                            "Commands   Ctrl+Shift+P"
+                        },
+                        cx,
+                    ))
                     .child(div().flex_1())
                     .child(
                         command(
@@ -421,7 +489,11 @@ impl Render for InsomniaAppView {
                             format!(
                                 "{}  ▾",
                                 self.environment()
-                                    .map(|e| e.name.chars().take(22).collect::<String>())
+                                    .map(|e| e
+                                        .name
+                                        .chars()
+                                        .take(if width < 820. { 14 } else { 22 })
+                                        .collect::<String>())
                                     .unwrap_or_else(|| "No environment".into())
                             ),
                             cx,
@@ -470,6 +542,7 @@ impl Render for InsomniaAppView {
                         .text_color(if error { t.danger } else { t.text_secondary })
                         .child(msg),
                 )
+                .child(command(Action::Cookies, "Cookies", cx))
                 .child(command(
                     Action::Updates,
                     if self.checking {

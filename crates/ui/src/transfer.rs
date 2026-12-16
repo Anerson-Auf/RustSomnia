@@ -18,6 +18,8 @@ pub fn method(m: &SomniaMethod) -> &'static str {
         SomniaMethod::Delete => "DELETE",
         SomniaMethod::Options => "OPTIONS",
         SomniaMethod::Head => "HEAD",
+        SomniaMethod::WebSocket => "WS",
+        SomniaMethod::Sse => "SSE",
     }
 }
 pub fn blank() -> Request {
@@ -103,6 +105,9 @@ pub fn parse_curl(text: &str) -> Result<Request, String> {
     Ok(req)
 }
 pub fn export_curl(r: &Request) -> Result<String, String> {
+    if r.method.is_stream() {
+        return Err("Choose an HTTP method to copy cURL".into());
+    }
     let mut args = vec!["curl".to_owned(), "-X".into(), method(&r.method).into()];
     // Never resolve variables or export literal credentials, query values or payloads.
     let mut url = r.url.split(['?', '#']).next().unwrap_or("").to_owned();

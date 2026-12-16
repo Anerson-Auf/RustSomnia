@@ -1,0 +1,311 @@
+use super::*;
+
+fn text(v: &Value, key: &str) -> String {
+    v[key].as_str().unwrap_or_default().into()
+}
+
+fn auth(value: &Value) -> Option<Option<Auth>> {
+    let Some(kind) = value["type"].as_str() else {
+        return Some(None);
+    };
+    let fields = &value[kind];
+    let get = |key: &str| {
+        fields
+            .as_array()
+            .and_then(|list| list.iter().find(|f| f["key"] == key))
+            .map(|f| text(f, "value"))
+            .unwrap_or_else(|| text(fields, key))
+    };
+    Some(match kind {
+        "noauth" => None,
+        "basic" => Some(Auth::Basic {
+            username: get("username"),
+            password: get("password"),
+        }),
+        "bearer" => Some(Auth::Bearer {
+            token: get("token"),
+        }),
+        "apikey" => Some(Auth::ApiKey {
+            key: get("key"),
+            value: get("value"),
+            location: if get("in") == "query" {
+                ApiKeyLocation::Query
+            } else {
+                ApiKeyLocation::Header
+            },
+        }),
+        _ => return None,
+    })
+}
+
+fn request(item: &Value, parent_auth: &Value) -> Option<Request> {
+    let src = &item["request"];
+    let mut r = transfer::blank();
+    r.name = text(item, "name");
+    let verb = src["method"].as_str().unwrap_or("GET").to_ascii_uppercase();
+    r.method = METHODS.into_iter().find(|m| method(m) == verb)?;
+    let url = &src["url"];
+    r.url = src
+        .as_str()
+        .or_else(|| url.as_str())
+        .or_else(|| url["raw"].as_str())
+        .unwrap_or_default()
+        .to_owned();
+    if r.url.is_empty() {
+        let host = url["host"].as_str().map(str::to_owned).or_else(|| {
+            url["host"].as_array().map(|parts| {
+                parts
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(".")
+            })
+        })?;
+        if host.is_empty() {
+            return None;
+        }
+        let prefix = url["protocol"]
+            .as_str()
+            .map(|s| format!("{s}://"))
+            .unwrap_or_default();
+        let port = url["port"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(|s| format!(":{s}"))
+            .unwrap_or_default();
+        let path = url["path"].as_str().map(str::to_owned).unwrap_or_else(|| {
+            url["path"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join("/")
+        });
+        r.url = format!("{prefix}{host}{port}/{path}");
+    }
+    if let Some(params) = url["query"].as_array().filter(|q| !q.is_empty()) {
+        if let Some(i) = r.url.find('?') {
+            r.url.truncate(i);
+        }
+        for p in params {
+            r.query.push(QueryParam {
+                name: text(p, "key"),
+                value: text(p, "value"),
+                enabled: p["disabled"] != true,
+            });
+        }
+    }
+    if let Some(vars) = url["variable"].as_array() {
+        let bindings: HashMap<_, _> = vars
+            .iter()
+            .filter(|v| v["disabled"] != true)
+            .filter_map(|v| Some((v["key"].as_str()?, v["value"].as_str()?)))
+            .collect();
+        let (base, suffix) = r
+            .url
+            .split_at(r.url.find(['?', '#']).unwrap_or(r.url.len()));
+        let mut resolved = String::new();
+        for (i, segment) in base.split('/').enumerate() {
+            if i > 0 {
+                resolved.push('/');
+            }
+            let value = segment
+                .strip_prefix(':')
+                .and_then(|k| bindings.get(k))
+                .copied()
+                .unwrap_or(segment);
+            if resolved.len() + value.len() > 1024 * 1024 {
+                return None;
+            }
+            resolved.push_str(value);
+        }
+        resolved.push_str(suffix);
+        r.url = resolved;
+    }
+    if let Some(raw) = src["header"].as_str() {
+        for line in raw.lines().filter(|s| !s.trim().is_empty()) {
+            let (name, value) = line.split_once(':')?;
+            r.headers.entries.push(Header {
+                name: name.trim().into(),
+                value: value.trim().into(),
+                enabled: true,
+            });
+        }
+    }
+    for h in src["header"].as_array().into_iter().flatten() {
+        r.headers.entries.push(Header {
+            name: text(h, "key"),
+            value: text(h, "value"),
+            enabled: h["disabled"] != true,
+        });
+    }
+    r.auth = auth(if src["auth"].is_null() {
+        parent_auth
+    } else {
+        &src["auth"]
+    })?;
+    let body = &src["body"];
+    if body["disabled"] != true {
+        r.body = match body["mode"].as_str() {
+            None => None,
+            Some("raw") => {
+                let raw = text(body, "raw");
+                let json = body["options"]["raw"]["language"] == "json"
+                    || r.headers.entries.iter().any(|h| {
+                        h.enabled
+                            && h.name.eq_ignore_ascii_case("content-type")
+                            && h.value.to_ascii_lowercase().contains("json")
+                    });
+                Some(if json {
+                    Body::Json(raw)
+                } else {
+                    Body::Raw(raw)
+                })
+            }
+            Some("urlencoded") => Some(Body::Form(
+                body["urlencoded"]
+                    .as_array()?
+                    .iter()
+                    .map(|f| FormField {
+                        name: text(f, "key"),
+                        value: text(f, "value"),
+                        enabled: f["disabled"] != true,
+                    })
+                    .collect(),
+            )),
+            Some("formdata") => {
+                let mut fields = Vec::new();
+                for f in body["formdata"].as_array()? {
+                    if f["type"] == "file" || !f["src"].is_null() {
+                        return None;
+                    }
+                    fields.push(MultipartField {
+                        name: text(f, "key"),
+                        value: MultipartValue::Text(text(f, "value")),
+                        enabled: f["disabled"] != true,
+                    });
+                }
+                Some(Body::Multipart(fields))
+            }
+            _ => return None,
+        };
+    }
+    Some(r)
+}
+
+struct Budget {
+    items: usize,
+    auth_bytes: usize,
+}
+fn populate(
+    items: &[Value],
+    parent: &Value,
+    folder: &mut Collection,
+    preview: &mut Preview,
+    depth: usize,
+    budget: &mut Budget,
+) -> Result<(), String> {
+    if depth > 40 {
+        return Err("Postman folders nested too deeply".into());
+    }
+    for item in items {
+        budget.items = budget
+            .items
+            .checked_sub(1)
+            .ok_or("Collection exceeds 10,000 items")?;
+        if let Some(children) = item["item"].as_array() {
+            let mut child = Collection::new(text(item, "name"));
+            let inherited = if item["auth"].is_null() {
+                parent
+            } else {
+                &item["auth"]
+            };
+            populate(children, inherited, &mut child, preview, depth + 1, budget)?;
+            folder.collections.push(child);
+        } else if let Some(r) = request(item, parent) {
+            let cost = match &r.auth {
+                Some(Auth::Basic { username, password }) => username.len() + password.len(),
+                Some(Auth::Bearer { token }) => token.len(),
+                Some(Auth::ApiKey { key, value, .. }) => key.len() + value.len(),
+                None => 0,
+            };
+            budget.auth_bytes = budget
+                .auth_bytes
+                .checked_sub(cost)
+                .ok_or("Too much inherited authentication data")?;
+            folder.requests.push(r);
+            preview.requests += 1;
+        } else {
+            preview.skipped += 1;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn parse(data: &Value) -> Result<Preview, String> {
+    let name = data["info"]["name"].as_str().unwrap_or("Postman");
+    let mut preview = Preview {
+        workspace: Workspace::new(format!("{name} (imported)")),
+        requests: 0,
+        skipped: 0,
+    };
+    let mut root = Collection::new(name);
+    populate(
+        data["item"].as_array().ok_or("Missing collection items")?,
+        &data["auth"],
+        &mut root,
+        &mut preview,
+        0,
+        &mut Budget {
+            items: 10000,
+            auth_bytes: 16 * 1024 * 1024,
+        },
+    )?;
+    if preview.requests == 0 {
+        return Err("No supported Postman HTTP requests found".into());
+    }
+    preview.workspace.collections.push(root);
+    let mut env = Environment::new("Collection variables");
+    for v in data["variable"].as_array().into_iter().flatten() {
+        let Some(key) = v["key"].as_str() else {
+            continue;
+        };
+        let value = match &v["value"] {
+            Value::String(s) => s.clone(),
+            Value::Number(_) | Value::Bool(_) => v["value"].to_string(),
+            _ => continue,
+        };
+        env.variables.insert(
+            key.to_owned(),
+            EnvironmentValue {
+                value,
+                enabled: v["disabled"] != true,
+                secret: true,
+            },
+        );
+    }
+    if !env.variables.is_empty() {
+        preview.workspace.active_environment = Some(env.id);
+        preview.workspace.environments.push(env);
+    }
+    Ok(preview)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn inherits_auth_deduplicates_params_and_excludes_files() {
+        let p = super::super::parse(br#"{"info":{"name":"API"},"variable":[{"key":"host","value":"example.org"}],
+          "auth":{"type":"bearer","bearer":[{"key":"token","value":"{{key}}"}]},
+          "item":[{"name":"Folder","item":[{"name":"GET","request":{"method":"GET",
+          "url":{"raw":"https://{{host}}?a=1","query":[{"key":"a","value":"1","disabled":true}]}}},
+          {"name":"Upload","request":{"url":"https://example.org","body":{"mode":"file","file":{"src":"local"}}}}]}]}"#).unwrap();
+        assert_eq!((p.requests, p.skipped), (1, 1));
+        let req = &p.workspace.collections[0].collections[0].requests[0];
+        assert_eq!(req.url, "https://{{host}}");
+        assert!(!req.query[0].enabled);
+        assert!(req.auth.is_some());
+        assert!(p.workspace.active_environment.is_some());
+    }
+}

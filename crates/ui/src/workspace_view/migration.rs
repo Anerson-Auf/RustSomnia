@@ -3,6 +3,7 @@
 use super::*;
 use serde_json::Value;
 use std::collections::HashMap;
+mod postman;
 
 struct Preview {
     workspace: Workspace,
@@ -83,9 +84,12 @@ fn request(v: &Value) -> Option<Request> {
 }
 fn parse(bytes: &[u8]) -> Result<Preview, String> {
     let data: Value =
-        serde_json::from_slice(bytes).map_err(|_| "Choose an Insomnia v4 JSON export")?;
+        serde_json::from_slice(bytes).map_err(|_| "Choose a Postman or Insomnia JSON export")?;
+    if data["item"].is_array() && data["info"].is_object() {
+        return postman::parse(&data);
+    }
     if data["__export_format"] != 4 {
-        return Err("Only Insomnia v4 JSON exports are supported".into());
+        return Err("Choose a Postman collection v2 or Insomnia v4 JSON file".into());
     }
     let resources = data["resources"].as_array().ok_or("Missing resources")?;
     if resources.len() > 10000 {
@@ -226,8 +230,8 @@ impl InsomniaAppView {
             let detail = format!(
                 concat!(
                     "{} HTTP requests · {} environments · {} skipped resources\n",
-                    "Only string variables are imported. Review authentication and templates ",
-                    "before sending. Scripts and inherited settings are omitted."
+                    "Review authentication and variables before sending. ",
+                    "Scripts, local files and saved responses are excluded."
                 ),
                 preview.requests,
                 preview.workspace.environments.len(),

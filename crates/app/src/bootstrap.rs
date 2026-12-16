@@ -1,4 +1,9 @@
+use insomnia_ui::bridge::{SessionScope, StreamChannels};
 use std::path::{Path, PathBuf};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
 
 use insomnia_ui::bridge::{AppServices, ApplyUpdate, BoxFuture, UpdateProgress};
 use uuid::Uuid;
@@ -20,9 +25,15 @@ use insomnia_storage::{SqliteStorageError, SqliteWorkspaceRepository};
 pub struct AppContainer {
     pub storage: SqliteWorkspaceRepository,
     pub http_executor: HttpExecutorAdapter,
+    sessions: Mutex<HashMap<SessionScope, Arc<RequestEngine>>>,
 }
 
 impl AppContainer {
+    fn session(&self, scope: SessionScope) -> Arc<RequestEngine> {
+        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        sessions.entry(scope).or_default().clone()
+    }
+
     pub fn new(db_path: impl AsRef<Path>) -> Result<Self, SqliteStorageError> {
         let storage = SqliteWorkspaceRepository::open(db_path)?;
         let engine = RequestEngine::new();
@@ -31,6 +42,7 @@ impl AppContainer {
         Ok(Self {
             storage,
             http_executor,
+            sessions: Mutex::default(),
         })
     }
 
@@ -42,6 +54,7 @@ impl AppContainer {
         Ok(Self {
             storage,
             http_executor,
+            sessions: Mutex::default(),
         })
     }
 
@@ -135,6 +148,36 @@ pub fn default_database_path() -> PathBuf {
 }
 
 impl AppServices for AppContainer {
+    fn cookies(&self, scope: SessionScope) -> Vec<(String, Vec<String>)> {
+        let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        sessions
+            .get(&scope)
+            .map(|s| s.cookies().entries())
+            .unwrap_or_default()
+    }
+
+    fn forget_cookies(&self, scope: SessionScope, origin: &str, name: Option<&str>) {
+        if let Some(session) = self
+            .sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&scope)
+        {
+            session.cookies().forget(origin, name);
+        }
+    }
+
+    fn stream(
+        &self,
+        workspace: Uuid,
+        request: Request,
+        environment: Option<Environment>,
+        channels: StreamChannels,
+    ) -> BoxFuture<'_, Result<(), String>> {
+        let engine = self.session(SessionScope(workspace, environment.as_ref().map(|e| e.id)));
+        Box::pin(crate::streams::run(engine, request, environment, channels))
+    }
+
     fn window_ready(&self) -> Option<(String, bool)> {
         #[cfg(windows)]
         return crate::updates::windows::window_ready();
@@ -253,10 +296,13 @@ impl AppServices for AppContainer {
 
     fn execute_request(
         &self,
+        workspace: Uuid,
         request: Request,
         environment: Option<Environment>,
     ) -> BoxFuture<'_, Result<ExecutionResponse, ExecuteRequestError>> {
-        let executor = self.http_executor.clone();
+        let executor = HttpExecutorAdapter::shared(
+            self.session(SessionScope(workspace, environment.as_ref().map(|e| e.id))),
+        );
         Box::pin(async move {
             ExecuteRequest::new(executor)
                 .execute(&request, environment.as_ref())

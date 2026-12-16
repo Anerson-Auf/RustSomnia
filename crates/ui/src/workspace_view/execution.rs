@@ -1,35 +1,15 @@
 use super::*;
 
-fn preview(result: &ExecutionResponse) -> [String; 3] {
-    let headers = result
-        .headers
-        .iter()
-        .map(|h| format!("{}: {}", h.name, h.value))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let raw = if result.body.contains(&0)
-        || (result.full_body.is_none() && std::str::from_utf8(&result.body).is_err())
-    {
-        "Binary response · use Save body to download".to_string()
-    } else {
-        String::from_utf8_lossy(&result.body).into_owned()
-    };
-    let pretty = if result.full_body.is_none() {
-        serde_json::from_slice::<serde_json::Value>(&result.body)
-            .ok()
-            .and_then(|v| serde_json::to_string_pretty(&v).ok())
-            .filter(|s| s.len() <= 2 * 1024 * 1024)
-    } else {
-        None
-    };
-    [pretty.unwrap_or_else(|| raw.clone()), raw, headers]
-}
 impl InsomniaAppView {
     pub(super) fn send(&mut self, w: &mut Window, cx: &mut Cx) {
         let Some(t) = self.current() else { return };
+        if t.method.is_stream() {
+            return self.connect_stream(w, cx);
+        }
         if t.running.is_some() {
             return;
         }
+        let previous = t.response.as_ref().map(|r| r.snapshot.clone());
         let request = t.snapshot(cx);
         let id = t.id;
         let token = Uuid::new_v4();
@@ -45,19 +25,26 @@ impl InsomniaAppView {
             environment
         );
         let services = self.services.clone();
+        let workspace = self.ws().id;
         let timeout = Duration::from_secs(self.timeout);
         self.defer_restart();
         let job = tokio::spawn(async move {
-            let result = tokio::time::timeout(timeout, services.execute_request(request, env))
-                .await
-                .map_err(|_| format!("Timed out after {} s", timeout.as_secs()))?
-                .map_err(|e| e.to_string())?;
-            let display = preview(&result);
-            Ok::<_, String>((result, display))
+            let result =
+                tokio::time::timeout(timeout, services.execute_request(workspace, request, env))
+                    .await
+                    .map_err(|_| format!("Timed out after {} s", timeout.as_secs()))?
+                    .map_err(|e| e.to_string())?;
+
+            tokio::task::spawn_blocking(move || {
+                let display = super::responses::preview(&result);
+                (result, display)
+            })
+            .await
+            .map_err(|_| "Could not prepare response preview".to_owned())
         });
         let Some(t) = self.tab(id) else { return };
         t.error = None;
-        t.response = None;
+
         t.running = Some((token, job.abort_handle()));
         self.message = None;
         cx.notify();
@@ -72,21 +59,10 @@ impl InsomniaAppView {
                 }
                 t.running = None;
                 match result {
-                    Ok((result, [pretty, raw, headers])) => {
+                    Ok((result, display)) => {
                         let status = result.status;
-                        let highlight = result.full_body.is_none()
-                            && pretty.trim_start().starts_with(['{', '[']);
-                        let pages = [
-                            code(pretty, highlight, w, cx),
-                            code(raw, false, w, cx),
-                            code(headers, false, w, cx),
-                        ];
-                        t.response = Some(Response {
-                            result,
-                            pages,
-                            page: 0,
-                            environment,
-                        });
+                        t.response =
+                            Some(Response::new(result, display, previous, environment, w, cx));
                         v.history.insert(0, (id, format!("{status}   {label}")));
                         v.history.truncate(100);
                     }
@@ -102,7 +78,11 @@ impl InsomniaAppView {
             return;
         };
         let full = resp.result.full_body.clone();
-        let bytes = resp.result.body.clone();
+        let bytes = if full.is_none() {
+            resp.result.body.clone()
+        } else {
+            Vec::new()
+        };
         self.defer_restart();
         cx.notify();
         let home = std::env::var_os("USERPROFILE")

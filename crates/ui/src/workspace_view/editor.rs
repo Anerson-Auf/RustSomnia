@@ -189,13 +189,16 @@ impl InsomniaAppView {
     pub(super) fn request_view(&self, t: &Tab, cx: &Cx) -> gpui::Div {
         let theme = Theme::default();
         let sending = t.running.is_some();
-        let mut bar = row().flex_shrink_0();
+        let mut bar = row().flex_wrap().flex_shrink_0();
         for (section, label, n) in [
             (Section::Params, "Params", t.params.len()),
             (Section::Headers, "Headers", t.headers.len()),
             (Section::Body, "Body", 0),
             (Section::Auth, "Auth", 0),
         ] {
+            if t.method.is_stream() && section == Section::Body {
+                continue;
+            }
             let title = if n == 0 {
                 label.to_owned()
             } else {
@@ -248,13 +251,28 @@ impl InsomniaAppView {
                 row()
                     .flex_shrink_0()
                     .child(
-                        btn("method", format!("{}  ▾", method(&t.method)), "HTTP method")
-                            .secondary()
-                            .on_click(cx.listener(|v, _, w, cx| v.show(Menu::Method, w, cx))),
+                        btn(
+                            "method",
+                            format!("{}  ▾", method(&t.method)),
+                            "HTTP method, WebSocket or SSE",
+                        )
+                        .secondary()
+                        .on_click(cx.listener(|v, _, w, cx| v.show(Menu::Method, w, cx))),
                     )
                     .child(input(&t.url, "Request URL"))
                     .child(if sending {
-                        command(Action::Cancel, "Cancel", cx).danger()
+                        command(
+                            Action::Cancel,
+                            if t.method.is_stream() {
+                                "Disconnect"
+                            } else {
+                                "Cancel"
+                            },
+                            cx,
+                        )
+                        .danger()
+                    } else if t.method.is_stream() {
+                        command(Action::Send, "Connect", cx).primary()
                     } else {
                         command(Action::Send, "Send  ↵", cx).primary()
                     }),
@@ -263,8 +281,16 @@ impl InsomniaAppView {
             .child(content)
     }
     pub(super) fn response_view(&self, t: &Tab, cx: &Cx) -> gpui::Div {
+        if t.method.is_stream() {
+            return self.stream_view(t, cx);
+        }
         let theme = Theme::default();
-        let view = column().size_full().bg(theme.bg_sidebar).p_3().gap_2();
+        let view = column()
+            .size_full()
+            .overflow_hidden()
+            .bg(theme.bg_sidebar)
+            .p_3()
+            .gap_2();
         let Some(r) = &t.response else {
             let (title, hint, color) = if t.running.is_some() {
                 (
@@ -299,21 +325,37 @@ impl InsomniaAppView {
         } else {
             format!("{:.1} KiB", res.body_size as f64 / 1024.)
         };
-        let mut bar = row().flex_wrap().flex_shrink_0();
-        for (i, label) in ["Pretty", "Raw", "Headers"].into_iter().enumerate() {
+        let mut bar = row()
+            .id("response-pages")
+            .flex_shrink_0()
+            .overflow_x_scroll();
+        for (i, label) in [
+            (0, "Pretty"),
+            (responses::TREE, "Tree"),
+            (1, "Raw"),
+            (2, "Headers"),
+            (responses::DIFF, "Diff"),
+        ] {
+            if !r.supports(i) {
+                continue;
+            }
             bar = bar.child(
-                btn(("page", i), label, label)
-                    .selected(r.page == i)
-                    .on_click(cx.listener(move |v, _, _, cx| {
-                        if let Some(r) = v.tab(id).and_then(|t| t.response.as_mut()) {
-                            r.page = i;
-                            cx.notify()
-                        }
-                    })),
+                btn(
+                    ("page", i),
+                    label,
+                    if i == responses::DIFF {
+                        "Compare with previous response"
+                    } else {
+                        label
+                    },
+                )
+                .selected(r.page == i)
+                .on_click(cx.listener(move |v, _, w, cx| v.response_page(id, i, w, cx))),
             )
         }
         view.child(
             row()
+                .flex_wrap()
                 .flex_shrink_0()
                 .gap_2()
                 .text_xs()
@@ -325,32 +367,46 @@ impl InsomniaAppView {
                 )
                 .child(format!("{} ms", res.elapsed.as_millis()))
                 .child(size)
-                .child(div().flex_1().truncate().child(r.environment.clone())),
+                .child(div().flex_1().truncate().child(r.environment.clone()))
+                .child(command(Action::Copy, "Copy", cx))
+                .child(command(Action::Download, "Save", cx)),
         )
-        .child(bar.child(command(Action::Copy, "Copy", cx)).child(command(
-            Action::Download,
-            "Save body",
-            cx,
-        )))
+        .when(t.running.is_some(), |el| {
+            el.child(
+                div()
+                    .text_xs()
+                    .text_color(theme.accent_hover)
+                    .child("Sending… · showing previous response"),
+            )
+        })
+        .when_some(t.error.clone(), |el, e| {
+            el.child(
+                div()
+                    .truncate()
+                    .text_xs()
+                    .text_color(theme.danger)
+                    .child(format!("{e} · showing previous response")),
+            )
+        })
+        .child(bar)
         .when(res.full_body.is_some(), |el| {
             el.child(
                 div()
                     .text_xs()
                     .text_color(theme.warning)
-                    .child("512 KiB preview · Save body for the full file"),
+                    .child("512 KiB preview · Save downloads the full file"),
             )
         })
-        .child(
-            column().flex_1().child(
-                Editor::new(&r.pages[r.page])
-                    .readonly(true)
-                    .h(relative(1.))
-                    .aria_label("Response"),
-            ),
-        )
-        .child(div().text_xs().child(format!(
-            "Headers in {} ms   ·   Ctrl+F to find",
-            res.headers_elapsed.as_millis()
+        .child(r.content(id, cx))
+        .child(div().truncate().text_xs().child(format!(
+            "Headers {} ms   ·   Body {} ms   ·   {}",
+            res.headers_elapsed.as_millis(),
+            res.elapsed.saturating_sub(res.headers_elapsed).as_millis(),
+            if r.page == responses::TREE {
+                "Click a branch to expand"
+            } else {
+                "Ctrl+F to find"
+            }
         )))
     }
 }

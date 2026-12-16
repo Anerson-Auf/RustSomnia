@@ -101,12 +101,6 @@ impl Pair {
         }
     }
 }
-pub(super) struct Response {
-    pub result: ExecutionResponse,
-    pub pages: [Code; 3],
-    pub page: usize,
-    pub environment: String,
-}
 pub(super) struct Tab {
     pub id: Uuid,
     pub folder: Option<Uuid>,
@@ -131,6 +125,7 @@ pub(super) struct Tab {
     pub api_key: Field,
     pub api_value: Field,
     pub running: Option<(Uuid, tokio::task::AbortHandle)>,
+    pub live: Option<super::streams::Live>,
     pub response: Option<Response>,
     pub error: Option<String>,
 }
@@ -143,6 +138,9 @@ impl Tab {
     pub fn cancel(&mut self) {
         if let Some((_, task)) = self.running.take() {
             task.abort()
+        }
+        if let Some(live) = self.live.as_mut() {
+            live.connected = false;
         }
     }
     pub fn new(
@@ -252,6 +250,7 @@ impl Tab {
             }
         })
         .detach();
+        let stream = r.method.is_stream();
         Self {
             id,
             folder,
@@ -261,7 +260,7 @@ impl Tab {
             method: r.method,
             name,
             url,
-            section: if format == Format::None {
+            section: if format == Format::None || stream {
                 Section::Params
             } else {
                 Section::Body
@@ -280,6 +279,7 @@ impl Tab {
             api_key,
             api_value,
             running: None,
+            live: None,
             response: None,
             error: None,
         }

@@ -24,6 +24,10 @@ pub struct HttpExecutorAdapter {
 }
 
 impl HttpExecutorAdapter {
+    pub(crate) fn shared(engine: Arc<RequestEngine>) -> Self {
+        Self { engine }
+    }
+
     pub fn new(engine: RequestEngine) -> Self {
         Self {
             engine: Arc::new(engine),
@@ -41,6 +45,11 @@ impl HttpExecutor for HttpExecutorAdapter {
             SomniaMethod::Delete => Method::DELETE,
             SomniaMethod::Head => Method::HEAD,
             SomniaMethod::Options => Method::OPTIONS,
+            SomniaMethod::WebSocket | SomniaMethod::Sse => {
+                return Err(ExecutionError::InvalidRequest(
+                    "Use the stream transport".into(),
+                ));
+            }
         };
 
         let base_url =

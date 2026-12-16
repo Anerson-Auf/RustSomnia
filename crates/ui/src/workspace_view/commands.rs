@@ -21,6 +21,7 @@ pub(super) enum Action {
     Find,
     Palette,
     Environment,
+    Cookies,
     History,
     FormatBody,
     Sidebar,
@@ -41,8 +42,8 @@ pub(super) const COMMANDS: &[(Action, &str, &str)] = &[
     (New, "New request", "Ctrl+N"),
     (Find, "Open request", "Ctrl+P"),
     (FocusUrl, "Focus URL", "Ctrl+L"),
-    (Send, "Send request", "Ctrl+Enter"),
-    (Cancel, "Cancel request", "Ctrl+Shift+Enter"),
+    (Send, "Send or connect", "Ctrl+Enter"),
+    (Cancel, "Cancel or disconnect", "Ctrl+Shift+Enter"),
     (Save, "Save request", "Ctrl+S"),
     (Duplicate, "Duplicate request", "Ctrl+D"),
     (Rename, "Rename request", "F2"),
@@ -50,11 +51,12 @@ pub(super) const COMMANDS: &[(Action, &str, &str)] = &[
     (Next, "Next tab", "Ctrl+Tab"),
     (Previous, "Previous tab", "Ctrl+Shift+Tab"),
     (Import, "Paste cURL", "Ctrl+Shift+V"),
-    (Migrate, "Import Insomnia v4 JSON…", "Ctrl+Shift+I"),
+    (Migrate, "Import Postman or Insomnia JSON…", "Ctrl+Shift+I"),
     (Export, "Copy redacted cURL", ""),
     (FormatBody, "Format JSON", "Ctrl+Shift+F"),
     (History, "Recent responses", "Ctrl+H"),
     (Environment, "Environments", "Ctrl+E"),
+    (Cookies, "Manage session cookies", "Ctrl+Shift+K"),
     (Variables, "Insert variable", "Ctrl+Space"),
     (Workspace, "Switch workspace", ""),
     (Folder, "New folder", ""),
@@ -86,6 +88,7 @@ fn shortcut(key: &str, ctrl: bool, shift: bool) -> Option<Action> {
         "р" => "h",
         "у" => "e",
         "и" => "b",
+        "л" => "k",
         "о" => "j",
         _ => key,
     };
@@ -146,6 +149,7 @@ impl InsomniaAppView {
             Find => return self.show(Menu::Search, w, cx),
             Palette => return self.show(Menu::Commands, w, cx),
             Environment => return self.show(Menu::Environments, w, cx),
+            Cookies => return self.show(Menu::Cookies, w, cx),
             Workspace => return self.show(Menu::Workspaces, w, cx),
             History => return self.show(Menu::History, w, cx),
             Folder => return self.form(Form::NewFolder(None), "", w, cx),
@@ -200,8 +204,14 @@ impl InsomniaAppView {
                 if let Some(t) = self.tab(id)
                     && t.running.is_some()
                 {
+                    if t.method == insomnia_domain::SomniaMethod::WebSocket
+                        && t.live.as_mut().is_some_and(|live| live.disconnect())
+                    {
+                        cx.notify();
+                        return;
+                    }
                     t.cancel();
-                    t.error = Some("Request cancelled".into())
+                    t.error = (!t.method.is_stream()).then(|| "Request cancelled".into())
                 }
             }
             Export => match transfer::export_curl(&t.snapshot(cx)) {
@@ -216,8 +226,7 @@ impl InsomniaAppView {
                 Err(e) => self.note(e, true, cx),
             },
             Copy => {
-                if let Some(r) = &t.response {
-                    let text = r.pages[r.page].read(cx).value().to_string();
+                if let Some(text) = t.response.as_ref().and_then(|r| r.copy(cx)) {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                     self.note("Copied visible response page", false, cx);
                 }
