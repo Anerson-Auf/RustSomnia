@@ -37,7 +37,7 @@ pub fn open(value: String) -> Result<String, Error> {
     }
 }
 #[cfg(windows)]
-fn crypt(mut bytes: Vec<u8>, encrypt: bool) -> Result<Vec<u8>, Error> {
+pub(crate) fn crypt(mut bytes: Vec<u8>, encrypt: bool) -> Result<Vec<u8>, Error> {
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::{
         Foundation::LocalFree,

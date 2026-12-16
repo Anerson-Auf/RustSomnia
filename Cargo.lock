@@ -3106,6 +3106,7 @@ dependencies = [
 name = "insomnia-domain"
 version = "0.2.0"
 dependencies = [
+ "serde",
  "uuid",
 ]
 
@@ -3173,9 +3174,11 @@ dependencies = [
  "gpui-pre",
  "insomnia-application",
  "insomnia-domain",
+ "serde",
  "serde_json",
  "shlex",
  "similar",
+ "time",
  "tokio",
  "url",
  "uuid",

@@ -8,9 +8,11 @@ rust-version.workspace = true
 [dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.12" }
 insomnia-application = { workspace = true }
-insomnia-domain = { workspace = true }
+insomnia-domain = { workspace = true, features = ["serde"] }
+serde = { version="1", features=["derive"] }
+time = {version = "0.3", features = ["formatting"]}
 serde_json = "1.0.157"
-uuid = { version = "1.26.1", features = ["v4"] }
+uuid = { version = "1.26.1", features = ["v4","serde"] }
 gpui-component = { version = "=0.9.1", features = ["tree-sitter"] }
 tokio = { version = "1", features = ["rt", "time", "fs", "sync"] }
 shlex = "2"

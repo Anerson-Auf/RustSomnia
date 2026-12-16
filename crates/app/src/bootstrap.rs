@@ -148,6 +148,12 @@ pub fn default_database_path() -> PathBuf {
 }
 
 impl AppServices for AppContainer {
+    fn read_local(&self, key: &str) -> Result<Option<String>, String> {
+        self.storage.read_local(key)
+    }
+    fn write_local(&self, key: &str, value: String) -> Result<(), String> {
+        self.storage.write_local(key, value)
+    }
     fn cookies(&self, scope: SessionScope) -> Vec<(String, Vec<String>)> {
         let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         sessions

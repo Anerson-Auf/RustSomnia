@@ -41,6 +41,8 @@ pub struct StreamChannels {
 }
 
 pub trait AppServices: Send + Sync + 'static {
+    fn read_local(&self, key: &str) -> Result<Option<String>, String>;
+    fn write_local(&self, key: &str, value: String) -> Result<(), String>;
     fn cookies(&self, scope: SessionScope) -> Vec<(String, Vec<String>)>;
     fn forget_cookies(&self, scope: SessionScope, origin: &str, name: Option<&str>);
     fn stream(

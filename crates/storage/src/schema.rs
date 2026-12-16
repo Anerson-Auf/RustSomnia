@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub(crate) const SCHEMA_VERSION: i32 = 1;
+pub(crate) const SCHEMA_VERSION: i32 = 2;
 
 pub(crate) fn apply_pragmas(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
@@ -94,6 +94,14 @@ pub(crate) fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
         )?;
     }
 
+    if current_version < 2 {
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS local_state (
+            key TEXT PRIMARY KEY, payload BLOB NOT NULL
+        ) WITHOUT ROWID;
+        PRAGMA user_version = 2;",
+        )?;
+    }
     tx.commit()?;
     Ok(())
 }

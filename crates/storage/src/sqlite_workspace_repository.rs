@@ -78,6 +78,49 @@ impl SqliteWorkspaceRepository {
         })
     }
 
+    // Short, atomic writes for local preferences and recovery snapshots.
+    // Call on a worker thread during editing. Never persist secrets unprotected.
+    #[cfg(windows)]
+    pub fn write_local(&self, key: &str, value: String) -> Result<(), String> {
+        let data = secrets::crypt(value.into_bytes(), true).map_err(|e| e.to_string())?;
+        self.conn
+            .lock()
+            .map_err(|_| "Database unavailable")?
+            .execute(
+                "INSERT INTO local_state(key,payload) VALUES (?1,?2)
+            ON CONFLICT(key) DO UPDATE SET payload=excluded.payload",
+                params![key, data],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    #[cfg(windows)]
+    pub fn read_local(&self, key: &str) -> Result<Option<String>, String> {
+        let bytes: Option<Vec<u8>> = self
+            .conn
+            .lock()
+            .map_err(|_| "Database unavailable")?
+            .query_row("SELECT payload FROM local_state WHERE key=?1", [key], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(|e| e.to_string())?;
+        bytes
+            .map(|b| {
+                String::from_utf8(secrets::crypt(b, false).map_err(|e| e.to_string())?)
+                    .map_err(|_| "Invalid local state".to_owned())
+            })
+            .transpose()
+    }
+    #[cfg(not(windows))]
+    pub fn read_local(&self, _: &str) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    #[cfg(not(windows))]
+    pub fn write_local(&self, _: &str, _: String) -> Result<(), String> {
+        Err("Encrypted local storage requires Windows".into())
+    }
+
     pub async fn update_request(
         &self,
         workspace: Uuid,
@@ -675,5 +718,29 @@ fn build_collection_tree(
         name: raw.name,
         requests: requests_by_col.remove(&raw.id).unwrap_or_default(),
         collections,
+    }
+}
+
+#[cfg(all(test, windows))]
+mod local_tests {
+    use super::*;
+    #[test]
+    fn encrypted_state_is_separate_and_replaceable() {
+        let db = SqliteWorkspaceRepository::open_in_memory().unwrap();
+        assert_eq!(db.read_local("tabs").unwrap(), None);
+        db.write_local("tabs", "old".into()).unwrap();
+        db.write_local("tabs", "secret-draft".into()).unwrap();
+        assert_eq!(
+            db.read_local("tabs").unwrap().as_deref(),
+            Some("secret-draft")
+        );
+        assert_eq!(db.read_local("cookies").unwrap(), None);
+        let b: Vec<u8> = db
+            .conn
+            .lock()
+            .unwrap()
+            .query_row("select payload from local_state", [], |r| r.get(0))
+            .unwrap();
+        assert!(!b.windows(12).any(|x| x == b"secret-draft"));
     }
 }

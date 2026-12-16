@@ -1,4 +1,5 @@
 use uuid::Uuid;
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SomniaMethod {
     Get,
@@ -18,6 +19,7 @@ impl SomniaMethod {
     }
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone)]
 pub struct Request {
     pub id: Uuid,
@@ -30,11 +32,13 @@ pub struct Request {
     pub auth: Option<Auth>,
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone)]
 pub struct Headers {
     pub entries: Vec<Header>,
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone)]
 pub struct Header {
     pub name: String,
@@ -42,6 +46,7 @@ pub struct Header {
     pub enabled: bool,
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone)]
 pub struct QueryParam {
     pub name: String,
@@ -49,6 +54,7 @@ pub struct QueryParam {
     pub enabled: bool,
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone)]
 pub enum Body {
     Raw(String),
@@ -58,6 +64,7 @@ pub enum Body {
     Binary(std::path::PathBuf),
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone)]
 pub struct FormField {
     pub name: String,
@@ -65,6 +72,7 @@ pub struct FormField {
     pub enabled: bool,
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone)]
 pub struct MultipartField {
     pub name: String,
@@ -72,12 +80,14 @@ pub struct MultipartField {
     pub enabled: bool,
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone)]
 pub enum MultipartValue {
     Text(String),
     File(std::path::PathBuf),
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone)]
 pub enum Auth {
     Basic {
@@ -94,6 +104,7 @@ pub enum Auth {
     },
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApiKeyLocation {
     Header,
