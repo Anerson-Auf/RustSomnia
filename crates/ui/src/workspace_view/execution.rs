@@ -9,6 +9,50 @@ impl InsomniaAppView {
         if t.running.is_some() {
             return;
         }
+        if self.desktop.confirm_prod
+            && self.is_production()
+            && !matches!(
+                t.method,
+                SomniaMethod::Get | SomniaMethod::Head | SomniaMethod::Options
+            )
+        {
+            let id = t.id;
+            let revision = t.revision;
+            let scope = self.scope();
+            let prompt = w.prompt(
+                PromptLevel::Warning,
+                "Send a write to production?",
+                Some(&format!("{} {}", method(&t.method), read(&t.url, cx))),
+                &["Cancel", "Send"],
+                cx,
+            );
+            cx.spawn_in(w, async move |this, cx| {
+                if matches!(prompt.await, Ok(1)) {
+                    let _ = this.update_in(cx, |v, w, cx| {
+                        if v.scope() == scope
+                            && v.current().is_some_and(|t| {
+                                t.id == id && t.revision == revision && t.running.is_none()
+                            })
+                        {
+                            v.send_http(w, cx)
+                        }
+                    });
+                }
+            })
+            .detach();
+            return;
+        }
+        self.send_http(w, cx)
+    }
+    pub(super) fn is_production(&self) -> bool {
+        self.environment().is_some_and(|e| {
+            e.name
+                .split(|c: char| !c.is_alphanumeric())
+                .any(|s| matches!(s.to_lowercase().as_str(), "prod" | "production" | "прод"))
+        })
+    }
+    fn send_http(&mut self, w: &mut Window, cx: &mut Cx) {
+        let Some(t) = self.current() else { return };
         let previous = t.response.as_ref().map(|r| r.snapshot.clone());
         let request = t.snapshot(cx);
         let id = t.id;
@@ -18,12 +62,7 @@ impl InsomniaAppView {
             .as_ref()
             .map(|e| e.name.clone())
             .unwrap_or_else(|| "No environment".into());
-        let label = format!(
-            "{}  {}  ·  {}",
-            method(&request.method),
-            request.name,
-            environment
-        );
+        let sent = request.clone();
         let services = self.services.clone();
         let workspace = self.ws().id;
         let timeout = Duration::from_secs(self.timeout);
@@ -60,11 +99,11 @@ impl InsomniaAppView {
                 t.running = None;
                 match result {
                     Ok((result, display)) => {
-                        let status = result.status;
-                        t.response =
-                            Some(Response::new(result, display, previous, environment, w, cx));
-                        v.history.insert(0, (id, format!("{status}   {label}")));
-                        v.history.truncate(100);
+                        v.recent(sent, &result);
+                        if let Some(t) = v.tab(id) {
+                            t.response =
+                                Some(Response::new(result, display, previous, environment, w, cx));
+                        }
                     }
                     Err(e) => t.error = Some(e),
                 }

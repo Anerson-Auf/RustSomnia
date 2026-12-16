@@ -303,7 +303,7 @@ impl InsomniaAppView {
             } else {
                 (
                     "Response",
-                    "Send a request with Ctrl+Enter.",
+                    "Send a request to see its response.",
                     theme.text_primary,
                 )
             };

@@ -1,4 +1,6 @@
 mod commands;
+pub(crate) mod session;
+use session::Desktop;
 mod editor;
 mod execution;
 mod layout;
@@ -83,7 +85,15 @@ pub struct InsomniaAppView {
     left: f32,
     right: f32,
     resize: Option<bool>,
-    history: Vec<(Uuid, String)>,
+    desktop: Desktop,
+    closed: Vec<session::Opened>,
+    state_lock: std::sync::Arc<std::sync::Mutex<u64>>,
+    checkpoint: u64,
+    last_stamp: Option<u64>,
+    recovery_error: bool,
+    revision: u64,
+    zen: bool,
+    full_response: bool,
     timeout: u64,
     update: Option<String>,
     checking: bool,
@@ -91,9 +101,10 @@ pub struct InsomniaAppView {
     held: Option<String>,
 }
 impl InsomniaAppView {
-    pub fn new(
+    pub(crate) fn new(
         services: SharedServices,
         mut workspaces: Vec<Workspace>,
+        desktop: Result<Desktop, String>,
         w: &mut Window,
         cx: &mut Cx,
     ) -> Self {
@@ -110,10 +121,16 @@ impl InsomniaAppView {
             let _ = weak.update(cx, |v, cx| v.keyboard(event, window, cx));
         })
         .detach();
+        let recovery_error = desktop.is_err();
+        let desktop = desktop.unwrap_or_default();
+        let workspace = workspaces
+            .iter()
+            .position(|s| Some(s.id) == desktop.workspace)
+            .unwrap_or(0);
         let mut view = Self {
             services,
             workspaces,
-            workspace: 0,
+            workspace,
             tabs: vec![],
             tab_scroll: gpui::ScrollHandle::new(),
             active: None,
@@ -127,13 +144,38 @@ impl InsomniaAppView {
             left: 250.,
             right: 470.,
             resize: None,
-            history: vec![],
+            desktop,
+            closed: Vec::new(),
+            state_lock: Default::default(),
+            checkpoint: 0,
+            last_stamp: None,
+            recovery_error,
+            revision: 0,
+            zen: false,
+            full_response: false,
             timeout: 30,
             update: None,
             checking: false,
             update_phase: UpdatePhase::Idle,
             held: None,
         };
+        view.restore(w, cx);
+        if recovery_error {
+            view.note(
+                "Could not open encrypted session. Recovery writes disabled.",
+                true,
+                cx,
+            );
+        }
+        cx.spawn_in(w, async move |this, cx| {
+            loop {
+                tokio::time::sleep(Duration::from_millis(1200)).await;
+                if this.update_in(cx, |v, w, cx| v.autosave(w, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         cx.defer_in(w, |view, _, cx| {
             if let Some((text, error)) = view.services.window_ready() {
                 view.note(text, error, cx);
@@ -213,6 +255,17 @@ impl InsomniaAppView {
     }
     fn remove_tab(&mut self, id: Uuid, w: &mut Window, cx: &mut Cx) {
         if let Some(i) = self.tabs.iter().position(|t| t.id == id) {
+            if self.tabs[i].saved && locate(&self.ws().collections, id).is_some() {
+                self.closed.push(session::Opened {
+                    id,
+                    folder: self.tabs[i].folder,
+                    draft: None,
+                });
+                if self.closed.len() > 24 {
+                    self.closed.remove(0);
+                }
+            }
+            self.desktop.pinned.remove(&id);
             self.tabs.remove(i);
             if self.active == Some(id) {
                 self.active = self.tabs.get(i).or_else(|| self.tabs.last()).map(|t| t.id);
@@ -251,7 +304,10 @@ impl InsomniaAppView {
             self.note("Please wait for the operation to finish", false, cx);
             return false;
         }
-        if self.tabs.iter().any(|t| t.dirty) || self.editing_panel() {
+        if self.editing_panel()
+            || (self.tabs.iter().any(|t| t.dirty)
+                && (self.desktop.no_restore || self.recovery_error || self.desktop.no_drafts))
+        {
             let prompt = w.prompt(
                 PromptLevel::Warning,
                 "Discard unsaved changes and quit?",
@@ -259,15 +315,19 @@ impl InsomniaAppView {
                 &["Keep editing", "Discard and quit"],
                 cx,
             );
-            cx.spawn(async move |_, cx| {
+            cx.spawn_in(w, async move |this, cx| {
                 if matches!(prompt.await, Ok(1)) {
-                    let _ = cx.update(|cx| cx.quit());
+                    let _ = this.update_in(cx, |v, w, cx| {
+                        if v.flush_session(w, cx, true) {
+                            cx.quit()
+                        }
+                    });
                 }
             })
             .detach();
             return false;
         }
-        true
+        self.flush_session(w, cx, false)
     }
     // Serialize all writes, including structural edits. A pending commit owns its
     // snapshot. Keep the editor live and acknowledge only the submitted revision.

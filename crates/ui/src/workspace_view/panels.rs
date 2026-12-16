@@ -1,6 +1,9 @@
 use super::*;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Menu {
+    Settings,
+    Keys,
+    Favorites,
     Search,
     Commands,
     Method,
@@ -16,6 +19,7 @@ pub(super) enum Menu {
 }
 #[derive(Clone, Copy)]
 pub(super) enum Form {
+    Key(Action),
     NewFolder(Option<Uuid>),
     RenameFolder(Uuid),
     Workspace,
@@ -24,6 +28,8 @@ pub(super) enum Form {
 }
 #[derive(Clone)]
 enum Pick {
+    Pref(&'static str),
+    Recall(usize),
     Run(Action),
     Open(Uuid),
     Method(SomniaMethod),
@@ -109,7 +115,17 @@ impl InsomniaAppView {
         cx.notify();
     }
     pub(super) fn form(&mut self, form: Form, value: &str, w: &mut Window, cx: &mut Cx) {
-        let input = field(value, "Name", false, w, cx);
+        let input = field(
+            value,
+            if matches!(form, Form::Key(_)) {
+                "Ctrl+Shift+K or - to unbind"
+            } else {
+                "Name"
+            },
+            false,
+            w,
+            cx,
+        );
         let mut rows = Vec::new();
         if let Form::Environment(Some(id)) = form
             && let Some(env) = self.ws().environments.iter().find(|e| e.id == id)
@@ -148,11 +164,64 @@ impl InsomniaAppView {
             })
         };
         match menu {
+            Menu::Settings => {
+                add(
+                    "General · Request timeout",
+                    &format!("{} s", self.timeout),
+                    Pick::Form(Form::Timeout),
+                );
+                add(
+                    "Keyboard · Customize shortcuts",
+                    "All commands",
+                    Pick::Run(Action::Shortcuts),
+                );
+                add(
+                    "Keyboard · Reset shortcuts",
+                    "Defaults",
+                    Pick::Pref("reset"),
+                );
+                for (name, key, enabled) in [
+                    ("Session · Restore tabs", "tabs", !self.desktop.no_restore),
+                    (
+                        "Session · Recover drafts",
+                        "drafts",
+                        !self.desktop.no_drafts,
+                    ),
+                    (
+                        "Privacy · Keep request history",
+                        "history",
+                        !self.desktop.no_history,
+                    ),
+                    (
+                        "Safety · Confirm writes to production",
+                        "prod",
+                        self.desktop.confirm_prod,
+                    ),
+                    ("Layout · Show sidebar", "sidebar", self.sidebar),
+                    ("Layout · Stack response", "stack", self.stack),
+                ] {
+                    add(name, if enabled { "✓ On" } else { "Off" }, Pick::Pref(key))
+                }
+                add(
+                    "Privacy · Clear history…",
+                    "All workspaces",
+                    Pick::Pref("clear"),
+                );
+            }
+            Menu::Keys => {
+                for &(a, title, _) in COMMANDS {
+                    add(title, self.binding(a), Pick::Form(Form::Key(a)))
+                }
+            }
+            Menu::Favorites => {
+                items(&self.ws().collections, "", Menu::Search, &mut list);
+                list.retain(|item|matches!(&item.action,Pick::Open(id) if self.desktop.favorites.contains(id)))
+            }
             Menu::Search | Menu::Destination(..) | Menu::Move(_) => {
                 items(&self.ws().collections, "", menu, &mut list)
             }
             Menu::Commands | Menu::Request(_) => {
-                for &(a, label, hint) in COMMANDS {
+                for &(a, label, _) in COMMANDS {
                     if menu == Menu::Commands
                         || matches!(
                             a,
@@ -161,9 +230,12 @@ impl InsomniaAppView {
                                 | Action::Move
                                 | Action::Delete
                                 | Action::Export
+                                | Action::Pin
+                                | Action::Others
+                                | Action::Favorite
                         )
                     {
-                        add(label, hint, Pick::Run(a))
+                        add(label, self.binding(a), Pick::Run(a))
                     }
                 }
             }
@@ -246,12 +318,18 @@ impl InsomniaAppView {
                 }
             }
             Menu::History => {
-                for (id, name) in &self.history {
-                    if self.tabs.iter().any(|t| t.id == *id)
-                        || locate(&self.ws().collections, *id).is_some()
-                    {
-                        add(name, "Open request", Pick::Open(*id))
-                    }
+                for (i, h) in self
+                    .desktop
+                    .history
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, h)| h.workspace == self.ws().id)
+                {
+                    add(
+                        &h.label,
+                        &format!("{} ms · Open copy", h.elapsed),
+                        Pick::Recall(i),
+                    )
                 }
             }
         }
@@ -272,6 +350,54 @@ impl InsomniaAppView {
         let previous = p.previous.clone();
         self.dismiss(w, cx);
         match action {
+            Pick::Recall(i) => {
+                if let Some(h) = self.desktop.history.get(i) {
+                    let mut req = h.request.clone();
+                    req.id = Uuid::new_v4();
+                    self.draft(req, None, w, cx)
+                }
+            }
+            Pick::Pref(key) => {
+                match key {
+                    "clear" | "reset" => {
+                        let prompt = w.prompt(
+                            PromptLevel::Warning,
+                            if key == "clear" {
+                                "Clear request and response history?"
+                            } else {
+                                "Reset all keyboard shortcuts?"
+                            },
+                            None,
+                            &["Cancel", "Confirm"],
+                            cx,
+                        );
+                        cx.spawn(async move |this, cx| {
+                            if matches!(prompt.await, Ok(1)) {
+                                let _ = this.update(cx, |v, cx| {
+                                    if key == "clear" {
+                                        v.desktop.history.clear()
+                                    } else {
+                                        v.desktop.keys.clear()
+                                    }
+                                    v.revision += 1;
+                                    v.note("Settings updated", false, cx)
+                                });
+                            }
+                        })
+                        .detach();
+                        return;
+                    }
+                    "tabs" => self.desktop.no_restore ^= true,
+                    "drafts" => self.desktop.no_drafts ^= true,
+                    "history" => self.desktop.no_history ^= true,
+                    "prod" => self.desktop.confirm_prod ^= true,
+                    "sidebar" => self.sidebar ^= true,
+                    "stack" => self.stack ^= true,
+                    _ => return,
+                }
+                self.revision += 1;
+                self.show(Menu::Settings, w, cx)
+            }
             Pick::Run(a) => {
                 if let Some(Menu::Request(id)) = menu {
                     self.select(id, w, cx)
@@ -446,10 +572,13 @@ impl InsomniaAppView {
                 cx,
             );
         }
+        self.remember_tabs(cx, false);
+        self.closed.clear();
         self.tabs.clear();
         self.active = None;
-        self.history.clear();
+
         self.workspace = i;
+        self.restore_tabs(w, cx);
         self.expanded = self.ws().collections.iter().map(|c| c.id).collect();
         w.focus(&self.root, cx);
         cx.notify()
@@ -464,8 +593,16 @@ impl InsomniaAppView {
         if self.writing {
             return self.panel_error("Save in progress", cx);
         }
+        if let Form::Key(a) = form {
+            if let Err(e) = self.rebind(a, &name) {
+                return self.panel_error(&e, cx);
+            }
+            self.dismiss(w, cx);
+            return self.show(Menu::Keys, w, cx);
+        }
         let mut ws = self.ws().clone();
         match form {
+            Form::Key(_) => unreachable!(),
             Form::Timeout => {
                 let Ok(n @ 1..=3600) = name.parse::<u64>() else {
                     return self.panel_error("Enter 1 to 3600 seconds", cx);
@@ -556,19 +693,23 @@ impl InsomniaAppView {
         let p = self.panel.as_ref().unwrap();
         let theme = Theme::default();
         let title = match p.menu {
+            Some(Menu::Settings) => "Settings · Search preferences",
+            Some(Menu::Keys) => "Keyboard shortcuts · Select to change",
+            Some(Menu::Favorites) => "Favorite requests",
             Some(Menu::Search) => "Open request",
             Some(Menu::Commands) => "Commands",
             Some(Menu::Method) => "HTTP method or stream",
             Some(Menu::Cookies) => "Cookies · current workspace and environment",
             Some(Menu::Environments) => "Environments",
             Some(Menu::Workspaces) => "Workspaces",
-            Some(Menu::History) => "Recent requests · this session",
+            Some(Menu::History) => "History · Filter by URL, method, status or UTC date",
             Some(Menu::Variables) => "Insert environment variable",
             Some(Menu::Request(_)) => "Request actions",
             Some(Menu::Folder(_)) => "Folder actions",
             Some(Menu::Destination(..)) => "Save in folder",
             Some(Menu::Move(_)) => "Move to folder",
             None => match p.form.unwrap() {
+                Form::Key(a) => COMMANDS.iter().find(|x| x.0 == a).unwrap().1,
                 Form::Workspace => "New workspace",
                 Form::Timeout => "Timeout in seconds",
                 Form::NewFolder(_) => "New folder",
@@ -614,7 +755,7 @@ impl InsomniaAppView {
                 .max_h(px((height - 215.).min(390.)));
             if list.is_empty() {
                 rows = rows.child(div().py_2().child(if menu == Menu::Cookies {
-                    "No matching cookies. Sessions live until you quit."
+                    "No matching cookies. Only persistent cookies survive restart."
                 } else if menu == Menu::Variables {
                     "No matching variables. Use Ctrl+E to edit environments."
                 } else {
@@ -658,6 +799,9 @@ impl InsomniaAppView {
                     .child("↑ ↓  Select      Enter  Open      Esc  Close"),
             );
         } else {
+            if matches!(p.form, Some(Form::Key(_))) {
+                card = card.child("Ctrl+K, Ctrl+Shift+K, F1–F12 or - to unbind")
+            }
             if matches!(p.form, Some(Form::Environment(_))) {
                 let mut rows = column()
                     .gap_1()

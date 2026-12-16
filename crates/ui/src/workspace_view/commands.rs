@@ -5,6 +5,15 @@ use super::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Action {
+    Settings,
+    Shortcuts,
+    Reopen,
+    Pin,
+    Others,
+    Favorite,
+    Favorites,
+    Zen,
+    FullResponse,
     New,
     Import,
     Migrate,
@@ -39,6 +48,15 @@ pub(super) enum Action {
 }
 use Action::*;
 pub(super) const COMMANDS: &[(Action, &str, &str)] = &[
+    (Settings, "Settings", "Ctrl+,"),
+    (Shortcuts, "Keyboard shortcuts", ""),
+    (Reopen, "Reopen closed tab", "Ctrl+Shift+T"),
+    (Pin, "Pin / unpin tab", ""),
+    (Others, "Close other clean tabs", ""),
+    (Favorite, "Add / remove favorite", ""),
+    (Favorites, "Favorites", "Ctrl+Shift+B"),
+    (Zen, "Toggle Zen mode", "F10"),
+    (FullResponse, "Maximize / restore response", "F11"),
     (New, "New request", "Ctrl+N"),
     (Find, "Open request", "Ctrl+P"),
     (FocusUrl, "Focus URL", "Ctrl+L"),
@@ -71,34 +89,87 @@ pub(super) const COMMANDS: &[(Action, &str, &str)] = &[
     (Updates, "Check for updates", ""),
     (Palette, "Command palette", "Ctrl+Shift+P"),
 ];
-fn shortcut(key: &str, ctrl: bool, shift: bool) -> Option<Action> {
-    if !ctrl {
-        return (key == "f2").then_some(Rename);
+fn normalized_key(key: &str) -> String {
+    const RU: &str = "йцукенгшщзхъфывапролджэячсмитьбю";
+    const EN: &str = "qwertyuiop[]asdfghjkl;'zxcvbnm,.";
+    let k = key.to_lowercase();
+    if k.chars().count() == 1
+        && let Some(i) = RU.chars().position(|c| k.starts_with(c))
+    {
+        return EN.chars().nth(i).unwrap().to_string();
     }
-    let key = match key {
-        "т" => "n",
-        "ш" => "i",
-        "з" => "p",
-        "д" => "l",
-        "ы" => "s",
-        "в" => "d",
-        "ц" => "w",
-        "м" => "v",
-        "а" => "f",
-        "р" => "h",
-        "у" => "e",
-        "и" => "b",
-        "л" => "k",
-        "о" => "j",
-        _ => key,
-    };
-    let chord = format!("Ctrl+{}{key}", if shift { "Shift+" } else { "" });
-    COMMANDS
-        .iter()
-        .find(|x| x.2.eq_ignore_ascii_case(&chord))
-        .map(|x| x.0)
+    k
+}
+pub(super) fn canonical(chord: &str) -> Option<String> {
+    let mut parts: Vec<_> = chord.split('+').map(|x| x.trim().to_lowercase()).collect();
+    let k = normalized_key(&parts.pop()?);
+    let ctrl = parts.iter().any(|x| x == "ctrl");
+    let shift = parts.iter().any(|x| x == "shift");
+    if parts.len() != ctrl as usize + shift as usize {
+        return None;
+    }
+    let function = k
+        .strip_prefix('f')
+        .and_then(|x| x.parse::<u8>().ok())
+        .is_some_and(|n| (1..=12).contains(&n) && k == format!("f{n}"));
+    if !(function
+        || ctrl
+            && (k.chars().count() == 1
+                || matches!(
+                    k.as_str(),
+                    "tab"
+                        | "enter"
+                        | "space"
+                        | "backspace"
+                        | "delete"
+                        | "up"
+                        | "down"
+                        | "left"
+                        | "right"
+                )))
+    {
+        return None;
+    }
+    let mut chars = k.chars();
+    let first = chars.next()?.to_ascii_uppercase();
+    Some(format!(
+        "{}{}{first}{}",
+        if ctrl { "Ctrl+" } else { "" },
+        if shift { "Shift+" } else { "" },
+        chars.as_str()
+    ))
 }
 impl InsomniaAppView {
+    pub(super) fn binding(&self, a: Action) -> &str {
+        self.desktop
+            .keys
+            .get(&format!("{a:?}"))
+            .map(String::as_str)
+            .unwrap_or_else(|| {
+                COMMANDS
+                    .iter()
+                    .find(|x| x.0 == a)
+                    .map(|x| x.2)
+                    .unwrap_or("")
+            })
+    }
+    pub(super) fn rebind(&mut self, a: Action, raw: &str) -> Result<(), String> {
+        let key = if raw == "-" {
+            String::new()
+        } else {
+            canonical(raw).ok_or("Use Ctrl+K, Ctrl+Shift+K, F1–F12 or - to unbind")?
+        };
+        if !key.is_empty()
+            && let Some((_, title, _)) = COMMANDS
+                .iter()
+                .find(|x| x.0 != a && self.binding(x.0).eq_ignore_ascii_case(&key))
+        {
+            return Err(format!("{key} already runs {title}. Unbind it first."));
+        }
+        self.desktop.keys.insert(format!("{a:?}"), key);
+        self.revision += 1;
+        Ok(())
+    }
     pub(super) fn keyboard(&mut self, e: &KeystrokeEvent, w: &mut Window, cx: &mut Cx) {
         let key = e.keystroke.key.as_str();
         let m = e.keystroke.modifiers;
@@ -115,11 +186,23 @@ impl InsomniaAppView {
             if m.alt {
                 return;
             }
-            let Some(action) = shortcut(
-                key,
-                m.control || (cfg!(target_os = "macos") && m.platform),
-                m.shift,
-            ) else {
+            let Some(chord) = canonical(&format!(
+                "{}{}{}",
+                if m.control || (cfg!(target_os = "macos") && m.platform) {
+                    "Ctrl+"
+                } else {
+                    ""
+                },
+                if m.shift { "Shift+" } else { "" },
+                key
+            )) else {
+                return;
+            };
+            let Some(action) = COMMANDS
+                .iter()
+                .find(|x| self.binding(x.0).eq_ignore_ascii_case(&chord))
+                .map(|x| x.0)
+            else {
                 return;
             };
             if self.held.as_deref() != Some(key) || matches!(action, Next | Previous) {
@@ -135,6 +218,18 @@ impl InsomniaAppView {
             return;
         }
         match action {
+            Settings => return self.show(Menu::Settings, w, cx),
+            Shortcuts => return self.show(Menu::Keys, w, cx),
+            Reopen => return self.reopen(w, cx),
+            Favorites => return self.show(Menu::Favorites, w, cx),
+            Zen => {
+                self.zen = !self.zen;
+                return cx.notify();
+            }
+            FullResponse => {
+                self.full_response = !self.full_response;
+                return cx.notify();
+            }
             New => return self.draft(transfer::blank(), None, w, cx),
             Migrate => return self.import_collection(w, cx),
             Import => {
@@ -172,6 +267,50 @@ impl InsomniaAppView {
         };
         let Some(t) = self.current() else { return };
         match action {
+            Pin => {
+                if !self.desktop.pinned.remove(&id) {
+                    self.desktop.pinned.insert(id);
+                }
+                self.tabs
+                    .sort_by_key(|t| !self.desktop.pinned.contains(&t.id));
+                self.revision += 1;
+                return self.select(id, w, cx);
+            }
+            Favorite => {
+                if !t.saved {
+                    return self.note("Save the request before adding it to favorites", false, cx);
+                }
+                if !self.desktop.favorites.remove(&id) {
+                    self.desktop.favorites.insert(id);
+                }
+                self.revision += 1;
+                return self.note(
+                    if self.desktop.favorites.contains(&id) {
+                        "Added to favorites"
+                    } else {
+                        "Removed from favorites"
+                    },
+                    false,
+                    cx,
+                );
+            }
+            Others => {
+                let ids = self
+                    .tabs
+                    .iter()
+                    .filter(|t| {
+                        t.id != id
+                            && !t.dirty
+                            && t.running.is_none()
+                            && !self.desktop.pinned.contains(&t.id)
+                    })
+                    .map(|t| t.id)
+                    .collect::<Vec<_>>();
+                for id in ids {
+                    self.remove_tab(id, w, cx)
+                }
+                return self.note("Kept pinned, running and unsaved tabs", false, cx);
+            }
             FocusUrl => focus(&t.url, w, cx),
             Rename => focus(&t.name, w, cx),
             Close => return self.close(id, w, cx),
@@ -276,10 +415,17 @@ mod tests {
     use super::*;
     #[test]
     fn chords() {
-        assert_eq!(shortcut("enter", false, false), None);
-        assert_eq!(shortcut("enter", true, false), Some(Send));
-        assert_eq!(shortcut("з", true, true), Some(Palette));
-        assert_eq!(shortcut("tab", true, true), Some(Previous));
-        assert_eq!(shortcut("f", true, false), None);
+        assert_eq!(canonical("Enter"), None);
+        assert_eq!(canonical("ctrl+shift+з").as_deref(), Some("Ctrl+Shift+P"));
+        assert_eq!(
+            canonical("Ctrl+Shift+Tab").as_deref(),
+            Some("Ctrl+Shift+Tab")
+        );
+        assert_eq!(canonical("f"), None);
+        assert_eq!(canonical("Ctrl+ctrl+s"), None);
+        let mut seen = std::collections::HashSet::new();
+        for (_, _, k) in COMMANDS.iter().filter(|x| !x.2.is_empty()) {
+            assert!(seen.insert(canonical(k).unwrap()));
+        }
     }
 }

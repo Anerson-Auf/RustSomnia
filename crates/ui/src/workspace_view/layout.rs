@@ -20,13 +20,9 @@ pub(super) fn btn(
         .tooltip(tip.to_owned())
 }
 pub(super) fn command(a: Action, label: impl Into<SharedString>, cx: &Cx) -> Button {
-    let (_, title, key) = COMMANDS.iter().find(|c| c.0 == a).unwrap();
-    btn(
-        SharedString::from(format!("cmd-{a:?}")),
-        label,
-        &format!("{title}  {key}"),
-    )
-    .on_click(cx.listener(move |v, _, w, cx| v.run(a, w, cx)))
+    let (_, title, _) = COMMANDS.iter().find(|c| c.0 == a).unwrap();
+    btn(SharedString::from(format!("cmd-{a:?}")), label, title)
+        .on_click(cx.listener(move |v, _, w, cx| v.run(a, w, cx)))
 }
 pub(super) fn input(f: &Field, name: &'static str) -> gpui::Div {
     div()
@@ -57,6 +53,20 @@ impl Render for DragRequest {
             .bg(t.bg_selected)
             .text_color(t.text_primary)
             .text_sm()
+            .child(self.1.clone())
+    }
+}
+#[derive(Clone)]
+struct DragTab(Uuid, String);
+impl Render for DragTab {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let t = Theme::default();
+        div()
+            .px_2()
+            .py_1()
+            .bg(t.bg_selected)
+            .rounded_md()
+            .text_color(t.text_primary)
             .child(self.1.clone())
     }
 }
@@ -234,8 +244,9 @@ impl InsomniaAppView {
             )
             .child(
                 row()
-                    .child(command(Action::Find, "Find   Ctrl+P", cx))
-                    .child(command(Action::History, "History", cx)),
+                    .child(command(Action::Find, "Find", cx))
+                    .child(command(Action::History, "History", cx))
+                    .child(command(Action::Favorites, "★", cx)),
             )
             .child(
                 row()
@@ -307,8 +318,61 @@ impl InsomniaAppView {
             } else {
                 ""
             };
+            let indicator = format!(
+                "{}{}{}",
+                if self.desktop.pinned.contains(&id) {
+                    "◆ "
+                } else {
+                    ""
+                },
+                if self.desktop.favorites.contains(&id) {
+                    "★ "
+                } else {
+                    ""
+                },
+                indicator
+            );
             list = list.child(
                 row()
+                    .id(SharedString::from(format!("tab-box-{id}")))
+                    .on_drag(
+                        DragTab(
+                            id,
+                            format!(
+                                "{}  {}",
+                                method(&tab.method),
+                                label.chars().take(24).collect::<String>()
+                            ),
+                        ),
+                        |d, _, _, cx| cx.new(|_| d.clone()),
+                    )
+                    .drag_over::<DragTab>(move |s, d, _, _| {
+                        if d.0 == id {
+                            s
+                        } else {
+                            s.border_l_2().border_color(theme.accent).pl_3()
+                        }
+                    })
+                    .on_drop(cx.listener(move |v, d: &DragTab, w, cx| {
+                        if d.0 == id {
+                            return;
+                        }
+                        if let Some(from) = v.tabs.iter().position(|t| t.id == d.0) {
+                            let tab = v.tabs.remove(from);
+                            let to = v
+                                .tabs
+                                .iter()
+                                .position(|t| t.id == id)
+                                .unwrap_or(v.tabs.len());
+                            v.tabs.insert(to, tab);
+                            v.tabs.sort_by_key(|t| !v.desktop.pinned.contains(&t.id));
+                            v.select(d.0, w, cx)
+                        }
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |v, _, w, cx| v.show(Menu::Request(id), w, cx)),
+                    )
                     .flex_shrink_0()
                     .rounded_md()
                     .when(active, |s| s.bg(theme.bg_selected))
@@ -330,12 +394,8 @@ impl InsomniaAppView {
                         .on_click(cx.listener(move |v, _, w, cx| v.select(id, w, cx))),
                     )
                     .child(
-                        btn(
-                            SharedString::from(format!("close-{id}")),
-                            "×",
-                            "Close tab  Ctrl+W",
-                        )
-                        .on_click(cx.listener(move |v, _, w, cx| v.close(id, w, cx))),
+                        btn(SharedString::from(format!("close-{id}")), "×", "Close tab")
+                            .on_click(cx.listener(move |v, _, w, cx| v.close(id, w, cx))),
                     ),
             );
         }
@@ -406,10 +466,10 @@ impl InsomniaAppView {
             .child(
                 row()
                     .gap_2()
-                    .child(command(Action::New, "New request   Ctrl+N", cx).primary())
+                    .child(command(Action::New, "New request", cx).primary())
                     .child(command(Action::Import, "Paste cURL", cx).secondary()),
             )
-            .child(command(Action::Find, "Open a saved request   Ctrl+P", cx))
+            .child(command(Action::Find, "Open a saved request", cx))
             .child(command(
                 Action::Migrate,
                 "Import Postman or Insomnia JSON…",
@@ -421,13 +481,15 @@ impl Render for InsomniaAppView {
     fn render(&mut self, w: &mut Window, cx: &mut Cx) -> impl IntoElement {
         let t = Theme::default();
         let width: f32 = w.viewport_size().width.into();
-        let sidebar = self.sidebar && width > self.left + 470.;
+        let sidebar = !self.zen && !self.full_response && self.sidebar && width > self.left + 470.;
         let available = width - if sidebar { self.left + 4. } else { 0. };
         let stack = self.stack || available < 855.;
         let mut center = column().flex_1().h_full().child(self.tabs_view(cx));
         if let Some(tab) = self.current() {
             let response = self.response_view(tab, cx);
-            let panes = if stack {
+            let panes = if self.full_response {
+                column().flex_1().child(response)
+            } else if stack {
                 column().flex_1().child(self.request_view(tab, cx)).child(
                     column()
                         .h(relative(0.42))
@@ -478,7 +540,7 @@ impl Render for InsomniaAppView {
                         if width < 820. {
                             "Commands"
                         } else {
-                            "Commands   Ctrl+Shift+P"
+                            "Commands  ▾"
                         },
                         cx,
                     ))
@@ -487,7 +549,8 @@ impl Render for InsomniaAppView {
                         command(
                             Action::Environment,
                             format!(
-                                "{}  ▾",
+                                "{}{}  ▾",
+                                if self.is_production() { "⚠ " } else { "" },
                                 self.environment()
                                     .map(|e| e
                                         .name
@@ -516,17 +579,10 @@ impl Render for InsomniaAppView {
                 })
                 .child(center),
         );
-        let (msg, error) = self.message.clone().unwrap_or_else(|| {
-            (
-                if self.writing {
-                    "Saving…"
-                } else {
-                    "Ctrl+P  Open request     ·     Ctrl+Enter  Send     ·     Ctrl+S  Save"
-                }
-                .into(),
-                false,
-            )
-        });
+        let (msg, error) = self
+            .message
+            .clone()
+            .unwrap_or_else(|| (if self.writing { "Saving…" } else { "Ready" }.into(), false));
         root = root.child(
             row()
                 .px_2()
@@ -542,6 +598,11 @@ impl Render for InsomniaAppView {
                         .text_color(if error { t.danger } else { t.text_secondary })
                         .child(msg),
                 )
+                .when(self.zen, |s| s.child(command(Action::Zen, "Exit Zen", cx)))
+                .when(self.full_response, |s| {
+                    s.child(command(Action::FullResponse, "Restore", cx))
+                })
+                .child(command(Action::Settings, "Settings", cx))
                 .child(command(Action::Cookies, "Cookies", cx))
                 .child(command(
                     Action::Updates,

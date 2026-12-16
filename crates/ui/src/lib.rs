@@ -13,6 +13,7 @@ pub fn run_ui_with_platform(
     services: bridge::SharedServices,
     initial_workspaces: Vec<Workspace>,
 ) {
+    let desktop = workspace_view::session::Desktop::load(&services);
     Application::with_platform(platform)
         .with_assets(gpui_kit_assets::Assets)
         .run(move |cx: &mut App| {
@@ -33,7 +34,11 @@ pub fn run_ui_with_platform(
                 theme.popover = t.bg_panel;
                 theme.accent = t.bg_hover;
             });
-            let bounds = Bounds::centered(None, size(px(1360.), px(840.)), cx);
+            let bounds = desktop
+                .as_ref()
+                .ok()
+                .and_then(|d| d.bounds(cx))
+                .unwrap_or_else(|| Bounds::centered(None, size(px(1360.), px(840.)), cx));
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit()
@@ -48,8 +53,9 @@ pub fn run_ui_with_platform(
                 },
                 move |window, cx| {
                     window.set_window_title("Rustsomnia");
-                    let view =
-                        cx.new(|cx| InsomniaAppView::new(services, initial_workspaces, window, cx));
+                    let view = cx.new(|cx| {
+                        InsomniaAppView::new(services, initial_workspaces, desktop, window, cx)
+                    });
                     let weak = view.downgrade();
                     window.on_window_should_close(cx, move |w, cx| {
                         weak.update(cx, |view, cx| view.should_close(w, cx))
