@@ -6,6 +6,10 @@ param(
     [Parameter(Mandatory, ParameterSetName='Version')]
     [ValidatePattern('^(?:v\.?)?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$')]
     [string]$Version,
+    [Parameter(ParameterSetName='Preview')]
+    [Parameter(ParameterSetName='Next')]
+    [Parameter(ParameterSetName='Version')]
+    [switch]$Build,
     [Parameter(Mandatory, ParameterSetName='Publish')]
     [switch]$Publish,
     [Parameter(ParameterSetName='Publish')]
@@ -46,6 +50,37 @@ function Invoke-ReleaseGit {
     if ($LASTEXITCODE -ne 0) { throw "Git failed: $($args[0])" }
 }
 
+function Build-RustsomniaRelease {
+    if (Get-Process -Name cargo -ErrorAction SilentlyContinue) {
+        throw 'Cargo is busy. Wait for it to finish and retry release.ps1 -Build without -Next.'
+    }
+    $target = 'x86_64-pc-windows-msvc'
+    $output = Join-Path $root 'target'
+    $start = [Diagnostics.ProcessStartInfo]::new((Get-Command cargo.exe -CommandType Application | Select-Object -First 1).Source)
+    $start.WorkingDirectory = $root
+    $start.UseShellExecute = $false
+    $start.Environment['CARGO_BUILD_JOBS'] = '6'
+    foreach ($arg in 'build','--release','-p','insomnia-app','--target',$target,'--target-dir',$output) {
+        $start.ArgumentList.Add($arg)
+    }
+    Write-Output 'Building insomnia-app for Windows x64, up to 6 jobs, 30 minute timeout.'
+    $process = [Diagnostics.Process]::Start($start)
+    try {
+        if (!$process.WaitForExit(1800000)) {
+            if (!$process.HasExited) {
+                $process.Kill($true)
+                $process.WaitForExit()
+            }
+            throw 'Build timed out. Check Cargo processes before retrying with -Build.'
+        }
+        if ($process.ExitCode -ne 0) {
+            throw "Build failed ($($process.ExitCode)). Fix the errors and retry release.ps1 -Build without -Next."
+        }
+    } finally { $process.Dispose() }
+    & "$PSScriptRoot\package.ps1" -CheckOnly -Binary "$output\$target\release\insomnia-app.exe"
+    Write-Output 'Commit the release changes including Cargo.toml and Cargo.lock, push main, then run release.ps1 -Publish.'
+}
+
 function Assert-ReleaseTarget([string]$Commit, [version]$ReleaseVersion) {
     $changes = Invoke-ReleaseGit status --porcelain --untracked-files=all -- Cargo.toml Cargo.lock crates assets/rustsomnia.ico packaging/windows
     if ($changes) { throw "Commit and push the release inputs first:$([Environment]::NewLine)$($changes -join [Environment]::NewLine)" }
@@ -64,18 +99,28 @@ function Assert-ReleaseTarget([string]$Commit, [version]$ReleaseVersion) {
     }
 }
 
-if (!$Publish) {
+if (!$Publish -and (!$Build -or $Next -or $Version)) {
     $candidate = if ($Version) { [version]($Version -replace '^v\.?', '') } else { Get-NextReleaseVersion $current }
     if ($candidate -le $current) { throw "Choose a version newer than $current." }
     if ($candidate.Major -gt 65535 -or $candidate.Minor -gt 65535 -or $candidate.Build -gt 65535) {
         throw 'Each Windows file version component must fit in 16 bits.'
     }
     Write-Output "Current v$current | Next v$candidate"
-    if (($Next -or $Version) -and $PSCmdlet.ShouldProcess($manifest, "Set version $candidate")) {
-        $offset = $section.Groups['body'].Index + $match.Groups['version'].Index
-        $updated = $source.Remove($offset, $match.Groups['version'].Length).Insert($offset, $candidate.ToString())
-        [IO.File]::WriteAllText($manifest, $updated)
-        Write-Output "Build v$candidate, commit and push main, then run release.ps1 -Publish."
+    if (!$Next -and !$Version) { return }
+    if (!$PSCmdlet.ShouldProcess($manifest, "Set version $candidate")) { return }
+    $offset = $section.Groups['body'].Index + $match.Groups['version'].Index
+    $updated = $source.Remove($offset, $match.Groups['version'].Length).Insert($offset, $candidate.ToString())
+    [IO.File]::WriteAllText($manifest, $updated)
+    $current = $candidate
+    if (!$Build) {
+        Write-Output "Version set to v$current. Run .\release.ps1 -Build before committing. Do not repeat -Next."
+        return
+    }
+}
+
+if ($Build) {
+    if ($PSCmdlet.ShouldProcess("Rustsomnia v$current", 'Build Windows x64 release and check EXE')) {
+        Build-RustsomniaRelease
     }
     return
 }
@@ -86,6 +131,9 @@ $base = Join-Path $root "target\installer\Rustsomnia-$current-windows-x64-setup"
 $files = @("$base.exe", "$base.exe.sig", "$base.zip")
 Write-Output "$repo | $tag | $commit"
 if (!$PSCmdlet.ShouldProcess("$repo $tag", 'Package, sign and publish as Latest')) { return }
+$check = @{ CheckOnly = $true }
+if ($PSBoundParameters.ContainsKey('Binary')) { $check.Binary = $Binary }
+& "$PSScriptRoot\package.ps1" @check
 Assert-ReleaseTarget $commit $current
 if (!(Get-Command gh -ErrorAction SilentlyContinue)) { throw 'Install GitHub CLI first.' }
 $permission = & gh repo view $repo --json viewerPermission --jq '.viewerPermission'
