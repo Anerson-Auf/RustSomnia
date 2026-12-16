@@ -12,6 +12,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     #[cfg(windows)]
     {
+        if std::env::args_os()
+            .nth(1)
+            .is_some_and(|s| s == "--apply-update")
+        {
+            return insomnia_app::run_update_helper().map_err(Into::into);
+        }
         use windows_sys::Win32::{
             Foundation::{ERROR_ALREADY_EXISTS, GetLastError},
             System::Threading::CreateMutexW,

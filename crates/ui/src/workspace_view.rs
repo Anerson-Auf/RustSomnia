@@ -5,6 +5,7 @@ mod layout;
 mod migration;
 mod panels;
 mod tab;
+mod updates;
 use crate::{
     bridge::SharedServices,
     theme::Theme,
@@ -25,6 +26,7 @@ use insomnia_domain::*;
 use panels::*;
 use std::{collections::HashSet, time::Duration};
 use tab::*;
+use updates::UpdatePhase;
 use uuid::Uuid;
 
 type Cx<'a> = Context<'a, InsomniaAppView>;
@@ -82,7 +84,7 @@ pub struct InsomniaAppView {
     timeout: u64,
     update: Option<String>,
     checking: bool,
-    installing: bool,
+    update_phase: UpdatePhase,
     held: Option<String>,
 }
 impl InsomniaAppView {
@@ -126,9 +128,14 @@ impl InsomniaAppView {
             timeout: 30,
             update: None,
             checking: false,
-            installing: false,
+            update_phase: UpdatePhase::Idle,
             held: None,
         };
+        cx.defer_in(w, |view, _, cx| {
+            if let Some((text, error)) = view.services.window_ready() {
+                view.note(text, error, cx);
+            }
+        });
         view.check_update(false, cx);
         cx.spawn(async move |this, cx| {
             loop {
@@ -157,6 +164,7 @@ impl InsomniaAppView {
         self.tabs.iter_mut().find(|t| t.id == id)
     }
     fn changed(&mut self, id: Uuid, cx: &mut Cx) {
+        self.defer_restart();
         if self.message.as_ref().is_some_and(|(_, error)| !*error) {
             self.message = None
         }
@@ -233,7 +241,7 @@ impl InsomniaAppView {
         .detach();
     }
     pub(crate) fn should_close(&mut self, w: &mut Window, cx: &mut Cx) -> bool {
-        if self.writing || self.installing {
+        if self.writing || matches!(self.update_phase, UpdatePhase::Restarting) {
             self.note("Please wait for the operation to finish", false, cx);
             return false;
         }
@@ -267,6 +275,7 @@ impl InsomniaAppView {
         if self.writing {
             return self.note("Save in progress. Try again shortly.", false, cx);
         }
+        self.defer_restart();
         self.writing = true;
         cx.notify();
         let services = self.services.clone();

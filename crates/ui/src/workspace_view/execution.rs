@@ -46,6 +46,7 @@ impl InsomniaAppView {
         );
         let services = self.services.clone();
         let timeout = Duration::from_secs(self.timeout);
+        self.defer_restart();
         let job = tokio::spawn(async move {
             let result = tokio::time::timeout(timeout, services.execute_request(request, env))
                 .await
@@ -102,6 +103,8 @@ impl InsomniaAppView {
         };
         let full = resp.result.full_body.clone();
         let bytes = resp.result.body.clone();
+        self.defer_restart();
+        cx.notify();
         let home = std::env::var_os("USERPROFILE")
             .or_else(|| std::env::var_os("HOME"))
             .unwrap_or_else(|| ".".into());
@@ -132,80 +135,6 @@ impl InsomniaAppView {
                     true,
                     cx,
                 ),
-            });
-        })
-        .detach()
-    }
-    pub(super) fn check_update(&mut self, manual: bool, cx: &mut Cx) {
-        if self.checking || self.installing {
-            return;
-        }
-        self.checking = true;
-        cx.notify();
-        let services = self.services.clone();
-        cx.spawn(async move |this, cx| {
-            let result = tokio::spawn(async move { services.check_updates(manual).await })
-                .await
-                .unwrap_or_else(|_| Err("Update check failed".into()));
-            let _ = this.update(cx, |v, cx| {
-                v.checking = false;
-                match result {
-                    Ok(version) => {
-                        v.update = version;
-                        if v.update.is_none() && manual {
-                            v.note("No newer published release", false, cx)
-                        }
-                    }
-                    Err(e) if manual => v.note(e, true, cx),
-                    _ => (),
-                }
-                cx.notify()
-            });
-        })
-        .detach()
-    }
-    pub(super) fn update_choice(&mut self, later: bool, cx: &mut Cx) {
-        if self.installing {
-            return;
-        }
-        let Some(version) = self.update.clone() else {
-            return;
-        };
-        let services = self.services.clone();
-        if later {
-            self.update = None;
-            cx.notify();
-            cx.spawn(async move |this, cx| {
-                if let Err(e) = services.postpone_update(version).await {
-                    let _ = this.update(cx, |v, cx| v.note(e, true, cx));
-                }
-            })
-            .detach();
-            return;
-        }
-        if self.writing
-            || self.editing_panel()
-            || self.tabs.iter().any(|t| t.dirty || t.running.is_some())
-        {
-            return self.note(
-                "Finish active requests and save or close drafts before updating",
-                true,
-                cx,
-            );
-        }
-        self.installing = true;
-        self.panel = None;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result = tokio::spawn(async move { services.install_update(version).await })
-                .await
-                .unwrap_or_else(|_| Err("Update failed".into()));
-            let _ = this.update(cx, |v, cx| {
-                v.installing = false;
-                match result {
-                    Ok(()) => cx.quit(),
-                    Err(e) => v.note(e, true, cx),
-                }
             });
         })
         .detach()

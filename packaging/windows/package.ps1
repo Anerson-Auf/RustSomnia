@@ -72,6 +72,15 @@ if (!$InitKey) {
     if ($CheckOnly) { return }
 }
 
+function Write-ReleaseSignature([string]$Path, [string]$Context) {
+    if ((Get-Item -LiteralPath $Path).Length -gt 256MB) { throw "Asset exceeds 256 MiB: $Path" }
+    $digest = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+    $payload = [Text.Encoding]::ASCII.GetBytes("$Context/$version/$digest")
+    $signature = $rsa.SignData($payload, [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+    if (!$rsa.VerifyData($payload,$signature,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)) { throw 'Invalid signature' }
+    [IO.File]::WriteAllBytes("$Path.sig", $signature)
+}
+
 $rsa = [Security.Cryptography.RSA]::Create(3072)
 $scope = [Security.Cryptography.DataProtectionScope]::CurrentUser
 try {
@@ -89,15 +98,14 @@ try {
     $out = New-Item -ItemType Directory -Force -Path "$root\target\installer"
     $public = Join-Path $out 'update-key.der'
     [IO.File]::WriteAllBytes($public, $rsa.ExportRSAPublicKey())
-    & $Compiler "/DVersion=$version" "/DBinary=$binaryPath" "/DPublicKey=$public" "$PSScriptRoot\setup.iss"
+    $update = Join-Path $out "Rustsomnia-$version-windows-x64-update.bin"
+    Copy-Item -LiteralPath $binaryPath -Destination $update -Force
+    Write-ReleaseSignature $update 'Rustsomnia/windows-x64/app'
+    & $Compiler "/DVersion=$version" "/DBinary=$update" "/DPublicKey=$public" "$PSScriptRoot\setup.iss"
     if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
     $file = Join-Path $out "Rustsomnia-$version-windows-x64-setup.exe"
-    $digest = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
-    $payload = [Text.Encoding]::ASCII.GetBytes("Rustsomnia/windows-x64/$version/$digest")
-    $signature = $rsa.SignData($payload, [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
-    if (!$rsa.VerifyData($payload,$signature,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)) { throw 'Invalid signature' }
-    [IO.File]::WriteAllBytes("$file.sig", $signature)
+    Write-ReleaseSignature $file 'Rustsomnia/windows-x64'
     $zip = [IO.Path]::ChangeExtension($file,'zip')
     Compress-Archive -LiteralPath $file -DestinationPath $zip -Force
-    Write-Output "Attach to release v$version" $file "$file.sig" $zip
+    Write-Output "Attach to release v$version" $file "$file.sig" $zip $update "$update.sig"
 } finally { $rsa.Dispose() }

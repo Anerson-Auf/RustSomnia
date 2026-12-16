@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use insomnia_ui::bridge::{AppServices, BoxFuture};
+use insomnia_ui::bridge::{AppServices, ApplyUpdate, BoxFuture, UpdateProgress};
 use uuid::Uuid;
 
 use crate::adapters::HttpExecutorAdapter;
@@ -135,14 +135,24 @@ pub fn default_database_path() -> PathBuf {
 }
 
 impl AppServices for AppContainer {
+    fn window_ready(&self) -> Option<(String, bool)> {
+        #[cfg(windows)]
+        return crate::updates::windows::window_ready();
+        #[cfg(not(windows))]
+        None
+    }
     fn check_updates(&self, manual: bool) -> BoxFuture<'_, Result<Option<String>, String>> {
         Box::pin(crate::updates::check(manual))
     }
     fn postpone_update(&self, version: String) -> BoxFuture<'_, Result<(), String>> {
         Box::pin(crate::updates::postpone(version))
     }
-    fn install_update(&self, version: String) -> BoxFuture<'_, Result<(), String>> {
-        Box::pin(crate::updates::install(version))
+    fn prepare_update(
+        &self,
+        version: String,
+        progress: tokio::sync::watch::Sender<UpdateProgress>,
+    ) -> BoxFuture<'_, Result<ApplyUpdate, String>> {
+        Box::pin(crate::updates::prepare(version, progress))
     }
     fn load_workspaces(&self) -> BoxFuture<'_, Result<Vec<Workspace>, StorageError>> {
         let storage = self.storage.clone();

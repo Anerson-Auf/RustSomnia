@@ -187,6 +187,8 @@ fn parse(bytes: &[u8]) -> Result<Preview, String> {
 }
 impl InsomniaAppView {
     pub(super) fn import_collection(&mut self, w: &mut Window, cx: &mut Cx) {
+        self.defer_restart();
+        cx.notify();
         let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
             directories: false,

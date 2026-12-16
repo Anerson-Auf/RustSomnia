@@ -360,18 +360,6 @@ impl InsomniaAppView {
 impl Render for InsomniaAppView {
     fn render(&mut self, w: &mut Window, cx: &mut Cx) -> impl IntoElement {
         let t = Theme::default();
-        if self.installing {
-            return column()
-                .size_full()
-                .track_focus(&self.root)
-                .items_center()
-                .justify_center()
-                .bg(t.bg_app)
-                .text_color(t.text_primary)
-                .child("Downloading and verifying the update…")
-                .child("Rustsomnia will restart when installation finishes.")
-                .into_any_element();
-        }
         let width: f32 = w.viewport_size().width.into();
         let sidebar = self.sidebar && width > self.left + 470.;
         let available = width - if sidebar { self.left + 4. } else { 0. };
@@ -442,28 +430,8 @@ impl Render for InsomniaAppView {
                     )
                     .child(command(Action::Timeout, format!("{} s", self.timeout), cx)),
             );
-        if let Some(v) = &self.update {
-            root = root.child(
-                row()
-                    .bg(t.bg_selected)
-                    .px_3()
-                    .py_1()
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_color(t.text_primary)
-                            .child(format!("Rustsomnia {v} is available")),
-                    )
-                    .child(
-                        btn("later", "Later", "Remind me tomorrow")
-                            .on_click(cx.listener(|v, _, _, cx| v.update_choice(true, cx))),
-                    )
-                    .child(
-                        btn("install", "Update & restart", "Install signed update")
-                            .primary()
-                            .on_click(cx.listener(|v, _, _, cx| v.update_choice(false, cx))),
-                    ),
-            );
+        if let Some(version) = &self.update {
+            root = root.child(self.update_banner(version, cx));
         }
         root = root.child(
             row()

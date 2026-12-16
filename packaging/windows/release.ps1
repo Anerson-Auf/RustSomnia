@@ -128,7 +128,8 @@ if ($Build) {
 $tag = "v$current"
 $commit = Invoke-ReleaseGit rev-parse HEAD
 $base = Join-Path $root "target\installer\Rustsomnia-$current-windows-x64-setup"
-$files = @("$base.exe", "$base.exe.sig", "$base.zip")
+$update = Join-Path $root "target\installer\Rustsomnia-$current-windows-x64-update.bin"
+$files = @("$base.exe", "$base.exe.sig", "$base.zip", $update, "$update.sig")
 Write-Output "$repo | $tag | $commit"
 if (!$PSCmdlet.ShouldProcess("$repo $tag", 'Package, sign and publish as Latest')) { return }
 $check = @{ CheckOnly = $true }
@@ -149,7 +150,6 @@ foreach ($key in 'Binary','KeyPath','Compiler') {
 foreach ($file in $files) {
     if ((Get-Item -LiteralPath $file).Length -eq 0) { throw "Empty package asset: $file" }
 }
-if ((Get-Item -LiteralPath $files[0]).Length -gt 256MB) { throw 'Installer exceeds the updater limit of 256 MiB.' }
 
 # Pin the release to the checked commit even if main advances during upload.
 Assert-ReleaseTarget $commit $current

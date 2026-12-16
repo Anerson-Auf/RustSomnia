@@ -99,7 +99,7 @@ impl InsomniaAppView {
     pub(super) fn keyboard(&mut self, e: &KeystrokeEvent, w: &mut Window, cx: &mut Cx) {
         let key = e.keystroke.key.as_str();
         let m = e.keystroke.modifiers;
-        if self.installing {
+        if matches!(self.update_phase, super::UpdatePhase::Restarting) {
             cx.stop_propagation();
             w.prevent_default();
             return;
@@ -128,7 +128,7 @@ impl InsomniaAppView {
         w.prevent_default()
     }
     pub(super) fn run(&mut self, action: Action, w: &mut Window, cx: &mut Cx) {
-        if self.installing {
+        if matches!(self.update_phase, super::UpdatePhase::Restarting) {
             return;
         }
         match action {
