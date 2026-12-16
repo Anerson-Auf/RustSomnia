@@ -50,7 +50,7 @@ function Resolve-RustsomniaRelease {
         } finally { $reader.Dispose() }
         return $file.FullName
     }
-    throw "Expected Rustsomnia $Version for Windows x64.$([Environment]::NewLine)$($diagnostics -join [Environment]::NewLine)$([Environment]::NewLine)Rebuild insomnia-app in release mode with the current crates/app/build.rs or specify -Binary with a matching EXE."
+    throw "Expected Rustsomnia $Version for Windows x64.$([Environment]::NewLine)$($diagnostics -join [Environment]::NewLine)$([Environment]::NewLine)Run .\release.ps1 -Build for v$Version without -Next, or specify -Binary with a matching EXE."
 }
 
 if (!$InitKey) {
