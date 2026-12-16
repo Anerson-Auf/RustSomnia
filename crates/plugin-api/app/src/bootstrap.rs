@@ -1,0 +1,248 @@
+use std::path::{Path, PathBuf};
+
+use insomnia_ui::bridge::{AppServices, BoxFuture};
+use uuid::Uuid;
+
+use crate::adapters::HttpExecutorAdapter;
+use insomnia_application::{
+    contracts::{ExecutionError, ExecutionResponse, StorageError},
+    ports::WorkspaceRepository,
+    use_cases::{
+        CreateCollection, CreateNestedCollection, CreateRequest, CreateWorkspace, DeleteCollection,
+        DeleteRequest, DeleteWorkspace, ExecuteRequest, ExecuteRequestError, GetWorkspaces,
+        MoveRequest, RenameCollection, RenameWorkspace, UpdateRequest,
+    },
+};
+use insomnia_domain::{Collection, Environment, Request, Workspace};
+use insomnia_request_engine::RequestEngine;
+use insomnia_storage::{SqliteStorageError, SqliteWorkspaceRepository};
+
+pub struct AppContainer {
+    pub storage: SqliteWorkspaceRepository,
+    pub http_executor: HttpExecutorAdapter,
+}
+
+impl AppContainer {
+    pub fn new(db_path: impl AsRef<Path>) -> Result<Self, SqliteStorageError> {
+        let storage = SqliteWorkspaceRepository::open(db_path)?;
+        let engine = RequestEngine::new();
+        let http_executor = HttpExecutorAdapter::new(engine);
+
+        Ok(Self {
+            storage,
+            http_executor,
+        })
+    }
+
+    pub fn in_memory() -> Result<Self, SqliteStorageError> {
+        let storage = SqliteWorkspaceRepository::open_in_memory()?;
+        let engine = RequestEngine::new();
+        let http_executor = HttpExecutorAdapter::new(engine);
+
+        Ok(Self {
+            storage,
+            http_executor,
+        })
+    }
+
+    pub async fn ensure_default_workspace(&self) -> Result<Vec<Workspace>, StorageError> {
+        let workspaces = self.storage.find_all().await?;
+        if !workspaces.is_empty() {
+            return Ok(workspaces);
+        }
+
+        let default_ws = CreateWorkspace::new(self.storage.clone())
+            .execute("Default Workspace")
+            .await?;
+        Ok(vec![default_ws])
+    }
+
+    pub fn execute_request(&self) -> ExecuteRequest<HttpExecutorAdapter> {
+        ExecuteRequest::new(self.http_executor.clone())
+    }
+
+    pub fn get_workspaces(&self) -> GetWorkspaces<SqliteWorkspaceRepository> {
+        GetWorkspaces::new(self.storage.clone())
+    }
+
+    pub fn create_workspace(&self) -> CreateWorkspace<SqliteWorkspaceRepository> {
+        CreateWorkspace::new(self.storage.clone())
+    }
+
+    pub fn rename_workspace(&self) -> RenameWorkspace<SqliteWorkspaceRepository> {
+        RenameWorkspace::new(self.storage.clone())
+    }
+
+    pub fn delete_workspace(&self) -> DeleteWorkspace<SqliteWorkspaceRepository> {
+        DeleteWorkspace::new(self.storage.clone())
+    }
+
+    pub fn create_collection(&self) -> CreateCollection<SqliteWorkspaceRepository> {
+        CreateCollection::new(self.storage.clone())
+    }
+
+    pub fn create_nested_collection(&self) -> CreateNestedCollection<SqliteWorkspaceRepository> {
+        CreateNestedCollection::new(self.storage.clone())
+    }
+
+    pub fn rename_collection(&self) -> RenameCollection<SqliteWorkspaceRepository> {
+        RenameCollection::new(self.storage.clone())
+    }
+
+    pub fn delete_collection(&self) -> DeleteCollection<SqliteWorkspaceRepository> {
+        DeleteCollection::new(self.storage.clone())
+    }
+
+    pub fn create_request(&self) -> CreateRequest<SqliteWorkspaceRepository> {
+        CreateRequest::new(self.storage.clone())
+    }
+
+    pub fn update_request(&self) -> UpdateRequest<SqliteWorkspaceRepository> {
+        UpdateRequest::new(self.storage.clone())
+    }
+
+    pub fn delete_request(&self) -> DeleteRequest<SqliteWorkspaceRepository> {
+        DeleteRequest::new(self.storage.clone())
+    }
+
+    pub fn move_request(&self) -> MoveRequest<SqliteWorkspaceRepository> {
+        MoveRequest::new(self.storage.clone())
+    }
+}
+
+pub fn default_database_path() -> PathBuf {
+    if let Ok(custom) = std::env::var("INSOMNIA_NATIVE_DB_PATH") {
+        return PathBuf::from(custom);
+    }
+
+    #[cfg(target_os = "windows")]
+    if let Ok(app_data) = std::env::var("APPDATA") {
+        return PathBuf::from(app_data)
+            .join("insomnia-native")
+            .join("data.sqlite3");
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    if let Ok(home) = std::env::var("HOME") {
+        return PathBuf::from(home)
+            .join(".local")
+            .join("share")
+            .join("insomnia-native")
+            .join("data.sqlite3");
+    }
+
+    PathBuf::from("insomnia-native.sqlite3")
+}
+
+impl AppServices for AppContainer {
+    fn load_workspaces(&self) -> BoxFuture<'_, Result<Vec<Workspace>, StorageError>> {
+        let storage = self.storage.clone();
+        Box::pin(async move { GetWorkspaces::new(storage).execute().await })
+    }
+
+    fn create_workspace(&self, name: String) -> BoxFuture<'_, Result<Workspace, StorageError>> {
+        let storage = self.storage.clone();
+        Box::pin(async move { CreateWorkspace::new(storage).execute(name).await })
+    }
+
+    fn create_collection(
+        &self,
+        workspace_id: Uuid,
+        name: String,
+    ) -> BoxFuture<'_, Result<Collection, StorageError>> {
+        let storage = self.storage.clone();
+        Box::pin(async move {
+            CreateCollection::new(storage)
+                .execute(workspace_id, name)
+                .await
+        })
+    }
+
+    fn create_nested_collection(
+        &self,
+        workspace_id: Uuid,
+        parent_id: Uuid,
+        name: String,
+    ) -> BoxFuture<'_, Result<Collection, StorageError>> {
+        let storage = self.storage.clone();
+        Box::pin(async move {
+            CreateNestedCollection::new(storage)
+                .execute(workspace_id, parent_id, name)
+                .await
+        })
+    }
+
+    fn delete_collection(
+        &self,
+        workspace_id: Uuid,
+        collection_id: Uuid,
+    ) -> BoxFuture<'_, Result<(), StorageError>> {
+        let storage = self.storage.clone();
+        Box::pin(async move {
+            DeleteCollection::new(storage)
+                .execute(workspace_id, collection_id)
+                .await
+        })
+    }
+
+    fn create_request(
+        &self,
+        workspace_id: Uuid,
+        collection_id: Uuid,
+        request: Request,
+    ) -> BoxFuture<'_, Result<(), StorageError>> {
+        let storage = self.storage.clone();
+        Box::pin(async move {
+            CreateRequest::new(storage)
+                .execute(workspace_id, collection_id, request)
+                .await
+        })
+    }
+
+    fn update_request(
+        &self,
+        workspace_id: Uuid,
+        collection_id: Uuid,
+        request: Request,
+    ) -> BoxFuture<'_, Result<(), StorageError>> {
+        let storage = self.storage.clone();
+        Box::pin(async move {
+            UpdateRequest::new(storage)
+                .execute(workspace_id, collection_id, request)
+                .await
+        })
+    }
+
+    fn delete_request(
+        &self,
+        workspace_id: Uuid,
+        collection_id: Uuid,
+        request_id: Uuid,
+    ) -> BoxFuture<'_, Result<(), StorageError>> {
+        let storage = self.storage.clone();
+        Box::pin(async move {
+            DeleteRequest::new(storage)
+                .execute(workspace_id, collection_id, request_id)
+                .await
+        })
+    }
+
+    fn save_workspace(&self, workspace: Workspace) -> BoxFuture<'_, Result<(), StorageError>> {
+        let storage = self.storage.clone();
+        Box::pin(async move { storage.save(&workspace).await })
+    }
+
+    fn execute_request(
+        &self,
+        request: Request,
+        environment: Option<Environment>,
+    ) -> BoxFuture<'_, Result<ExecutionResponse, ExecuteRequestError>> {
+        let executor = self.http_executor.clone();
+        Box::pin(async move {
+            ExecuteRequest::new(executor)
+                .execute(&request, environment.as_ref())
+                .await
+                .map_err(|e| ExecuteRequestError::Execution(ExecutionError::Other(e.to_string())))
+        })
+    }
+}

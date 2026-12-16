@@ -1,0 +1,29 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/domain",
+    "crates/application",
+    "crates/request-engine",
+    "crates/storage",
+    "crates/plugin-api",
+    "crates/plugin-host",
+    "crates/protocol-http",
+    "crates/ui",
+    "crates/app",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.85"
+
+[workspace.dependencies]
+insomnia-domain = { path = "crates/domain" }
+insomnia-application = { path = "crates/application" }
+insomnia-request-engine = { path = "crates/request-engine" }
+insomnia-storage = { path = "crates/storage" }
+insomnia-plugin-api = { path = "crates/plugin-api" }
+insomnia-plugin-host = { path = "crates/plugin-host" }
+insomnia-protocol-http = { path = "crates/protocol-http" }
+insomnia-ui = { path = "crates/ui" }

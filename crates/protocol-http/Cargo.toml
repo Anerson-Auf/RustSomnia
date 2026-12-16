@@ -1,0 +1,10 @@
+[package]
+name = "insomnia-protocol-http"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+insomnia-domain = { workspace = true }
+insomnia-request-engine = { workspace = true }

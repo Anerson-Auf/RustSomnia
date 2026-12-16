@@ -1,0 +1,10 @@
+[package]
+name = "insomnia-domain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+uuid = { version = "1.26.1", features = ["v4"] }
+
