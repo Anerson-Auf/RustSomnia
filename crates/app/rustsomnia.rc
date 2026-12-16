@@ -1,0 +1,24 @@
+#pragma code_page(65001)
+1 ICON "@ICON@"
+1 VERSIONINFO
+FILEVERSION @PARTS@
+PRODUCTVERSION @PARTS@
+FILEOS 0x40004
+FILETYPE 1
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "FileDescription", "Rustsomnia HTTP client\0"
+            VALUE "FileVersion", "@VERSION@\0"
+            VALUE "ProductName", "Rustsomnia\0"
+            VALUE "ProductVersion", "@VERSION@\0"
+            VALUE "OriginalFilename", "Rustsomnia.exe\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

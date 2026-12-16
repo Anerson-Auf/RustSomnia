@@ -1,4 +1,8 @@
-use std::time::Duration;
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+use tokio::io::AsyncWriteExt;
 
 use reqwest::header::HeaderMap;
 
@@ -8,6 +12,8 @@ pub struct RequestResponse {
     body: bytes::Bytes,
     elapsed: Duration,
     body_size: u64,
+    pub headers_elapsed: Duration,
+    pub full_body: Option<Arc<Mutex<std::fs::File>>>,
 }
 impl RequestResponse {
     pub fn status(&self) -> u16 {
@@ -26,20 +32,44 @@ impl RequestResponse {
         self.body_size
     }
     pub async fn from_response(
-        response: reqwest::Response,
+        mut response: reqwest::Response,
         elapsed: Duration,
-    ) -> Result<Self, reqwest::Error> {
+    ) -> eyre::Result<Self> {
         let status = response.status().as_u16();
         let headers = response.headers().clone();
-        let body = response.bytes().await?;
-        let body_size = body.len() as u64;
-
+        const PREVIEW: usize = 512 * 1024;
+        const LIMIT: u64 = 512 * 1024 * 1024;
+        let started = Instant::now();
+        let mut body = Vec::new();
+        let mut body_size = 0u64;
+        let mut disk = None;
+        while let Some(bytes) = response.chunk().await? {
+            body_size += bytes.len() as u64;
+            eyre::ensure!(body_size <= LIMIT, "Response exceeds 512 MiB");
+            if disk.is_none() && body_size > PREVIEW as u64 {
+                let mut file = tokio::fs::File::from_std(tempfile::tempfile()?);
+                file.write_all(&body).await?;
+                disk = Some(file);
+            }
+            if let Some(file) = &mut disk {
+                file.write_all(&bytes).await?
+            }
+            body.extend_from_slice(&bytes[..bytes.len().min(PREVIEW - body.len())]);
+        }
+        let full_body = if let Some(mut file) = disk {
+            file.flush().await?;
+            Some(Arc::new(Mutex::new(file.into_std().await)))
+        } else {
+            None
+        };
         Ok(Self {
             status,
             headers,
-            body,
-            elapsed,
+            body: body.into(),
             body_size,
+            headers_elapsed: elapsed,
+            full_body,
+            elapsed: elapsed + started.elapsed(),
         })
     }
 }

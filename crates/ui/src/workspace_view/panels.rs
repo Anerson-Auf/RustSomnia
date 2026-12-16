@@ -1,0 +1,779 @@
+use super::*;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Menu {
+    Search,
+    Commands,
+    Method,
+    Environments,
+    Variables,
+    Workspaces,
+    Destination(Uuid, bool),
+    Move(Uuid),
+    History,
+    Request(Uuid),
+    Folder(Uuid),
+}
+#[derive(Clone, Copy)]
+pub(super) enum Form {
+    NewFolder(Option<Uuid>),
+    RenameFolder(Uuid),
+    Workspace,
+    Timeout,
+    Environment(Option<Uuid>),
+}
+#[derive(Clone)]
+enum Pick {
+    Run(Action),
+    Open(Uuid),
+    Method(SomniaMethod),
+    Workspace(usize),
+    Environment(Option<Uuid>),
+    Insert(String),
+    Folder(Uuid),
+    Form(Form),
+    New(Uuid),
+    RemoveFolder(Uuid),
+}
+#[derive(Clone)]
+struct Item {
+    label: String,
+    detail: String,
+    action: Pick,
+}
+pub(super) struct Panel {
+    menu: Option<Menu>,
+    form: Option<Form>,
+    input: Field,
+    rows: Vec<Pair>,
+    previous: Option<FocusHandle>,
+    index: usize,
+    scroll: gpui::ScrollHandle,
+    error: Option<String>,
+}
+fn items(nodes: &[Collection], path: &str, menu: Menu, out: &mut Vec<Item>) {
+    for c in nodes {
+        let path = format!("{path}{}", c.name);
+        if menu == Menu::Search {
+            for r in &c.requests {
+                out.push(Item {
+                    label: format!("{}  {}", method(&r.method), r.name),
+                    detail: format!("{path}  ·  {}", r.url.split('?').next().unwrap_or_default()),
+                    action: Pick::Open(r.id),
+                })
+            }
+        } else {
+            out.push(Item {
+                label: path.clone(),
+                detail: String::new(),
+                action: Pick::Folder(c.id),
+            })
+        }
+        items(&c.collections, &format!("{path} / "), menu, out)
+    }
+}
+impl InsomniaAppView {
+    pub(super) fn editing_panel(&self) -> bool {
+        self.panel.as_ref().is_some_and(|p| p.form.is_some())
+    }
+    pub(super) fn dismiss(&mut self, w: &mut Window, cx: &mut Cx) {
+        if let Some(p) = self.panel.take() {
+            w.focus(p.previous.as_ref().unwrap_or(&self.root), cx)
+        }
+        cx.notify()
+    }
+    pub(super) fn show(&mut self, menu: Menu, w: &mut Window, cx: &mut Cx) {
+        let input = field("", "Type to filter…", false, w, cx);
+        cx.subscribe(&input, |view, _, e: &InputEvent, cx| {
+            if matches!(e, InputEvent::Change)
+                && let Some(p) = &mut view.panel
+            {
+                p.index = 0;
+                p.scroll.scroll_to_item(0);
+                cx.notify()
+            }
+        })
+        .detach();
+        self.panel = Some(Panel {
+            menu: Some(menu),
+            form: None,
+            input: input.clone(),
+            rows: vec![],
+            index: 0,
+            scroll: gpui::ScrollHandle::new(),
+            previous: w.focused(cx),
+            error: None,
+        });
+        focus(&input, w, cx);
+        cx.notify();
+    }
+    pub(super) fn form(&mut self, form: Form, value: &str, w: &mut Window, cx: &mut Cx) {
+        let input = field(value, "Name", false, w, cx);
+        let mut rows = Vec::new();
+        if let Form::Environment(Some(id)) = form
+            && let Some(env) = self.ws().environments.iter().find(|e| e.id == id)
+        {
+            let mut vars = env.variables.iter().collect::<Vec<_>>();
+            vars.sort_by_key(|(k, _)| *k);
+            for (name, v) in vars {
+                rows.push(Pair {
+                    key: field(name, "Variable", false, w, cx),
+                    value: field(&v.value, "Value", v.secret, w, cx),
+                    enabled: v.enabled,
+                    file: v.secret,
+                })
+            }
+        }
+        self.panel = Some(Panel {
+            menu: None,
+            form: Some(form),
+            input: input.clone(),
+            rows,
+            index: 0,
+            scroll: gpui::ScrollHandle::new(),
+            previous: w.focused(cx),
+            error: None,
+        });
+        focus(&input, w, cx);
+        cx.notify()
+    }
+    fn choices(&self, menu: Menu, cx: &App) -> Vec<Item> {
+        let mut list = Vec::new();
+        let mut add = |label: &str, detail: &str, action| {
+            list.push(Item {
+                label: label.into(),
+                detail: detail.into(),
+                action,
+            })
+        };
+        match menu {
+            Menu::Search | Menu::Destination(..) | Menu::Move(_) => {
+                items(&self.ws().collections, "", menu, &mut list)
+            }
+            Menu::Commands | Menu::Request(_) => {
+                for &(a, label, hint) in COMMANDS {
+                    if menu == Menu::Commands
+                        || matches!(
+                            a,
+                            Action::Rename
+                                | Action::Duplicate
+                                | Action::Move
+                                | Action::Delete
+                                | Action::Export
+                        )
+                    {
+                        add(label, hint, Pick::Run(a))
+                    }
+                }
+            }
+            Menu::Folder(id) => {
+                add("New request", "", Pick::New(id));
+                add("New subfolder", "", Pick::Form(Form::NewFolder(Some(id))));
+                add("Rename folder", "", Pick::Form(Form::RenameFolder(id)));
+                add("Delete empty folder…", "", Pick::RemoveFolder(id));
+            }
+            Menu::Method => {
+                for m in METHODS {
+                    add(method(&m), "", Pick::Method(m))
+                }
+            }
+            Menu::Workspaces => {
+                for (i, ws) in self.workspaces.iter().enumerate() {
+                    add(
+                        &ws.name,
+                        if i == self.workspace { "Active" } else { "" },
+                        Pick::Workspace(i),
+                    )
+                }
+                add("New workspace…", "", Pick::Form(Form::Workspace))
+            }
+            Menu::Environments => {
+                add("No environment", "", Pick::Environment(None));
+                for e in &self.ws().environments {
+                    add(
+                        &e.name,
+                        if Some(e.id) == self.ws().active_environment {
+                            "Active"
+                        } else {
+                            ""
+                        },
+                        Pick::Environment(Some(e.id)),
+                    );
+                    add(
+                        &format!("Edit {}…", e.name),
+                        "Variables",
+                        Pick::Form(Form::Environment(Some(e.id))),
+                    )
+                }
+                add("New environment…", "", Pick::Form(Form::Environment(None)))
+            }
+            Menu::Variables => {
+                if let Some(env) = self.environment() {
+                    let mut keys = env
+                        .variables
+                        .iter()
+                        .filter(|(_, v)| v.enabled)
+                        .map(|(k, _)| k.clone())
+                        .collect::<Vec<_>>();
+                    keys.sort();
+                    for k in keys {
+                        add(&k, &env.name, Pick::Insert(format!("{{{{{k}}}}}")))
+                    }
+                }
+            }
+            Menu::History => {
+                for (id, name) in &self.history {
+                    if self.tabs.iter().any(|t| t.id == *id)
+                        || locate(&self.ws().collections, *id).is_some()
+                    {
+                        add(name, "Open request", Pick::Open(*id))
+                    }
+                }
+            }
+        }
+        if let Some(panel) = &self.panel {
+            let filter = read(&panel.input, cx).to_lowercase();
+            if !filter.is_empty() {
+                list.retain(|i| {
+                    i.label.to_lowercase().contains(&filter)
+                        || i.detail.to_lowercase().contains(&filter)
+                })
+            }
+        }
+        list
+    }
+    fn pick(&mut self, action: Pick, w: &mut Window, cx: &mut Cx) {
+        let Some(p) = self.panel.as_ref() else { return };
+        let menu = p.menu;
+        let previous = p.previous.clone();
+        self.dismiss(w, cx);
+        match action {
+            Pick::Run(a) => {
+                if let Some(Menu::Request(id)) = menu {
+                    self.select(id, w, cx)
+                }
+                self.run(a, w, cx)
+            }
+            Pick::New(folder) => self.draft(transfer::blank(), Some(folder), w, cx),
+            Pick::Open(id) => self.select(id, w, cx),
+            Pick::Method(m) => {
+                if let Some(id) = self.active
+                    && let Some(t) = self.tab(id)
+                {
+                    t.method = m;
+                    self.changed(id, cx)
+                }
+            }
+            Pick::Workspace(i) => self.switch_workspace(i, w, cx),
+            Pick::Environment(id) => {
+                let mut ws = self.ws().clone();
+                ws.active_environment = id;
+                self.persist(ws, |_, _, _| {}, w, cx);
+            }
+            Pick::Insert(value) => {
+                if let Some(t) = self.current() {
+                    let id = t.id;
+                    if previous.as_ref() == Some(&t.body.read(cx).focus_handle(cx)) {
+                        t.body.update(cx, |x, cx| x.replace(value, w, cx))
+                    } else {
+                        let target = [
+                            &t.url,
+                            &t.user,
+                            &t.token,
+                            &t.password,
+                            &t.api_key,
+                            &t.api_value,
+                        ]
+                        .into_iter()
+                        .chain(
+                            t.params
+                                .iter()
+                                .chain(&t.headers)
+                                .chain(&t.form)
+                                .chain(&t.multipart)
+                                .flat_map(|p| [&p.key, &p.value]),
+                        )
+                        .find(|f| previous.as_ref() == Some(&f.read(cx).focus_handle(cx)))
+                        .unwrap_or(&t.url);
+                        target.update(cx, |x, cx| {
+                            x.focus(w, cx);
+                            x.replace(value, w, cx)
+                        })
+                    }
+                    self.changed(id, cx)
+                }
+            }
+            Pick::Folder(folder) => match menu {
+                Some(Menu::Destination(id, close)) => {
+                    if let Some(t) = self.tab(id) {
+                        t.folder = Some(folder)
+                    }
+                    self.save(id, close, w, cx)
+                }
+                Some(Menu::Move(id)) => self.move_to(id, folder, w, cx),
+                _ => (),
+            },
+            Pick::Form(form) => {
+                let value = match form {
+                    Form::Environment(Some(id)) => self
+                        .ws()
+                        .environments
+                        .iter()
+                        .find(|e| e.id == id)
+                        .map(|e| e.name.clone()),
+                    Form::RenameFolder(id) => {
+                        folder_mut(&mut self.ws().collections.clone(), id).map(|c| c.name.clone())
+                    }
+                    _ => None,
+                };
+                self.form(form, value.as_deref().unwrap_or_default(), w, cx)
+            }
+            Pick::RemoveFolder(id) => {
+                let prompt = w.prompt(
+                    PromptLevel::Warning,
+                    "Delete this empty folder?",
+                    None,
+                    &["Cancel", "Delete"],
+                    cx,
+                );
+                cx.spawn_in(w, async move |this, cx| {
+                    if !matches!(prompt.await, Ok(1)) {
+                        return;
+                    }
+                    let _ = this.update_in(cx, |v, w, cx| {
+                        fn remove(nodes: &mut Vec<Collection>, id: Uuid) -> bool {
+                            if let Some(pos) = nodes.iter().position(|c| {
+                                c.id == id && c.collections.is_empty() && c.requests.is_empty()
+                            }) {
+                                nodes.remove(pos);
+                                return true;
+                            }
+                            nodes.iter_mut().any(|c| remove(&mut c.collections, id))
+                        }
+                        let mut ws = v.ws().clone();
+                        if !remove(&mut ws.collections, id) {
+                            return v.note("Move the contents out of this folder first", true, cx);
+                        }
+                        v.persist(
+                            ws,
+                            move |v, _, _| {
+                                for t in &mut v.tabs {
+                                    if t.folder == Some(id) {
+                                        t.folder = None
+                                    }
+                                }
+                            },
+                            w,
+                            cx,
+                        )
+                    });
+                })
+                .detach()
+            }
+        }
+    }
+    pub(super) fn switch_workspace(&mut self, i: usize, w: &mut Window, cx: &mut Cx) {
+        if self.workspace == i {
+            return;
+        }
+        if self.writing || self.tabs.iter().any(|t| t.dirty || t.running.is_some()) {
+            return self.note(
+                "Finish requests and save or close drafts before switching",
+                true,
+                cx,
+            );
+        }
+        self.tabs.clear();
+        self.active = None;
+        self.history.clear();
+        self.workspace = i;
+        self.expanded = self.ws().collections.iter().map(|c| c.id).collect();
+        w.focus(&self.root, cx);
+        cx.notify()
+    }
+    fn submit(&mut self, w: &mut Window, cx: &mut Cx) {
+        let Some(p) = self.panel.as_ref() else { return };
+        let Some(form) = p.form else { return };
+        let name = read(&p.input, cx).trim().to_owned();
+        if name.is_empty() {
+            return self.panel_error("Enter a value", cx);
+        }
+        if self.writing {
+            return self.panel_error("Save in progress", cx);
+        }
+        let mut ws = self.ws().clone();
+        match form {
+            Form::Timeout => {
+                let Ok(n @ 1..=3600) = name.parse::<u64>() else {
+                    return self.panel_error("Enter 1 to 3600 seconds", cx);
+                };
+                self.timeout = n;
+                return self.dismiss(w, cx);
+            }
+            Form::NewFolder(parent) => {
+                let c = Collection::new(name);
+                let id = c.id;
+                if let Some(parent) = parent {
+                    if let Some(node) = folder_mut(&mut ws.collections, parent) {
+                        node.collections.push(c)
+                    }
+                } else {
+                    ws.collections.push(c)
+                }
+                return self.persist(
+                    ws,
+                    move |v, w, cx| {
+                        v.expanded.insert(id);
+                        if let Some(p) = parent {
+                            v.expanded.insert(p);
+                        }
+                        v.dismiss(w, cx)
+                    },
+                    w,
+                    cx,
+                );
+            }
+            Form::RenameFolder(id) => {
+                if let Some(c) = folder_mut(&mut ws.collections, id) {
+                    c.name = name
+                }
+            }
+            Form::Workspace => {
+                if self.tabs.iter().any(|t| t.dirty || t.running.is_some()) {
+                    return self.panel_error("Save drafts and finish requests first", cx);
+                }
+                let index = self.workspaces.len();
+                return self.persist(
+                    Workspace::new(name),
+                    move |v, w, cx| {
+                        v.dismiss(w, cx);
+                        v.switch_workspace(index, w, cx)
+                    },
+                    w,
+                    cx,
+                );
+            }
+            Form::Environment(id) => {
+                let mut env = Environment::new(name);
+                if let Some(id) = id {
+                    env.id = id
+                }
+                for row in &p.rows {
+                    let key = read(&row.key, cx).trim().to_owned();
+                    if key.is_empty() || env.variables.contains_key(&key) {
+                        return self.panel_error("Use unique, non-empty variable names", cx);
+                    }
+                    env.variables.insert(
+                        key,
+                        EnvironmentValue {
+                            value: read(&row.value, cx),
+                            enabled: row.enabled,
+                            secret: row.file,
+                        },
+                    );
+                }
+                ws.active_environment = Some(env.id);
+                if let Some(old) = ws.environments.iter_mut().find(|e| e.id == env.id) {
+                    *old = env
+                } else {
+                    ws.environments.push(env)
+                }
+            }
+        }
+        self.persist(ws, |v, w, cx| v.dismiss(w, cx), w, cx)
+    }
+    pub(super) fn panel_error(&mut self, msg: &str, cx: &mut Cx) {
+        if let Some(p) = self.panel.as_mut() {
+            p.error = Some(msg.to_string())
+        }
+        cx.notify()
+    }
+    pub(super) fn panel_view(&self, w: &Window, cx: &Cx) -> impl IntoElement {
+        use layout::{btn, column, input, row};
+        let p = self.panel.as_ref().unwrap();
+        let theme = Theme::default();
+        let title = match p.menu {
+            Some(Menu::Search) => "Open request",
+            Some(Menu::Commands) => "Commands",
+            Some(Menu::Method) => "Choose HTTP method",
+            Some(Menu::Environments) => "Environments",
+            Some(Menu::Workspaces) => "Workspaces",
+            Some(Menu::History) => "Recent requests · this session",
+            Some(Menu::Variables) => "Insert environment variable",
+            Some(Menu::Request(_)) => "Request actions",
+            Some(Menu::Folder(_)) => "Folder actions",
+            Some(Menu::Destination(..)) => "Save in folder",
+            Some(Menu::Move(_)) => "Move to folder",
+            None => match p.form.unwrap() {
+                Form::Workspace => "New workspace",
+                Form::Timeout => "Timeout in seconds",
+                Form::NewFolder(_) => "New folder",
+                Form::RenameFolder(_) => "Rename folder",
+                Form::Environment(_) => "Environment · save to activate",
+            },
+        };
+        let height: f32 = w.viewport_size().height.into();
+        let mut card = column()
+            .w(px(560.))
+            .max_h(px(height - 80.))
+            .p_3()
+            .gap_2()
+            .rounded_lg()
+            .shadow_lg()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.bg_panel)
+            .on_mouse_down_out(cx.listener(|v, _, w, cx| {
+                if !v.editing_panel() {
+                    v.dismiss(w, cx)
+                }
+            }))
+            .child(
+                row()
+                    .child(div().flex_1().text_color(theme.text_primary).child(title))
+                    .child(btn("dismiss", "×", "Close  Esc").on_click(cx.listener(
+                        |v, _, w, cx| {
+                            if !v.writing {
+                                v.dismiss(w, cx)
+                            }
+                        },
+                    ))),
+            )
+            .child(Input::new(&p.input).aria_label(title));
+        if let Some(menu) = p.menu {
+            let list = self.choices(menu, cx);
+            let mut rows = column()
+                .id("options")
+                .track_scroll(&p.scroll)
+                .overflow_y_scroll()
+                .min_h_0()
+                .max_h(px((height - 215.).min(390.)));
+            if list.is_empty() {
+                rows = rows.child(div().py_2().child(if menu == Menu::Variables {
+                    "No matching variables. Use Ctrl+E to edit environments."
+                } else {
+                    "No matching items"
+                }))
+            }
+            for (i, item) in list.into_iter().enumerate() {
+                let action = item.action;
+                let selected = p.index == i;
+                rows = rows.child(
+                    row()
+                        .id(("choice", i))
+                        .px_2()
+                        .h(px(34.))
+                        .flex_shrink_0()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(theme.bg_hover))
+                        .when(selected, |s| s.bg(theme.bg_selected))
+                        .on_click(cx.listener(move |v, _, w, cx| v.pick(action.clone(), w, cx)))
+                        .child(if selected { "›" } else { " " })
+                        .child(
+                            div()
+                                .flex_1()
+                                .truncate()
+                                .text_color(theme.text_primary)
+                                .child(item.label),
+                        )
+                        .child(
+                            div()
+                                .max_w(px(245.))
+                                .truncate()
+                                .text_xs()
+                                .child(item.detail),
+                        ),
+                );
+            }
+            card = card.child(rows).child(
+                div()
+                    .text_xs()
+                    .child("↑ ↓  Select      Enter  Open      Esc  Close"),
+            );
+        } else {
+            if matches!(p.form, Some(Form::Environment(_))) {
+                let mut rows = column()
+                    .gap_1()
+                    .id("variables")
+                    .max_h(px(height - 300.))
+                    .overflow_y_scroll();
+                for (i, pair) in p.rows.iter().enumerate() {
+                    rows = rows.child(
+                        row()
+                            .flex_shrink_0()
+                            .child(
+                                btn(
+                                    ("env-enabled", i),
+                                    if pair.enabled { "On" } else { "Off" },
+                                    "Enable variable",
+                                )
+                                .selected(pair.enabled)
+                                .on_click(cx.listener(
+                                    move |v, _, _, cx| {
+                                        if let Some(row) =
+                                            v.panel.as_mut().and_then(|p| p.rows.get_mut(i))
+                                        {
+                                            row.enabled = !row.enabled;
+                                            cx.notify()
+                                        }
+                                    },
+                                )),
+                            )
+                            .child(input(&pair.key, "Variable name"))
+                            .child(input(&pair.value, "Variable value"))
+                            .child(
+                                btn(
+                                    ("secret", i),
+                                    if pair.file { "Secret" } else { "Plain" },
+                                    "Toggle Windows protection and masking",
+                                )
+                                .selected(pair.file)
+                                .on_click(cx.listener(
+                                    move |v, _, w, cx| {
+                                        if let Some(row) =
+                                            v.panel.as_mut().and_then(|p| p.rows.get_mut(i))
+                                        {
+                                            row.file = !row.file;
+                                            row.value
+                                                .update(cx, |x, cx| x.set_masked(row.file, w, cx));
+                                            cx.notify()
+                                        }
+                                    },
+                                )),
+                            )
+                            .child(btn(("del-var", i), "×", "Remove variable").on_click(
+                                cx.listener(move |v, _, _, cx| {
+                                    if let Some(p) = &mut v.panel
+                                        && i < p.rows.len()
+                                    {
+                                        p.rows.remove(i);
+                                        cx.notify()
+                                    }
+                                }),
+                            )),
+                    );
+                }
+                card = card.child(rows).child(
+                    btn("add-var", "+ Add variable", "Add variable").on_click(cx.listener(
+                        |v, _, w, cx| {
+                            let key = field("", "Variable", false, w, cx);
+                            focus(&key, w, cx);
+                            if let Some(p) = &mut v.panel {
+                                p.rows.push(Pair {
+                                    key,
+                                    value: field("", "Value", false, w, cx),
+                                    enabled: true,
+                                    file: false,
+                                })
+                            }
+                            cx.notify()
+                        },
+                    )),
+                )
+            }
+            if let Some(e) = &p.error {
+                card = card.child(div().text_color(theme.danger).child(e.clone()))
+            }
+            card = card.child(
+                row()
+                    .justify_end()
+                    .child(
+                        btn("cancel-form", "Cancel", "Discard form changes").on_click(cx.listener(
+                            |v, _, w, cx| {
+                                if !v.writing {
+                                    v.dismiss(w, cx)
+                                }
+                            },
+                        )),
+                    )
+                    .child(
+                        btn(
+                            "save-form",
+                            if self.writing { "Saving…" } else { "Save" },
+                            "Save  Enter",
+                        )
+                        .primary()
+                        .on_click(cx.listener(|v, _, w, cx| v.submit(w, cx))),
+                    ),
+            );
+        }
+        column()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .items_center()
+            .pt(px(40.))
+            .bg(gpui::rgba(0x07070D99))
+            .child(card)
+    }
+    pub(super) fn panel_key(
+        &mut self,
+        key: &str,
+        ctrl: bool,
+        shift: bool,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) -> bool {
+        let Some(p) = &self.panel else { return false };
+        if self.writing && p.form.is_some() {
+            return true;
+        }
+        if key == "escape" {
+            self.dismiss(w, cx);
+            return true;
+        }
+        if let Some(menu) = p.menu {
+            let key = if key == "tab" {
+                if shift { "up" } else { "down" }
+            } else {
+                key
+            };
+            if !matches!(key, "enter" | "down" | "up") {
+                return false;
+            }
+            let list = self.choices(menu, cx);
+            match key {
+                "enter" => {
+                    if let Some(item) = list.get(p.index) {
+                        self.pick(item.action.clone(), w, cx)
+                    }
+                }
+                "down" | "up" => {
+                    if let Some(p) = &mut self.panel {
+                        p.index = if key == "up" {
+                            p.index.saturating_sub(1)
+                        } else {
+                            (p.index + 1).min(list.len().saturating_sub(1))
+                        };
+                        p.scroll.scroll_to_item(p.index);
+                        cx.notify()
+                    }
+                }
+                _ => return false,
+            }
+        } else if key == "tab" {
+            let fields = std::iter::once(&p.input)
+                .chain(p.rows.iter().flat_map(|row| [&row.key, &row.value]))
+                .collect::<Vec<_>>();
+            let current = fields
+                .iter()
+                .position(|f| f.read(cx).focus_handle(cx).is_focused(w))
+                .unwrap_or_default();
+            let n = fields.len();
+            focus(
+                fields[if shift {
+                    (current + n - 1) % n
+                } else {
+                    (current + 1) % n
+                }],
+                w,
+                cx,
+            );
+        } else if key == "enter" || ctrl && key == "s" {
+            self.submit(w, cx)
+        } else {
+            return false;
+        }
+        true
+    }
+}

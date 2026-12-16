@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use crate::adapters::HttpExecutorAdapter;
 use insomnia_application::{
-    contracts::{ExecutionError, ExecutionResponse, StorageError},
+    contracts::{ExecutionResponse, StorageError},
     ports::WorkspaceRepository,
     use_cases::{
         CreateCollection, CreateNestedCollection, CreateRequest, CreateWorkspace, DeleteCollection,
@@ -135,6 +135,15 @@ pub fn default_database_path() -> PathBuf {
 }
 
 impl AppServices for AppContainer {
+    fn check_updates(&self, manual: bool) -> BoxFuture<'_, Result<Option<String>, String>> {
+        Box::pin(crate::updates::check(manual))
+    }
+    fn postpone_update(&self, version: String) -> BoxFuture<'_, Result<(), String>> {
+        Box::pin(crate::updates::postpone(version))
+    }
+    fn install_update(&self, version: String) -> BoxFuture<'_, Result<(), String>> {
+        Box::pin(crate::updates::install(version))
+    }
     fn load_workspaces(&self) -> BoxFuture<'_, Result<Vec<Workspace>, StorageError>> {
         let storage = self.storage.clone();
         Box::pin(async move { GetWorkspaces::new(storage).execute().await })
@@ -207,8 +216,8 @@ impl AppServices for AppContainer {
     ) -> BoxFuture<'_, Result<(), StorageError>> {
         let storage = self.storage.clone();
         Box::pin(async move {
-            UpdateRequest::new(storage)
-                .execute(workspace_id, collection_id, request)
+            storage
+                .update_request(workspace_id, collection_id, request)
                 .await
         })
     }
@@ -242,7 +251,6 @@ impl AppServices for AppContainer {
             ExecuteRequest::new(executor)
                 .execute(&request, environment.as_ref())
                 .await
-                .map_err(|e| ExecuteRequestError::Execution(ExecutionError::Other(e.to_string())))
         })
     }
 }

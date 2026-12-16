@@ -5,6 +5,10 @@ pub struct ExecutionResponse {
     pub status: u16,
     pub headers: Vec<ResponseHeader>,
     pub body: Vec<u8>,
+    pub body_size: u64,
+    pub headers_elapsed: Duration,
+    /// Full content for responses larger than the in-memory preview.
+    pub full_body: Option<std::sync::Arc<std::sync::Mutex<std::fs::File>>>,
     pub elapsed: Duration,
 }
 

@@ -10,6 +10,9 @@ use uuid::Uuid;
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 pub trait AppServices: Send + Sync + 'static {
+    fn check_updates(&self, manual: bool) -> BoxFuture<'_, Result<Option<String>, String>>;
+    fn postpone_update(&self, version: String) -> BoxFuture<'_, Result<(), String>>;
+    fn install_update(&self, version: String) -> BoxFuture<'_, Result<(), String>>;
     fn load_workspaces(&self) -> BoxFuture<'_, Result<Vec<Workspace>, StorageError>>;
     fn create_workspace(&self, name: String) -> BoxFuture<'_, Result<Workspace, StorageError>>;
     fn create_collection(

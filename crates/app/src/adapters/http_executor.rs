@@ -147,11 +147,16 @@ impl HttpExecutor for HttpExecutorAdapter {
             timeout: None,
         };
 
-        let response = self
-            .engine
-            .execute(engine_request)
-            .await
-            .map_err(|e| ExecutionError::Other(e.to_string()))?;
+        let response =
+            self.engine.execute(engine_request).await.map_err(|e| {
+                match e.downcast_ref::<reqwest::Error>() {
+                    Some(err) if err.is_timeout() => ExecutionError::Timeout,
+                    Some(err) if err.is_connect() => ExecutionError::Connection,
+                    Some(err) if err.is_body() => ExecutionError::BodyRead,
+                    Some(_) => ExecutionError::Other("Network error".into()),
+                    None => ExecutionError::Other(e.to_string()),
+                }
+            })?;
 
         let response_headers = response
             .headers()
@@ -169,6 +174,9 @@ impl HttpExecutor for HttpExecutorAdapter {
             headers: response_headers,
             body: response.body().to_vec(),
             elapsed: response.elapsed(),
+            body_size: response.body_size(),
+            headers_elapsed: response.headers_elapsed,
+            full_body: response.full_body,
         })
     }
 }

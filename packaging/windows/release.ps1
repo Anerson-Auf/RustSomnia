@@ -1,0 +1,125 @@
+#requires -Version 7.4
+[CmdletBinding(DefaultParameterSetName='Preview', SupportsShouldProcess)]
+param(
+    [Parameter(Mandatory, ParameterSetName='Next')]
+    [switch]$Next,
+    [Parameter(Mandatory, ParameterSetName='Version')]
+    [ValidatePattern('^(?:v\.?)?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$')]
+    [string]$Version,
+    [Parameter(Mandatory, ParameterSetName='Publish')]
+    [switch]$Publish,
+    [Parameter(ParameterSetName='Publish')]
+    [string]$Binary,
+    [Parameter(ParameterSetName='Publish')]
+    [string]$KeyPath,
+    [Parameter(ParameterSetName='Publish')]
+    [string]$Compiler
+)
+
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path -LiteralPath "$PSScriptRoot\..\..").Path
+$repo = 'Anerson-Auf/Rustsomnia'
+$manifest = Join-Path $root 'Cargo.toml'
+$source = [IO.File]::ReadAllText($manifest)
+$section = [regex]::Match($source, '(?ms)^\[workspace\.package\][^\n]*\n(?<body>.*?)(?=^\[|\z)')
+$match = [regex]::Match($section.Groups['body'].Value, '(?m)^version\s*=\s*"(?<version>\d+\.\d+\.\d+)"')
+if (!$match.Success) { throw 'Expected a stable version in [workspace.package]' }
+$current = [version]$match.Groups['version'].Value
+
+function Get-NextReleaseVersion([version]$Value) {
+    $major = $Value.Major
+    $minor = $Value.Minor
+    $patch = $Value.Build + 1
+    if ($patch -ge 10) {
+        $patch = 0
+        $minor++
+        if ($minor -ge 10) {
+            $minor = 0
+            $major++
+        }
+    }
+    return [version]::new($major, $minor, $patch)
+}
+
+function Invoke-ReleaseGit {
+    & git -C $root @args
+    if ($LASTEXITCODE -ne 0) { throw "Git failed: $($args[0])" }
+}
+
+function Assert-ReleaseTarget([string]$Commit, [version]$ReleaseVersion) {
+    $changes = Invoke-ReleaseGit status --porcelain --untracked-files=all -- Cargo.toml Cargo.lock crates assets/rustsomnia.ico packaging/windows
+    if ($changes) { throw "Commit and push the release inputs first:$([Environment]::NewLine)$($changes -join [Environment]::NewLine)" }
+    $origin = Invoke-ReleaseGit remote get-url origin
+    if ($origin -notmatch '^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)Anerson-Auf/Rustsomnia(\.git)?$') {
+        throw "Expected origin to point to github.com/$repo"
+    }
+    $refs = @(Invoke-ReleaseGit ls-remote --refs origin refs/heads/main 'refs/tags/v*')
+    if ("$Commit$([char]9)refs/heads/main" -notin $refs -or (Invoke-ReleaseGit rev-parse HEAD) -ne $Commit) {
+        throw 'HEAD must match the pushed origin/main commit.'
+    }
+    foreach ($ref in $refs) {
+        if ($ref -match 'refs/tags/v(\d+\.\d+\.\d+)$' -and [version]$Matches[1] -ge $ReleaseVersion) {
+            throw "Remote tag v$($Matches[1]) already exists. Choose a newer version."
+        }
+    }
+}
+
+if (!$Publish) {
+    $candidate = if ($Version) { [version]($Version -replace '^v\.?', '') } else { Get-NextReleaseVersion $current }
+    if ($candidate -le $current) { throw "Choose a version newer than $current." }
+    if ($candidate.Major -gt 65535 -or $candidate.Minor -gt 65535 -or $candidate.Build -gt 65535) {
+        throw 'Each Windows file version component must fit in 16 bits.'
+    }
+    Write-Output "Current v$current | Next v$candidate"
+    if (($Next -or $Version) -and $PSCmdlet.ShouldProcess($manifest, "Set version $candidate")) {
+        $offset = $section.Groups['body'].Index + $match.Groups['version'].Index
+        $updated = $source.Remove($offset, $match.Groups['version'].Length).Insert($offset, $candidate.ToString())
+        [IO.File]::WriteAllText($manifest, $updated)
+        Write-Output "Build v$candidate, commit and push main, then run release.ps1 -Publish."
+    }
+    return
+}
+
+$tag = "v$current"
+$commit = Invoke-ReleaseGit rev-parse HEAD
+$base = Join-Path $root "target\installer\Rustsomnia-$current-windows-x64-setup"
+$files = @("$base.exe", "$base.exe.sig", "$base.zip")
+Write-Output "$repo | $tag | $commit"
+if (!$PSCmdlet.ShouldProcess("$repo $tag", 'Package, sign and publish as Latest')) { return }
+Assert-ReleaseTarget $commit $current
+if (!(Get-Command gh -ErrorAction SilentlyContinue)) { throw 'Install GitHub CLI first.' }
+$permission = & gh repo view $repo --json viewerPermission --jq '.viewerPermission'
+if ($LASTEXITCODE -ne 0 -or $permission -notin @('WRITE','MAINTAIN','ADMIN')) {
+    throw "Check gh auth status and write access to $repo."
+}
+
+$options = @{}
+foreach ($key in 'Binary','KeyPath','Compiler') {
+    if ($PSBoundParameters.ContainsKey($key)) { $options[$key] = $PSBoundParameters[$key] }
+}
+& "$PSScriptRoot\package.ps1" @options
+foreach ($file in $files) {
+    if ((Get-Item -LiteralPath $file).Length -eq 0) { throw "Empty package asset: $file" }
+}
+if ((Get-Item -LiteralPath $files[0]).Length -gt 256MB) { throw 'Installer exceeds the updater limit of 256 MiB.' }
+
+# Pin the release to the checked commit even if main advances during upload.
+Assert-ReleaseTarget $commit $current
+& gh release create $tag @files --repo $repo --target $commit --title "Rustsomnia $tag" --generate-notes --latest
+if ($LASTEXITCODE -ne 0) { throw "Release failed. Inspect GitHub Releases for an incomplete draft of $tag." }
+$json = & gh release view --repo $repo --json tagName,isDraft,isPrerelease,assets,url
+if ($LASTEXITCODE -ne 0) { throw "Published $tag but could not verify Latest." }
+$release = $json | ConvertFrom-Json
+if ($release.tagName -cne $tag -or $release.isDraft -or $release.isPrerelease) {
+    throw "GitHub does not report $tag as the latest stable release."
+}
+$remote = Invoke-ReleaseGit ls-remote --refs origin "refs/tags/$tag"
+if ($remote -ne "$commit$([char]9)refs/tags/$tag") { throw "Verify the target of remote tag $tag." }
+foreach ($file in $files) {
+    $local = Get-Item -LiteralPath $file
+    $asset = $release.assets | Where-Object { $_.name -ceq $local.Name }
+    if (!$asset -or $asset.state -ne 'uploaded' -or $asset.size -ne $local.Length) {
+        throw "Check published asset $($local.Name) on $($release.url)"
+    }
+}
+Write-Output "Verified $tag at $($release.url)"

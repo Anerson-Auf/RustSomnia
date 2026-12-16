@@ -1,45 +1,64 @@
 pub mod bridge;
-mod text_field;
 pub mod theme;
+mod transfer;
 pub mod workspace_view;
-
-use std::rc::Rc;
-
-use bridge::SharedServices;
-use gpui::{
-    App, Application, Bounds, Platform, WindowBounds, WindowOptions, prelude::*, px, size,
-};
+use gpui::{App, Application, Bounds, Platform, WindowBounds, WindowOptions, prelude::*, px, size};
+use gpui_component::{Root, ThemeMode};
 use insomnia_domain::Workspace;
-use text_field::register_text_field_bindings;
+use std::rc::Rc;
 use workspace_view::InsomniaAppView;
 
 pub fn run_ui_with_platform(
     platform: Rc<dyn Platform>,
-    services: SharedServices,
+    services: bridge::SharedServices,
     initial_workspaces: Vec<Workspace>,
 ) {
-    Application::with_platform(platform).run(move |cx: &mut App| {
-        register_text_field_bindings(cx);
-
-        let bounds = Bounds::centered(None, size(px(1360.0), px(840.0)), cx);
-        let services = services.clone();
-        let workspaces = initial_workspaces.clone();
-
-        let task = cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                ..Default::default()
-            },
-            move |_, cx| cx.new(|cx| InsomniaAppView::new(services, workspaces, cx)),
-        );
-
-        cx.spawn(async move |_cx| {
-            if let Err(err) = task.await {
-                eprintln!("open_window failed: {err:?}");
-            }
-        })
-        .detach();
-
-        cx.activate(true);
-    });
+    Application::with_platform(platform)
+        .with_assets(gpui_kit_assets::Assets)
+        .run(move |cx: &mut App| {
+            gpui_component::init(cx);
+            gpui_component::Theme::change(ThemeMode::Dark, None, cx);
+            let t = theme::Theme::default();
+            gpui_component::Theme::update(cx, |theme| {
+                theme.background = t.bg_input;
+                theme.foreground = t.text_primary;
+                theme.primary = t.accent;
+                theme.primary_foreground = t.bg_app;
+                theme.primary_hover = t.accent_hover;
+                theme.border = t.border;
+                theme.input = t.border;
+                theme.ring = t.border_focus;
+                theme.muted_foreground = t.text_secondary;
+                theme.secondary = t.bg_elevated;
+                theme.popover = t.bg_panel;
+                theme.accent = t.bg_hover;
+            });
+            let bounds = Bounds::centered(None, size(px(1360.), px(840.)), cx);
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit()
+                }
+            })
+            .detach();
+            cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    window_min_size: Some(size(px(680.), px(510.))),
+                    ..Default::default()
+                },
+                move |window, cx| {
+                    window.set_window_title("Rustsomnia");
+                    let view =
+                        cx.new(|cx| InsomniaAppView::new(services, initial_workspaces, window, cx));
+                    let weak = view.downgrade();
+                    window.on_window_should_close(cx, move |w, cx| {
+                        weak.update(cx, |view, cx| view.should_close(w, cx))
+                            .unwrap_or(true)
+                    });
+                    cx.new(|cx| Root::new(view, window, cx))
+                },
+            )
+            .expect("Open Rustsomnia");
+            cx.activate(true);
+        });
 }

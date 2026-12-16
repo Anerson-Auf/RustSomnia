@@ -1,5 +1,6 @@
 use gpui::{Hsla, rgb};
 
+/// RustSomnia dark visual system.
 #[derive(Clone, Copy)]
 pub struct Theme {
     pub bg_app: Hsla,
@@ -31,30 +32,31 @@ pub struct Theme {
 impl Default for Theme {
     fn default() -> Self {
         Self {
-            bg_app: rgb(0x13151a).into(),
-            bg_sidebar: rgb(0x181b22).into(),
-            bg_panel: rgb(0x1c2029).into(),
-            bg_elevated: rgb(0x232834).into(),
-            bg_input: rgb(0x14171e).into(),
-            bg_hover: rgb(0x262c3a).into(),
-            bg_selected: rgb(0x2b3346).into(),
-            border: rgb(0x2a303e).into(),
-            border_focus: rgb(0x7c6af6).into(),
-            text_primary: rgb(0xe6eaf2).into(),
-            text_secondary: rgb(0xa6b0c3).into(),
-            text_muted: rgb(0x6b7589).into(),
-            accent: rgb(0x7c6af6).into(),
-            accent_hover: rgb(0x8e7ef8).into(),
-            accent_fg: rgb(0xffffff).into(),
-            success: rgb(0x3fb950).into(),
-            warning: rgb(0xd29922).into(),
-            danger: rgb(0xf85149).into(),
-            method_get: rgb(0x3fb950).into(),
-            method_post: rgb(0xd29922).into(),
-            method_put: rgb(0x58a6ff).into(),
-            method_patch: rgb(0xbc8cff).into(),
-            method_delete: rgb(0xf85149).into(),
-            method_other: rgb(0x8b949e).into(),
+            // Deep graphite surfaces with a restrained violet accent.
+            bg_app: rgb(0x101016).into(),
+            bg_sidebar: rgb(0x15151F).into(),
+            bg_panel: rgb(0x191925).into(),
+            bg_elevated: rgb(0x222232).into(),
+            bg_input: rgb(0x11111A).into(),
+            bg_hover: rgb(0x29283B).into(),
+            bg_selected: rgb(0x302849).into(),
+            border: rgb(0x2B293B).into(),
+            border_focus: rgb(0xA78BFA).into(),
+            text_primary: rgb(0xF1EFFA).into(),
+            text_secondary: rgb(0xB6B1C9).into(),
+            text_muted: rgb(0x777287).into(),
+            accent: rgb(0x9B7BFA).into(),
+            accent_hover: rgb(0xB095FF).into(),
+            accent_fg: rgb(0xFFFFFF).into(),
+            success: rgb(0x45D6A0).into(),
+            warning: rgb(0xF0B85B).into(),
+            danger: rgb(0xFF6B81).into(),
+            method_get: rgb(0x45D6A0).into(),
+            method_post: rgb(0xF0B85B).into(),
+            method_put: rgb(0x69AFFF).into(),
+            method_patch: rgb(0xB095FF).into(),
+            method_delete: rgb(0xFF6B81).into(),
+            method_other: rgb(0xA09AAF).into(),
         }
     }
 }

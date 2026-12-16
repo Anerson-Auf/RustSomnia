@@ -16,6 +16,7 @@ use crate::{
         serialize_auth, serialize_body, serialize_headers, serialize_query, str_to_method,
     },
     schema::{apply_pragmas, migrate},
+    secrets,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -49,7 +50,6 @@ pub struct SqliteWorkspaceRepository {
 }
 
 impl SqliteWorkspaceRepository {
-
     pub fn open(path: impl AsRef<Path>) -> Result<Self, SqliteStorageError> {
         if let Some(parent) = path.as_ref().parent()
             && !parent.as_os_str().is_empty()
@@ -76,6 +76,50 @@ impl SqliteWorkspaceRepository {
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
         })
+    }
+
+    pub async fn update_request(
+        &self,
+        workspace: Uuid,
+        folder: Uuid,
+        request: Request,
+    ) -> Result<(), StorageError> {
+        self.run_blocking(move |conn| {
+            let headers = secrets::seal(serialize_headers(&request.headers)?)?;
+            let auth = serialize_auth(request.auth.as_ref())?
+                .map(secrets::seal)
+                .transpose()?;
+            let tx = conn.transaction()?;
+            let changed = tx.execute(
+                "UPDATE requests SET name=?1, method=?2, url=?3, headers_json=?4,
+                     query_json=?5, body_json=?6, auth_json=?7
+                 WHERE workspace_id=?8 AND collection_id=?9 AND id=?10",
+                params![
+                    request.name,
+                    method_to_str(&request.method),
+                    request.url,
+                    headers,
+                    serialize_query(&request.query)?,
+                    serialize_body(request.body.as_ref())?,
+                    auth,
+                    workspace.to_string(),
+                    folder.to_string(),
+                    request.id.to_string()
+                ],
+            )?;
+            if changed != 1 {
+                return Err(SqliteStorageError::Corrupted(
+                    "Request was moved or deleted".into(),
+                ));
+            }
+            tx.execute(
+                "UPDATE workspaces SET updated_at=?1 WHERE id=?2",
+                params![now_unix_ms(), workspace.to_string()],
+            )?;
+            tx.commit()?;
+            Ok(())
+        })
+        .await
     }
 
     pub async fn maintenance(&self) -> Result<(), StorageError> {
@@ -200,7 +244,11 @@ fn save_workspace_tx(
                 ins_var.execute(params![
                     env_id,
                     key,
-                    val.value,
+                    if val.secret {
+                        secrets::seal(val.value.clone())?
+                    } else {
+                        val.value.clone()
+                    },
                     i32::from(val.enabled),
                     i32::from(val.secret),
                 ])?;
@@ -247,10 +295,12 @@ fn insert_collections_recursive(
         ])?;
 
         for (req_pos, req) in col.requests.iter().enumerate() {
-            let headers_json = serialize_headers(&req.headers)?;
+            let headers_json = secrets::seal(serialize_headers(&req.headers)?)?;
             let query_json = serialize_query(&req.query)?;
             let body_json = serialize_body(req.body.as_ref())?;
-            let auth_json = serialize_auth(req.auth.as_ref())?;
+            let auth_json = serialize_auth(req.auth.as_ref())?
+                .map(secrets::seal)
+                .transpose()?;
 
             ins_req.execute(params![
                 req.id.to_string(),
@@ -391,7 +441,11 @@ fn assemble_workspaces(
                 vars_by_env.entry(env_id).or_default().insert(
                     key,
                     EnvironmentValue {
-                        value,
+                        value: if secret != 0 {
+                            secrets::open(value)?
+                        } else {
+                            value
+                        },
                         enabled: enabled != 0,
                         secret: secret != 0,
                     },
@@ -416,7 +470,11 @@ fn assemble_workspaces(
                 vars_by_env.entry(env_id).or_default().insert(
                     key,
                     EnvironmentValue {
-                        value,
+                        value: if secret != 0 {
+                            secrets::open(value)?
+                        } else {
+                            value
+                        },
                         enabled: enabled != 0,
                         secret: secret != 0,
                     },
@@ -513,10 +571,10 @@ fn assemble_workspaces(
             let id = parse_uuid(&id_str, "requests.id")?;
             let col_id = parse_uuid(&col_id_str, "requests.collection_id")?;
             let method = str_to_method(&method_str).map_err(SqliteStorageError::Corrupted)?;
-            let headers = deserialize_headers(&headers_raw)?;
+            let headers = deserialize_headers(&secrets::open(headers_raw)?)?;
             let query = deserialize_query(&query_raw)?;
             let body = deserialize_body(body_raw.as_deref())?;
-            let auth = deserialize_auth(auth_raw.as_deref())?;
+            let auth = deserialize_auth(auth_raw.map(secrets::open).transpose()?.as_deref())?;
 
             requests_by_col.entry(col_id).or_default().push(Request {
                 id,

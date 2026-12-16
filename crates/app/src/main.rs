@@ -1,9 +1,33 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use std::sync::Arc;
 
 use gpui_platform::current_platform;
 use insomnia_app::bootstrap::{AppContainer, default_database_path};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args_os().nth(1).is_some_and(|s| s == "--version") {
+        println!("Rustsomnia {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::{
+            Foundation::{ERROR_ALREADY_EXISTS, GetLastError},
+            System::Threading::CreateMutexW,
+        };
+        let name: Vec<u16> = "Local\\Rustsomnia.Desktop.70617179\0"
+            .encode_utf16()
+            .collect();
+        // The OS owns the handle until process exit, including while SQLite shuts down.
+        let mutex = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+        if mutex.is_null() {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+            return Ok(());
+        }
+    }
     let db_path = default_database_path();
     let container = Arc::new(AppContainer::new(&db_path)?);
 
