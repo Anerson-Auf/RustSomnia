@@ -6,7 +6,7 @@ mod response;
 mod tests;
 pub use crate::auth::{ApiKeyLocation, Auth, AuthExt};
 use crate::{builder_ext::RequestBuilderExt, response::RequestResponse};
-use reqwest::{Client, Method, Url, header::HeaderMap};
+use reqwest::{Client, Method, Url, header::HeaderMap, redirect::Policy};
 
 pub struct MultipartField {
     pub name: String,
@@ -45,10 +45,27 @@ impl Default for RequestEngine {
 }
 impl RequestEngine {
     pub fn new() -> Self {
-        Self {
-            client: Client::new(),
-        }
+        let client = Client::builder()
+            .referer(false)
+            .redirect(Policy::custom(|attempt| {
+                // Custom headers and replayable bodies can both carry credentials.
+                if attempt
+                    .previous()
+                    .first()
+                    .is_some_and(|url| url.origin() == attempt.url().origin())
+                {
+                    Policy::default().redirect(attempt)
+                } else {
+                    attempt.stop()
+                }
+            }))
+            .build()
+            .expect("initialize HTTP client");
+        Self { client }
     }
+
+    /// Follows redirects within the original HTTP origin. A change of scheme,
+    /// host or effective port returns the 3xx response for the caller to inspect.
     pub async fn execute(&self, request: Request) -> eyre::Result<RequestResponse> {
         let req = self
             .client
@@ -62,7 +79,7 @@ impl RequestEngine {
 
         let start = std::time::Instant::now();
 
-        let response = req.send().await?;
+        let response = req.send().await.map_err(reqwest::Error::without_url)?;
         let elapsed = start.elapsed();
 
         let response = RequestResponse::from_response(response, elapsed).await?;
