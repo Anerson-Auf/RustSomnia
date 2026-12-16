@@ -1,5 +1,6 @@
 mod automation;
 mod commands;
+mod generate;
 pub(crate) mod session;
 use session::Desktop;
 mod editor;

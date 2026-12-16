@@ -41,6 +41,7 @@ pub struct StreamChannels {
 }
 
 pub trait AppServices: Send + Sync + 'static {
+    fn fetch_spec(&self, url: String) -> BoxFuture<'_, Result<Vec<u8>, String>>;
     fn read_local(&self, key: &str) -> Result<Option<String>, String>;
     fn write_local(&self, key: &str, value: String) -> Result<(), String>;
     fn cookies(&self, scope: SessionScope) -> Vec<(String, Vec<String>)>;

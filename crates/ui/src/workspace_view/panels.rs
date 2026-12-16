@@ -4,6 +4,7 @@ pub(super) enum Menu {
     Settings,
     Keys,
     Favorites,
+    Generate,
     Search,
     Commands,
     Method,
@@ -21,6 +22,7 @@ pub(super) enum Menu {
 pub(super) enum Form {
     Defaults(Uuid),
     Capture(Uuid),
+    ImportUrl,
     Key(Action),
     NewFolder(Option<Uuid>),
     RenameFolder(Uuid),
@@ -32,6 +34,7 @@ pub(super) enum Form {
 enum Pick {
     Pref(&'static str),
     Recall(usize),
+    Code(&'static str),
     Run(Action),
     Open(Uuid),
     Method(SomniaMethod),
@@ -213,6 +216,11 @@ impl InsomniaAppView {
             })
         };
         match menu {
+            Menu::Generate => {
+                for lang in ["Rust", "Python", "JavaScript", "C#", "Go"] {
+                    add(lang, "Copy redacted template", Pick::Code(lang))
+                }
+            }
             Menu::Settings => {
                 add(
                     "General · Request timeout",
@@ -459,6 +467,22 @@ impl InsomniaAppView {
                 self.revision += 1;
                 self.show(Menu::Settings, w, cx)
             }
+            Pick::Code(lang) => {
+                let Some(t) = self.current() else {
+                    return self.note("Open a request first", false, cx);
+                };
+                match super::generate::template(&self.effective(t, cx), lang) {
+                    Ok(code) => {
+                        cx.write_to_clipboard(ClipboardItem::new_string(code));
+                        self.note(
+                            "Template copied · check URL path and replace redacted values",
+                            false,
+                            cx,
+                        )
+                    }
+                    Err(e) => self.note(e, true, cx),
+                }
+            }
             Pick::Run(a) => {
                 if let Some(Menu::Request(id)) = menu {
                     self.select(id, w, cx)
@@ -693,6 +717,10 @@ impl InsomniaAppView {
             self.dismiss(w, cx);
             return self.note("Updated response rule", false, cx);
         }
+        if matches!(form, Form::ImportUrl) {
+            self.dismiss(w, cx);
+            return self.import_source(Some(name), w, cx);
+        }
         if let Form::Key(a) = form {
             if let Err(e) = self.rebind(a, &name) {
                 return self.panel_error(&e, cx);
@@ -702,7 +730,7 @@ impl InsomniaAppView {
         }
         let mut ws = self.ws().clone();
         match form {
-            Form::Defaults(_) | Form::Capture(_) | Form::Key(_) => unreachable!(),
+            Form::Defaults(_) | Form::Capture(_) | Form::ImportUrl | Form::Key(_) => unreachable!(),
             Form::Timeout => {
                 let Ok(n @ 1..=3600) = name.parse::<u64>() else {
                     return self.panel_error("Enter 1 to 3600 seconds", cx);
@@ -796,6 +824,7 @@ impl InsomniaAppView {
             Some(Menu::Settings) => "Settings · Search preferences",
             Some(Menu::Keys) => "Keyboard shortcuts · Select to change",
             Some(Menu::Favorites) => "Favorite requests",
+            Some(Menu::Generate) => "Generate code · header values, query and body redacted",
             Some(Menu::Search) => "Open request",
             Some(Menu::Commands) => "Commands",
             Some(Menu::Method) => "HTTP method or stream",
@@ -811,6 +840,7 @@ impl InsomniaAppView {
             None => match p.form.unwrap() {
                 Form::Defaults(_) => "Collection defaults · applied to nested requests",
                 Form::Capture(_) => "After 2xx · overwrite secret in active environment",
+                Form::ImportUrl => "Import · direct HTTP(S) specification URL",
                 Form::Key(a) => COMMANDS.iter().find(|x| x.0 == a).unwrap().1,
                 Form::Workspace => "New workspace",
                 Form::Timeout => "Timeout in seconds",

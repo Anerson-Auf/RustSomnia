@@ -170,6 +170,41 @@ pub fn default_database_path() -> PathBuf {
 }
 
 impl AppServices for AppContainer {
+    fn fetch_spec(&self, url: String) -> BoxFuture<'_, Result<Vec<u8>, String>> {
+        Box::pin(async move {
+            let url = reqwest::Url::parse(&url).map_err(|_| "Invalid URL")?;
+            if !matches!(url.scheme(), "http" | "https")
+                || !url.username().is_empty()
+                || url.password().is_some()
+            {
+                return Err("Use an HTTP(S) URL without credentials".into());
+            }
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(30))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .map_err(|_| "Cannot start HTTP client")?;
+            let mut r = client
+                .get(url)
+                .send()
+                .await
+                .map_err(|_| "Could not fetch specification")?;
+            if !r.status().is_success() {
+                return Err(format!(
+                    "HTTP {} · use a direct specification URL",
+                    r.status()
+                ));
+            }
+            let mut data = Vec::new();
+            while let Some(bytes) = r.chunk().await.map_err(|_| "Cannot read document")? {
+                if data.len() + bytes.len() > 16 * 1024 * 1024 {
+                    return Err("Document exceeds 16 MiB".into());
+                }
+                data.extend_from_slice(&bytes);
+            }
+            Ok(data)
+        })
+    }
     fn read_local(&self, key: &str) -> Result<Option<String>, String> {
         self.storage.read_local(key)
     }

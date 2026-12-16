@@ -3,6 +3,7 @@
 use super::*;
 use serde_json::Value;
 use std::collections::HashMap;
+mod openapi;
 mod postman;
 
 struct Preview {
@@ -83,13 +84,17 @@ fn request(v: &Value) -> Option<Request> {
     Some(r)
 }
 fn parse(bytes: &[u8]) -> Result<Preview, String> {
-    let data: Value =
-        serde_json::from_slice(bytes).map_err(|_| "Choose a Postman or Insomnia JSON export")?;
+    let data: Value = serde_json::from_slice(bytes)
+        .or_else(|_| serde_yaml_ng::from_slice(bytes))
+        .map_err(|_| "Choose valid OpenAPI YAML/JSON, Postman or Insomnia JSON")?;
+    if data["openapi"].is_string() || data["swagger"].is_string() {
+        return openapi::parse(&data);
+    }
     if data["item"].is_array() && data["info"].is_object() {
         return postman::parse(&data);
     }
     if data["__export_format"] != 4 {
-        return Err("Choose a Postman collection v2 or Insomnia v4 JSON file".into());
+        return Err("Choose OpenAPI 3, Swagger 2, Postman v2 or Insomnia v4".into());
     }
     let resources = data["resources"].as_array().ok_or("Missing resources")?;
     if resources.len() > 10000 {
@@ -193,33 +198,52 @@ impl InsomniaAppView {
     pub(super) fn import_collection(&mut self, w: &mut Window, cx: &mut Cx) {
         self.defer_restart();
         cx.notify();
-        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: None,
-        });
-        cx.spawn_in(w, async move |this, cx| {
-            let Ok(Ok(Some(files))) = paths.await else {
-                return;
-            };
-            let Some(file) = files.into_iter().next() else {
-                return;
-            };
-            let preview = tokio::task::spawn_blocking(move || {
-                use std::io::Read;
-                const MAX: u64 = 16 * 1024 * 1024;
-                let mut bytes = Vec::new();
-                std::fs::File::open(file)
-                    .and_then(|f| f.take(MAX + 1).read_to_end(&mut bytes))
-                    .map_err(|e| e.to_string())?;
-                if bytes.len() as u64 > MAX {
-                    return Err("Choose an export smaller than 16 MiB".into());
-                }
-                parse(&bytes)
+        self.import_source(None, w, cx)
+    }
+    pub(super) fn import_source(&mut self, source: Option<String>, w: &mut Window, cx: &mut Cx) {
+        let services = self.services.clone();
+        let paths = source.is_none().then(|| {
+            cx.prompt_for_paths(gpui::PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: false,
+                prompt: None,
             })
-            .await
-            .unwrap_or_else(|_| Err("Import interrupted".into()));
+        });
+        self.note("Reading collection…", false, cx);
+        cx.spawn_in(w, async move |this, cx| {
+            let preview = if let Some(paths) = paths {
+                let Ok(Ok(Some(files))) = paths.await else {
+                    let _ = this.update(cx, |v, cx| v.note("Import cancelled", false, cx));
+                    return;
+                };
+                let Some(file) = files.into_iter().next() else {
+                    return;
+                };
+                tokio::task::spawn_blocking(move || {
+                    use std::io::Read;
+                    const MAX: u64 = 16 * 1024 * 1024;
+                    let mut bytes = Vec::new();
+                    std::fs::File::open(file)
+                        .and_then(|f| f.take(MAX + 1).read_to_end(&mut bytes))
+                        .map_err(|e| e.to_string())?;
+                    if bytes.len() as u64 > MAX {
+                        return Err("Choose an export smaller than 16 MiB".into());
+                    }
+                    parse(&bytes)
+                })
+                .await
+                .unwrap_or_else(|_| Err("Import interrupted".into()))
+            } else {
+                match tokio::spawn(async move { services.fetch_spec(source.unwrap()).await }).await
+                {
+                    Ok(Ok(bytes)) => tokio::task::spawn_blocking(move || parse(&bytes))
+                        .await
+                        .unwrap_or_else(|_| Err("Import interrupted".into())),
+                    Ok(Err(e)) => Err(e),
+                    Err(_) => Err("Import interrupted".into()),
+                }
+            };
             let preview = match preview {
                 Ok(p) => p,
                 Err(e) => {

@@ -18,6 +18,8 @@ pub(super) enum Action {
     FullResponse,
     New,
     Import,
+    ImportUrl,
+    Generate,
     Migrate,
     Export,
     Save,
@@ -73,7 +75,13 @@ pub(super) const COMMANDS: &[(Action, &str, &str)] = &[
     (Next, "Next tab", "Ctrl+Tab"),
     (Previous, "Previous tab", "Ctrl+Shift+Tab"),
     (Import, "Paste cURL", "Ctrl+Shift+V"),
-    (Migrate, "Import Postman or Insomnia JSON…", "Ctrl+Shift+I"),
+    (
+        Migrate,
+        "Import OpenAPI, Swagger, Postman or Insomnia…",
+        "Ctrl+Shift+I",
+    ),
+    (ImportUrl, "Import specification from URL…", ""),
+    (Generate, "Generate code template…", ""),
     (Export, "Copy redacted cURL", ""),
     (FormatBody, "Format JSON", "Ctrl+Shift+F"),
     (History, "Recent responses", "Ctrl+H"),
@@ -235,6 +243,8 @@ impl InsomniaAppView {
                 return cx.notify();
             }
             New => return self.draft(transfer::blank(), None, w, cx),
+            ImportUrl => return self.form(Form::ImportUrl, "", w, cx),
+            Generate => return self.show(Menu::Generate, w, cx),
             Migrate => return self.import_collection(w, cx),
             Import => {
                 let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {

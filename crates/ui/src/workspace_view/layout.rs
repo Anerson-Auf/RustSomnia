@@ -293,7 +293,7 @@ impl InsomniaAppView {
                     row()
                         .flex_wrap()
                         .child(command(Action::Import, "Paste cURL", cx))
-                        .child(command(Action::Migrate, "Import JSON", cx)),
+                        .child(command(Action::Migrate, "Import file", cx)),
                 )
             })
     }
