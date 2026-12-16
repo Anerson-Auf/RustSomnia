@@ -40,7 +40,27 @@ pub struct StreamChannels {
     pub timeout: std::time::Duration,
 }
 
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct Transport {
+    pub origin: String,
+    pub proxy: String,
+    pub identity: String,
+    pub ca: String,
+    pub oauth: Option<Uuid>,
+}
+pub struct Login {
+    pub authorize: String,
+    pub token: String,
+    pub client: String,
+    pub scopes: String,
+    pub issuer: String,
+}
 pub trait AppServices: Send + Sync + 'static {
+    fn login(
+        &self,
+        config: Login,
+        open: tokio::sync::oneshot::Sender<String>,
+    ) -> BoxFuture<'_, Result<Uuid, String>>;
     fn fetch_spec(&self, url: String) -> BoxFuture<'_, Result<Vec<u8>, String>>;
     fn read_local(&self, key: &str) -> Result<Option<String>, String>;
     fn write_local(&self, key: &str, value: String) -> Result<(), String>;
@@ -103,6 +123,7 @@ pub trait AppServices: Send + Sync + 'static {
         workspace: Uuid,
         request: Request,
         environment: Option<Environment>,
+        options: Option<Transport>,
     ) -> BoxFuture<'_, Result<ExecutionResponse, ExecuteRequestError>>;
 }
 

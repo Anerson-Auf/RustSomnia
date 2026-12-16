@@ -42,6 +42,7 @@ pub(crate) struct Desktop {
     pub no_restore: bool,
     pub no_drafts: bool,
     pub confirm_prod: bool,
+    pub profiles: HashMap<String, crate::bridge::Transport>,
     pub defaults: HashMap<Uuid, automation::Defaults>,
     pub captures: HashMap<Uuid, (String, String)>,
 }

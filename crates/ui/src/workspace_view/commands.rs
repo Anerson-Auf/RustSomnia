@@ -5,6 +5,8 @@ use super::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Action {
+    OAuth,
+    Transport,
     PreviewUrl,
     Capture,
     Settings,
@@ -52,6 +54,8 @@ pub(super) enum Action {
 }
 use Action::*;
 pub(super) const COMMANDS: &[(Action, &str, &str)] = &[
+    (OAuth, "OAuth 2.0 · Sign in or disconnect", ""),
+    (Transport, "Proxy and TLS certificates…", ""),
     (PreviewUrl, "Preview resolved URL", "Ctrl+Shift+L"),
     (Capture, "Save JSONPath to environment on success", ""),
     (Settings, "Settings", "Ctrl+,"),
@@ -324,6 +328,21 @@ impl InsomniaAppView {
                     self.remove_tab(id, w, cx)
                 }
                 return self.note("Kept pinned, running and unsaved tabs", false, cx);
+            }
+            OAuth | Transport => {
+                if !t.saved || t.method.is_stream() {
+                    return self.note("Open a saved HTTP request first", false, cx);
+                }
+                return self.form(
+                    if action == OAuth {
+                        Form::OAuth(id)
+                    } else {
+                        Form::Transport(id)
+                    },
+                    "",
+                    w,
+                    cx,
+                );
             }
             PreviewUrl => return self.preview_url(w, cx),
             Capture => {

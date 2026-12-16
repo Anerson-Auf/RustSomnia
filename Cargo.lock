@@ -3067,6 +3067,7 @@ dependencies = [
 name = "insomnia-app"
 version = "0.2.0"
 dependencies = [
+ "base64 0.23.1",
  "embed-resource",
  "futures-util",
  "gpui-pre-platform",
@@ -3081,6 +3082,7 @@ dependencies = [
  "ring",
  "rustls",
  "semver",
+ "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",

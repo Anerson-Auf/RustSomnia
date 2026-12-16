@@ -170,6 +170,13 @@ pub fn default_database_path() -> PathBuf {
 }
 
 impl AppServices for AppContainer {
+    fn login(
+        &self,
+        config: insomnia_ui::bridge::Login,
+        open: tokio::sync::oneshot::Sender<String>,
+    ) -> BoxFuture<'_, Result<Uuid, String>> {
+        Box::pin(crate::oauth::login(&self.storage, config, open))
+    }
     fn fetch_spec(&self, url: String) -> BoxFuture<'_, Result<Vec<u8>, String>> {
         Box::pin(async move {
             let url = reqwest::Url::parse(&url).map_err(|_| "Invalid URL")?;
@@ -356,13 +363,74 @@ impl AppServices for AppContainer {
     fn execute_request(
         &self,
         workspace: Uuid,
-        request: Request,
+        mut request: Request,
         environment: Option<Environment>,
+        options: Option<insomnia_ui::bridge::Transport>,
     ) -> BoxFuture<'_, Result<ExecutionResponse, ExecuteRequestError>> {
-        let executor = HttpExecutorAdapter::shared(
-            self.session(SessionScope(workspace, environment.as_ref().map(|e| e.id))),
-        );
         Box::pin(async move {
+            let mut engine =
+                self.session(SessionScope(workspace, environment.as_ref().map(|e| e.id)));
+            let mut bound = None;
+            if let Some(profile) = options {
+                let invalid = |e: String| {
+                    ExecuteRequestError::Execution(
+                        insomnia_application::contracts::ExecutionError::InvalidRequest(e),
+                    )
+                };
+                bound = Some(profile.origin);
+                if !profile.identity.is_empty()
+                    || !profile.ca.is_empty()
+                    || !profile.proxy.is_empty()
+                {
+                    let read = |path: String| async move {
+                        if path.is_empty() {
+                            return Ok(None);
+                        }
+                        use tokio::io::AsyncReadExt;
+                        let mut buf = Vec::new();
+                        tokio::fs::File::open(path)
+                            .await
+                            .map_err(|_| "Cannot open PEM file".to_owned())?
+                            .take(1024 * 1024 + 1)
+                            .read_to_end(&mut buf)
+                            .await
+                            .map_err(|_| "Cannot read PEM file".to_owned())?;
+                        if buf.len() > 1024 * 1024 {
+                            return Err("PEM file exceeds 1 MiB".to_owned());
+                        }
+                        Ok(Some(buf))
+                    };
+                    let identity = read(profile.identity).await.map_err(invalid)?;
+                    let ca = read(profile.ca).await.map_err(invalid)?;
+                    engine = Arc::new(
+                        engine
+                            .with_transport(
+                                (!profile.proxy.is_empty()).then_some(profile.proxy.as_str()),
+                                identity.as_deref(),
+                                ca.as_deref(),
+                            )
+                            .map_err(|_| invalid("Check proxy, CA and client PEM files".into()))?,
+                    );
+                }
+                if let Some(id) = profile.oauth {
+                    if request
+                        .headers
+                        .entries
+                        .iter()
+                        .any(|h| h.enabled && h.name.eq_ignore_ascii_case("Authorization"))
+                    {
+                        return Err(invalid(
+                            "Disable the Authorization header before using OAuth".into(),
+                        ));
+                    }
+                    let token = crate::oauth::access(&self.storage, id)
+                        .await
+                        .map_err(invalid)?;
+                    request.auth = Some(insomnia_domain::Auth::Bearer { token });
+                }
+            }
+            let mut executor = HttpExecutorAdapter::shared(engine);
+            executor.bound_origin = bound;
             ExecuteRequest::new(executor)
                 .execute(&request, environment.as_ref())
                 .await

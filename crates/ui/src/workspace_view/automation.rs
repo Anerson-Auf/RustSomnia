@@ -73,6 +73,74 @@ pub(super) fn extract(bytes: &[u8], path: &str) -> Result<String, String> {
         .unwrap_or_else(|| node.to_string()))
 }
 impl InsomniaAppView {
+    pub(super) fn profile_key(&self, id: Uuid) -> String {
+        format!(
+            "{}/{}/{}",
+            self.ws().id,
+            self.environment().map(|e| e.id).unwrap_or_default(),
+            id
+        )
+    }
+    pub(super) fn target_origin(&self, id: Uuid, cx: &App) -> Result<String, String> {
+        let t = self
+            .current()
+            .filter(|t| t.id == id)
+            .ok_or("Select the original request")?;
+        let mut req = self.effective(t, cx);
+        req.body = None;
+        req.query.clear();
+        req.headers.entries.clear();
+        req.auth = None;
+        let req = insomnia_application::request_preparation::RequestPreparation::prepare(
+            &req,
+            self.environment(),
+        )
+        .map_err(|_| "Resolve URL variables first")?;
+        let url = url::Url::parse(&req.url).map_err(|_| "Set the target URL first")?;
+        if url.scheme() != "https"
+            && !(url.scheme() == "http"
+                && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")))
+        {
+            return Err("Use HTTPS or a loopback URL".into());
+        }
+        Ok(url.origin().ascii_serialization())
+    }
+    pub(super) fn sign_in(
+        &mut self,
+        key: String,
+        config: crate::bridge::Login,
+        mut profile: crate::bridge::Transport,
+        cx: &mut Cx,
+    ) {
+        let services = self.services.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let job = tokio::spawn(async move { services.login(config, tx).await });
+        self.note("Waiting for sign-in in your browser…", false, cx);
+        cx.spawn(async move |this, cx| {
+            if let Ok(url) = rx.await {
+                let _ = this.update(cx, |_, cx| cx.open_url(&url));
+            }
+            let result = job
+                .await
+                .unwrap_or_else(|_| Err("Login interrupted".into()));
+            let _ = this.update(cx, |v, cx| match result {
+                Ok(id) => {
+                    profile.oauth = Some(id);
+                    v.desktop.profiles.insert(key, profile);
+                    v.revision += 1;
+                    v.note(
+                        "Signed in · OAuth overrides request auth in this environment",
+                        false,
+                        cx,
+                    )
+                }
+                Err(e) => v.note(e, true, cx),
+            });
+        })
+        .detach()
+    }
+}
+impl InsomniaAppView {
     pub(super) fn effective(&self, t: &Tab, cx: &App) -> Request {
         let mut ids = Vec::new();
         if let Some(folder) = t.folder {

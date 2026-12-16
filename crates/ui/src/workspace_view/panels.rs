@@ -23,6 +23,8 @@ pub(super) enum Form {
     Defaults(Uuid),
     Capture(Uuid),
     ImportUrl,
+    OAuth(Uuid),
+    Transport(Uuid),
     Key(Action),
     NewFolder(Option<Uuid>),
     RenameFolder(Uuid),
@@ -134,14 +136,30 @@ impl InsomniaAppView {
         } else {
             Default::default()
         };
+        let profile = match form {
+            Form::Transport(id) | Form::OAuth(id) => self
+                .desktop
+                .profiles
+                .get(&self.profile_key(id))
+                .cloned()
+                .unwrap_or_default(),
+            _ => Default::default(),
+        };
         let value = match form {
+            Form::Transport(_) => &profile.proxy,
             Form::Defaults(_) => defaults.base.as_str(),
             Form::Capture(_) => capture.0.as_str(),
             _ => value,
         };
         let input = field(
             value,
-            if matches!(form, Form::Defaults(_)) {
+            if matches!(form, Form::Transport(_)) {
+                "Proxy URL · blank for system defaults"
+            } else if matches!(form, Form::OAuth(_)) {
+                "Authorization URL · enter - to disconnect"
+            } else if matches!(form, Form::ImportUrl) {
+                "https://example.test/openapi.yaml"
+            } else if matches!(form, Form::Defaults(_)) {
                 "Base URL for /paths, e.g. {{base_url}}"
             } else if matches!(form, Form::Capture(_)) {
                 "Variable name · use - to disable"
@@ -150,11 +168,38 @@ impl InsomniaAppView {
             } else {
                 "Name"
             },
-            false,
+            matches!(form, Form::Transport(_)),
             w,
             cx,
         );
         let mut rows = Vec::new();
+        if matches!(form, Form::Transport(_)) {
+            rows.push(Pair {
+                key: field(
+                    &profile.identity,
+                    "Client PEM path · certificate + private key",
+                    false,
+                    w,
+                    cx,
+                ),
+                value: field(&profile.ca, "CA bundle PEM path", false, w, cx),
+                enabled: true,
+                file: false,
+            })
+        }
+        if matches!(form, Form::OAuth(_)) {
+            for (a, b) in [
+                ("Token endpoint (HTTPS)", "Public client ID"),
+                ("Scopes · space separated", "Issuer URL (optional)"),
+            ] {
+                rows.push(Pair {
+                    key: field("", a, false, w, cx),
+                    value: field("", b, false, w, cx),
+                    enabled: true,
+                    file: false,
+                })
+            }
+        }
         if matches!(form, Form::Defaults(_)) {
             rows.push(Pair {
                 key: field(&defaults.bearer, "Bearer token or {{token}}", true, w, cx),
@@ -672,11 +717,75 @@ impl InsomniaAppView {
         let Some(p) = self.panel.as_ref() else { return };
         let Some(form) = p.form else { return };
         let name = read(&p.input, cx).trim().to_owned();
-        if name.is_empty() && !matches!(form, Form::Defaults(_)) {
+        if name.is_empty() && !matches!(form, Form::Defaults(_) | Form::Transport(_)) {
             return self.panel_error("Enter a value", cx);
         }
         if self.writing {
             return self.panel_error("Save in progress", cx);
+        }
+        if let Form::OAuth(id) | Form::Transport(id) = form {
+            let key = self.profile_key(id);
+            let mut profile = self.desktop.profiles.get(&key).cloned().unwrap_or_default();
+            if matches!(form, Form::OAuth(_)) && name == "-" {
+                if let Some(grant) = profile.oauth.take() {
+                    if let Err(e) = self
+                        .services
+                        .write_local(&format!("oauth-v1/{grant}"), String::new())
+                    {
+                        return self.panel_error(&e, cx);
+                    }
+                }
+                if profile.ca.is_empty() && profile.identity.is_empty() && profile.proxy.is_empty()
+                {
+                    self.desktop.profiles.remove(&key);
+                } else {
+                    self.desktop.profiles.insert(key, profile);
+                }
+                self.revision += 1;
+                self.dismiss(w, cx);
+                return self.note("OAuth disconnected", false, cx);
+            }
+            if matches!(form, Form::Transport(_)) {
+                profile.proxy = name.clone();
+                profile.identity = read(&p.rows[0].key, cx).trim().into();
+                profile.ca = read(&p.rows[0].value, cx).trim().into();
+                if profile.proxy.is_empty()
+                    && profile.identity.is_empty()
+                    && profile.ca.is_empty()
+                    && profile.oauth.is_none()
+                {
+                    self.desktop.profiles.remove(&key);
+                    self.revision += 1;
+                    self.dismiss(w, cx);
+                    return self.note("Using default connection", false, cx);
+                }
+            }
+            let origin = match self.target_origin(id, cx) {
+                Ok(s) => s,
+                Err(e) => return self.panel_error(&e, cx),
+            };
+            if !profile.origin.is_empty() && profile.origin != origin {
+                return self.panel_error(
+                    "First disconnect OAuth and clear the old connection settings",
+                    cx,
+                );
+            }
+            profile.origin = origin;
+            if matches!(form, Form::Transport(_)) {
+                self.desktop.profiles.insert(key, profile);
+                self.revision += 1;
+                self.dismiss(w, cx);
+                return self.note("Connection settings saved for this environment", false, cx);
+            }
+            let config = crate::bridge::Login {
+                authorize: name,
+                token: read(&p.rows[0].key, cx),
+                client: read(&p.rows[0].value, cx),
+                scopes: read(&p.rows[1].key, cx),
+                issuer: read(&p.rows[1].value, cx),
+            };
+            self.dismiss(w, cx);
+            return self.sign_in(key, config, profile, cx);
         }
         if let Form::Defaults(id) = form {
             let bearer = read(&p.rows[0].key, cx);
@@ -730,7 +839,12 @@ impl InsomniaAppView {
         }
         let mut ws = self.ws().clone();
         match form {
-            Form::Defaults(_) | Form::Capture(_) | Form::ImportUrl | Form::Key(_) => unreachable!(),
+            Form::OAuth(_)
+            | Form::Transport(_)
+            | Form::Defaults(_)
+            | Form::Capture(_)
+            | Form::ImportUrl
+            | Form::Key(_) => unreachable!(),
             Form::Timeout => {
                 let Ok(n @ 1..=3600) = name.parse::<u64>() else {
                     return self.panel_error("Enter 1 to 3600 seconds", cx);
@@ -838,6 +952,8 @@ impl InsomniaAppView {
             Some(Menu::Destination(..)) => "Save in folder",
             Some(Menu::Move(_)) => "Move to folder",
             None => match p.form.unwrap() {
+                Form::OAuth(_) => "OAuth 2.0 · Browser sign-in with PKCE",
+                Form::Transport(_) => "Request connection · proxy and trusted PEM files",
                 Form::Defaults(_) => "Collection defaults · applied to nested requests",
                 Form::Capture(_) => "After 2xx · overwrite secret in active environment",
                 Form::ImportUrl => "Import · direct HTTP(S) specification URL",
@@ -931,6 +1047,23 @@ impl InsomniaAppView {
                     .child("↑ ↓  Select      Enter  Open      Esc  Close"),
             );
         } else {
+            if let Some(Form::Transport(id) | Form::OAuth(id)) = p.form {
+                let oauth = matches!(p.form, Some(Form::OAuth(_)));
+                for (i, pair) in p.rows.iter().enumerate() {
+                    let (a, b) = match (oauth, i) {
+                        (false, _) => ("Client PEM", "CA bundle"),
+                        (true, 0) => ("Token endpoint", "Client ID"),
+                        _ => ("Scopes", "Issuer"),
+                    };
+                    card = card.child(input(&pair.key, a)).child(input(&pair.value, b));
+                }
+                let connected = self
+                    .desktop
+                    .profiles
+                    .get(&self.profile_key(id))
+                    .is_some_and(|s| s.oauth.is_some());
+                card=card.child(div().text_xs().child(if oauth{if connected{"Connected · enter - above to disconnect. Signing in overrides request auth."}else{"Redirect URI http://127.0.0.1:<dynamic port>/callback · uses the system browser"}}else{"Applied to this request and environment. Clear all three fields to reset."}));
+            }
             if matches!(p.form, Some(Form::Key(_))) {
                 card = card.child("Ctrl+K, Ctrl+Shift+K, F1–F12 or - to unbind")
             }
@@ -1054,7 +1187,13 @@ impl InsomniaAppView {
                     .child(
                         btn(
                             "save-form",
-                            if self.writing { "Saving…" } else { "Save" },
+                            if self.writing {
+                                "Saving…"
+                            } else if matches!(p.form, Some(Form::OAuth(_))) {
+                                "Continue"
+                            } else {
+                                "Save"
+                            },
                             "Save  Enter",
                         )
                         .primary()

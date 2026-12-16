@@ -48,7 +48,33 @@ impl Default for RequestEngine {
 impl RequestEngine {
     pub fn new() -> Self {
         let cookies = std::sync::Arc::new(SessionCookies::default());
-        let client = Client::builder()
+        Self::configured(cookies, None, None, None).expect("initialize HTTP client")
+    }
+    pub fn with_transport(
+        &self,
+        proxy: Option<&str>,
+        identity: Option<&[u8]>,
+        ca: Option<&[u8]>,
+    ) -> Result<Self, reqwest::Error> {
+        Self::configured(self.cookies.clone(), proxy, identity, ca)
+    }
+    fn configured(
+        cookies: std::sync::Arc<SessionCookies>,
+        proxy: Option<&str>,
+        identity: Option<&[u8]>,
+        ca: Option<&[u8]>,
+    ) -> Result<Self, reqwest::Error> {
+        let mut builder = Client::builder();
+        if let Some(proxy) = proxy {
+            builder = builder.proxy(reqwest::Proxy::all(proxy)?);
+        }
+        if let Some(pem) = identity {
+            builder = builder.identity(reqwest::Identity::from_pem(pem)?);
+        }
+        if let Some(pem) = ca {
+            builder = builder.tls_certs_merge(reqwest::Certificate::from_pem_bundle(pem)?);
+        }
+        let client = builder
             .cookie_provider(cookies.clone())
             .referer(false)
             .redirect(Policy::custom(|attempt| {
@@ -63,9 +89,8 @@ impl RequestEngine {
                     attempt.stop()
                 }
             }))
-            .build()
-            .expect("initialize HTTP client");
-        Self { client, cookies }
+            .build()?;
+        Ok(Self { client, cookies })
     }
 
     pub fn cookies(&self) -> &SessionCookies {

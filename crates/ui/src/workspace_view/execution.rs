@@ -70,17 +70,20 @@ impl InsomniaAppView {
             .map(|e| e.name.clone())
             .unwrap_or_else(|| "No environment".into());
         let sent = request.clone();
+        let options = self.desktop.profiles.get(&self.profile_key(id)).cloned();
 
         let services = self.services.clone();
         let workspace = self.ws().id;
         let timeout = Duration::from_secs(self.timeout);
         self.defer_restart();
         let job = tokio::spawn(async move {
-            let result =
-                tokio::time::timeout(timeout, services.execute_request(workspace, request, env))
-                    .await
-                    .map_err(|_| format!("Timed out after {} s", timeout.as_secs()))?
-                    .map_err(|e| e.to_string())?;
+            let result = tokio::time::timeout(
+                timeout,
+                services.execute_request(workspace, request, env, options),
+            )
+            .await
+            .map_err(|_| format!("Timed out after {} s", timeout.as_secs()))?
+            .map_err(|e| e.to_string())?;
 
             tokio::task::spawn_blocking(move || {
                 let display = super::responses::preview(&result);

@@ -21,16 +21,21 @@ use reqwest::{
 #[derive(Clone)]
 pub struct HttpExecutorAdapter {
     engine: Arc<RequestEngine>,
+    pub(crate) bound_origin: Option<String>,
 }
 
 impl HttpExecutorAdapter {
     pub(crate) fn shared(engine: Arc<RequestEngine>) -> Self {
-        Self { engine }
+        Self {
+            engine,
+            bound_origin: None,
+        }
     }
 
     pub fn new(engine: RequestEngine) -> Self {
         Self {
             engine: Arc::new(engine),
+            bound_origin: None,
         }
     }
 }
@@ -55,6 +60,15 @@ impl HttpExecutor for HttpExecutorAdapter {
         let base_url =
             Url::parse(&request.url).map_err(|e| ExecutionError::InvalidRequest(e.to_string()))?;
 
+        if self
+            .bound_origin
+            .as_deref()
+            .is_some_and(|expected| base_url.origin().ascii_serialization() != expected)
+        {
+            return Err(ExecutionError::InvalidRequest(
+                "Server changed. Review OAuth and TLS settings for this request.".into(),
+            ));
+        }
         let mut headers = HeaderMap::new();
 
         for header in request.headers {
