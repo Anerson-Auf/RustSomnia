@@ -4,9 +4,43 @@ use std::{collections::BTreeMap, sync::Mutex};
 
 /// Keep unrelated local APIs (including different ports) in separate jars.
 #[derive(Default)]
-pub struct SessionCookies(Mutex<BTreeMap<String, CookieStore>>);
+pub struct SessionCookies(
+    Mutex<BTreeMap<String, CookieStore>>,
+    std::sync::OnceLock<Box<dyn Fn(String) + Send + Sync>>,
+);
+fn encode(jars: &BTreeMap<String, CookieStore>) -> Option<String> {
+    let mut persistent = BTreeMap::new();
+    for (origin, jar) in jars {
+        let mut bytes = Vec::new();
+        cookie_store::serde::json::save(jar, &mut bytes).ok()?;
+        if bytes != b"[]" {
+            persistent.insert(origin, String::from_utf8(bytes).ok()?);
+        }
+    }
+    serde_json::to_string(&persistent).ok()
+}
 
 impl SessionCookies {
+    pub fn persist(&self, data: Option<&str>, save: impl Fn(String) + Send + Sync + 'static) {
+        let mut jars = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(serialized) =
+            data.and_then(|s| serde_json::from_str::<BTreeMap<String, String>>(s).ok())
+        {
+            for (origin, json) in serialized {
+                if let Ok(jar) = cookie_store::serde::json::load(json.as_bytes()) {
+                    jars.insert(origin, jar);
+                }
+            }
+        }
+        let _ = self.1.set(Box::new(save));
+    }
+    fn changed(&self, jars: &BTreeMap<String, CookieStore>) {
+        if let Some(save) = self.1.get()
+            && let Some(value) = encode(jars)
+        {
+            save(value)
+        }
+    }
     pub fn entries(&self) -> Vec<(String, Vec<String>)> {
         let mut jars = self.0.lock().unwrap_or_else(|e| e.into_inner());
         jars.retain(|_, jar| jar.iter_unexpired().next().is_some());
@@ -23,6 +57,7 @@ impl SessionCookies {
         let mut jars = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let Some(name) = name else {
             jars.remove(origin);
+            self.changed(&jars);
             return;
         };
         if let Some(jar) = jars.get_mut(origin) {
@@ -37,6 +72,7 @@ impl SessionCookies {
                 jar.remove(&domain, &path, name);
             }
         }
+        self.changed(&jars);
     }
 }
 
@@ -71,6 +107,7 @@ impl Provider for SessionCookies {
                 let _ = jar.insert(cookie, url);
             }
         }
+        self.changed(&jars);
     }
 
     fn cookies(&self, url: &Url) -> Option<HeaderValue> {
@@ -93,6 +130,22 @@ impl Provider for SessionCookies {
 mod tests {
     use super::*;
 
+    #[test]
+    fn persistent_cookies_survive_but_sessions_do_not() {
+        let url = Url::parse("https://example.test/").unwrap();
+        let store = SessionCookies::default();
+        let values = [
+            HeaderValue::from_static("persistent=yes; Max-Age=600"),
+            HeaderValue::from_static("session=no"),
+        ];
+        store.set_cookies(&mut values.iter(), &url);
+        let data = encode(&store.0.lock().unwrap()).unwrap();
+        let restored = SessionCookies::default();
+        restored.persist(Some(&data), |_| {});
+        assert_eq!(restored.cookies(&url).unwrap(), "persistent=yes");
+        restored.forget("https://example.test", None);
+        assert!(restored.cookies(&url).is_none());
+    }
     #[test]
     fn scopes_sessions_and_respects_path_and_expiration() {
         let store = SessionCookies::default();

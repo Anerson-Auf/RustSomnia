@@ -31,7 +31,29 @@ pub struct AppContainer {
 impl AppContainer {
     fn session(&self, scope: SessionScope) -> Arc<RequestEngine> {
         let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-        sessions.entry(scope).or_default().clone()
+        sessions
+            .entry(scope)
+            .or_insert_with(|| {
+                let engine = RequestEngine::new();
+                #[cfg(windows)]
+                {
+                    let key = format!(
+                        "cookies-v1/{}/{}",
+                        scope.0,
+                        scope.1.map(|id| id.to_string()).unwrap_or_default()
+                    );
+                    let db = self.storage.clone();
+                    if let Ok(data) = db.read_local(&key) {
+                        engine.cookies().persist(data.as_deref(), move |json| {
+                            if let Err(e) = db.write_local(&key, json) {
+                                eprintln!("Cannot persist cookies: {e}")
+                            }
+                        });
+                    }
+                }
+                Arc::new(engine)
+            })
+            .clone()
     }
 
     pub fn new(db_path: impl AsRef<Path>) -> Result<Self, SqliteStorageError> {
@@ -155,11 +177,7 @@ impl AppServices for AppContainer {
         self.storage.write_local(key, value)
     }
     fn cookies(&self, scope: SessionScope) -> Vec<(String, Vec<String>)> {
-        let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-        sessions
-            .get(&scope)
-            .map(|s| s.cookies().entries())
-            .unwrap_or_default()
+        self.session(scope).cookies().entries()
     }
 
     fn forget_cookies(&self, scope: SessionScope, origin: &str, name: Option<&str>) {
