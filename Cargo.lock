@@ -3149,6 +3149,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tower",
  "url",
 ]
 
@@ -3171,9 +3172,11 @@ dependencies = [
 name = "insomnia-ui"
 version = "0.2.0"
 dependencies = [
+ "base64 0.23.1",
  "gpui-component",
  "gpui-kit-assets",
  "gpui-pre",
+ "image",
  "insomnia-application",
  "insomnia-domain",
  "serde",

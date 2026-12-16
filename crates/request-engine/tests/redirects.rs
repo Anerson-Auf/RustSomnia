@@ -63,7 +63,9 @@ async fn cookies_follow_same_origin_redirects_without_overriding_explicit_header
         (redirected, explicit)
     });
     let engine = RequestEngine::new();
-    engine.execute(request(url.clone())).await.unwrap();
+    let response = engine.execute(request(url.clone())).await.unwrap();
+    assert!(response.details.contains("302 →") && response.details.contains("/next"));
+    assert!(response.connect > Duration::ZERO);
     let mut req = request(url);
     let mut headers = reqwest::header::HeaderMap::new();
     headers.insert(reqwest::header::COOKIE, "manual=yes".parse().unwrap());

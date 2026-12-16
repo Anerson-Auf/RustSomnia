@@ -13,6 +13,9 @@ pub struct RequestResponse {
     elapsed: Duration,
     body_size: u64,
     pub headers_elapsed: Duration,
+    pub dns: Duration,
+    pub connect: Duration,
+    pub details: String,
     pub full_body: Option<Arc<Mutex<std::fs::File>>>,
 }
 impl RequestResponse {
@@ -68,6 +71,9 @@ impl RequestResponse {
             body: body.into(),
             body_size,
             headers_elapsed: elapsed,
+            dns: Duration::ZERO,
+            connect: Duration::ZERO,
+            details: String::new(),
             full_body,
             elapsed: elapsed + started.elapsed(),
         })

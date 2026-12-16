@@ -200,6 +200,9 @@ impl HttpExecutor for HttpExecutorAdapter {
             body_size: response.body_size(),
             headers_elapsed: response.headers_elapsed,
             full_body: response.full_body,
+            dns: response.dns,
+            connect: response.connect,
+            details: response.details,
         })
     }
 }

@@ -19,6 +19,7 @@ struct Tabs {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Recent {
+    pub sequence: Uuid,
     pub workspace: Uuid,
     pub request: Request,
     pub label: String,
@@ -37,7 +38,7 @@ pub(crate) struct Desktop {
     pub pinned: HashSet<Uuid>,
     pub favorites: HashSet<Uuid>,
     pub keys: HashMap<String, String>,
-    pub history: Vec<Recent>,
+    pub history: Vec<Arc<Recent>>,
     pub no_history: bool,
     pub no_restore: bool,
     pub no_drafts: bool,
@@ -276,7 +277,8 @@ impl InsomniaAppView {
         }
         self.desktop.history.insert(
             0,
-            Recent {
+            Arc::new(Recent {
+                sequence: Uuid::new_v4(),
                 workspace,
                 request,
                 label,
@@ -284,7 +286,7 @@ impl InsomniaAppView {
                 body,
                 partial,
                 elapsed: result.elapsed.as_millis() as u64,
-            },
+            }),
         );
         self.desktop.history.truncate(100);
         self.revision += 1;

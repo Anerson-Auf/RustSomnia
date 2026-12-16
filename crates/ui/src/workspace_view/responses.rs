@@ -2,11 +2,67 @@ use super::{
     layout::{btn, column, row},
     *,
 };
+use gpui::StyledImage;
 use serde_json::Value;
 use std::{fmt::Write as _, sync::Arc};
 
 pub(super) const DIFF: usize = 3;
 pub(super) const TREE: usize = 4;
+pub(super) const TIMELINE: usize = 5;
+pub(super) const IMAGE: usize = 6;
+pub(super) const QUERY: usize = 7;
+pub(super) const INSPECT: usize = 8;
+fn raster(bytes: &[u8]) -> Option<Arc<gpui::Image>> {
+    let kind = image::guess_format(bytes).ok()?;
+    let format = match kind {
+        image::ImageFormat::Png => gpui::ImageFormat::Png,
+        image::ImageFormat::Jpeg => gpui::ImageFormat::Jpeg,
+        image::ImageFormat::WebP => gpui::ImageFormat::Webp,
+        _ => return None,
+    };
+    let (w, h) = image::ImageReader::with_format(std::io::Cursor::new(bytes), kind)
+        .into_dimensions()
+        .ok()?;
+    if w == 0
+        || h == 0
+        || w.saturating_mul(h) > 8_000_000
+        || bytes.windows(4).any(|s| s == b"acTL" || s == b"ANIM")
+    {
+        return None;
+    }
+    Some(Arc::new(gpui::Image::from_bytes(format, bytes.to_owned())))
+}
+fn jwt(text: &str) -> Option<String> {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as B64};
+    let s = text.trim().trim_matches('"');
+    let parts = s.split('.').collect::<Vec<_>>();
+    if parts.len() != 3 {
+        return None;
+    }
+    let parse = |s: &str| serde_json::from_slice::<Value>(&B64.decode(s).ok()?).ok();
+    let header = parse(parts[0])?;
+    let payload = parse(parts[1])?;
+    if !header.is_object() || !payload.is_object() {
+        return None;
+    }
+    let expiry = payload["exp"]
+        .as_i64()
+        .and_then(|n| time::OffsetDateTime::from_unix_timestamp(n).ok())
+        .map(|date| {
+            format!(
+                "Expires {date} · {}",
+                if date <= time::OffsetDateTime::now_utc() {
+                    "expired"
+                } else {
+                    "not expired"
+                }
+            )
+        })
+        .unwrap_or_else(|| "No expiration time".into());
+    Some(format!(
+        "JWT · signature not verified\n{expiry}\n{header:#}\n{payload:#}"
+    ))
+}
 
 #[derive(Clone)]
 pub(super) struct Snapshot {
@@ -17,6 +73,8 @@ pub(super) struct Snapshot {
 }
 
 pub(super) struct Preview {
+    image: Option<Arc<gpui::Image>>,
+    jwt: Option<String>,
     snapshot: Snapshot,
     json: Option<Value>,
 }
@@ -55,6 +113,16 @@ pub(super) fn preview(result: &ExecutionResponse) -> Preview {
         String::from_utf8_lossy(bytes).into_owned()
     };
     Preview {
+        image: if binary && !partial {
+            raster(bytes)
+        } else {
+            None
+        },
+        jwt: if !binary && !partial {
+            jwt(&body)
+        } else {
+            None
+        },
         snapshot: Snapshot {
             body: body.into(),
             status: result.status,
@@ -112,7 +180,10 @@ pub(super) struct Response {
     pub page: usize,
     pub environment: String,
     previous: Option<Snapshot>,
-    pages: [Option<Code>; 4],
+    pages: [Option<Code>; 9],
+    image: Option<Arc<gpui::Image>>,
+    lines: Vec<String>,
+    pub historical: bool,
     generation: Uuid,
     comparing: bool,
     json: Option<Value>,
@@ -136,12 +207,56 @@ impl Response {
             page: 0,
             environment,
             previous,
-            pages: [Some(pretty), None, None, None],
+            pages: [
+                Some(pretty),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                display.jwt.map(|s| code(s, false, w, cx)),
+            ],
+            image: display.image,
+            lines: Vec::new(),
+            historical: false,
             generation: Uuid::new_v4(),
             comparing: false,
             json: display.json,
             tree: None,
         }
+    }
+    pub(super) fn from_history(h: &session::Recent, w: &mut Window, cx: &mut Cx) -> Self {
+        let result = ExecutionResponse {
+            status: h.status,
+            body: h.body.as_bytes().to_vec(),
+            body_size: h.body.len() as u64,
+            headers: vec![],
+            headers_elapsed: Duration::ZERO,
+            elapsed: Duration::from_millis(h.elapsed),
+            full_body: None,
+            dns: Duration::ZERO,
+            connect: Duration::ZERO,
+            details: String::new(),
+        };
+        let mut prepared = preview(&result);
+        prepared.snapshot.partial = h.partial;
+        let mut r = Self::new(
+            result,
+            prepared,
+            None,
+            if h.partial {
+                "History · truncated preview"
+            } else {
+                "History · snapshot"
+            }
+            .into(),
+            w,
+            cx,
+        );
+        r.historical = true;
+        r
     }
     pub fn supports(&self, page: usize) -> bool {
         match page {
@@ -150,11 +265,17 @@ impl Response {
                 .as_ref()
                 .is_some_and(|j| j.is_object() || j.is_array()),
             DIFF => self.previous.is_some(),
+            TIMELINE | 2 => !self.historical,
+            IMAGE => self.image.is_some(),
+            INSPECT | QUERY => self.pages[page].is_some(),
             1 => !self.snapshot.binary,
             _ => true,
         }
     }
     pub fn copy(&self, cx: &App) -> Option<String> {
+        if self.page == TIMELINE || self.page == IMAGE {
+            return None;
+        }
         if self.page == TREE {
             return Some(self.snapshot.body.to_string());
         }
@@ -163,6 +284,99 @@ impl Response {
 
     pub fn content(&self, id: Uuid, cx: &Cx) -> gpui::Div {
         let box_ = column().flex_1().overflow_hidden();
+        if self.page == IMAGE
+            && let Some(image) = &self.image
+        {
+            return box_.child(
+                gpui::img(image.clone())
+                    .size_full()
+                    .object_fit(gpui::ObjectFit::Contain),
+            );
+        }
+        if self.page == TIMELINE {
+            let r = &self.result;
+            let mut list = column()
+                .gap_2()
+                .id("trace-details")
+                .overflow_y_scroll()
+                .p_2();
+            let theme = Theme::default();
+            for (name, duration, color) in [
+                ("DNS", r.dns, theme.accent),
+                (
+                    "Connect + TLS",
+                    r.connect.saturating_sub(r.dns),
+                    theme.method_put,
+                ),
+                (
+                    "Send → headers",
+                    r.headers_elapsed.saturating_sub(r.connect),
+                    theme.warning,
+                ),
+                (
+                    "Download",
+                    r.elapsed.saturating_sub(r.headers_elapsed),
+                    theme.success,
+                ),
+                ("Total", r.elapsed, theme.text_primary),
+            ] {
+                let ratio =
+                    (duration.as_secs_f32() / r.elapsed.as_secs_f32().max(0.000001)).clamp(0., 1.);
+                list =
+                    list.child(
+                        row()
+                            .child(div().w(px(118.)).child(name))
+                            .child(
+                                div().flex_1().rounded_sm().bg(theme.bg_elevated).child(
+                                    div().w(relative(ratio)).h(px(6.)).rounded_sm().bg(color),
+                                ),
+                            )
+                            .child(
+                                div()
+                                    .w(px(85.))
+                                    .child(format!("{:.2} ms", duration.as_secs_f64() * 1000.)),
+                            ),
+                    );
+            }
+            return box_.child(
+                list.child(div().text_xs().child(
+                    "A reused connection may skip DNS and setup. Connect includes proxy and TLS.",
+                ))
+                .child(div().text_xs().child(r.details.clone())),
+            );
+        }
+        if self.page == DIFF && !self.lines.is_empty() {
+            let theme = Theme::default();
+            return box_.child(
+                gpui::uniform_list(
+                    ("changes", self.generation.as_u128() as usize),
+                    self.lines.len(),
+                    cx.processor(move |v, range: std::ops::Range<usize>, _, _| {
+                        let Some(r) = v.tab(id).and_then(|t| t.response.as_ref()) else {
+                            return vec![];
+                        };
+                        range
+                            .filter_map(|i| r.lines.get(i))
+                            .map(|line| {
+                                let color = match line.as_bytes().first() {
+                                    Some(b'+') => theme.success,
+                                    Some(b'-') => theme.danger,
+                                    Some(b'@') => theme.accent_hover,
+                                    _ => theme.text_primary,
+                                };
+                                div()
+                                    .h(px(22.))
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(color)
+                                    .child(line.clone())
+                            })
+                            .collect()
+                    }),
+                )
+                .size_full(),
+            );
+        }
         if self.page == TREE {
             let Some(tree) = self.tree.as_ref() else {
                 return box_;
@@ -200,6 +414,60 @@ impl Response {
 }
 
 impl InsomniaAppView {
+    pub(super) fn compare_to(&mut self, old: &session::Recent, w: &mut Window, cx: &mut Cx) {
+        let Some(id) = self.active else { return };
+        let Some(r) = self.tab(id).and_then(|t| t.response.as_mut()) else {
+            return self.note("Open a response first", false, cx);
+        };
+        let body = serde_json::from_str::<Value>(&old.body)
+            .ok()
+            .and_then(|v| serde_json::to_string_pretty(&v).ok())
+            .unwrap_or_else(|| old.body.clone());
+        r.previous = Some(Snapshot {
+            body: body.into(),
+            status: old.status,
+            partial: old.partial,
+            binary: old.body.contains('\0'),
+        });
+        r.generation = Uuid::new_v4();
+        r.pages[DIFF] = None;
+        r.lines.clear();
+        r.comparing = false;
+        self.response_page(id, DIFF, w, cx)
+    }
+    pub(super) fn query_json(
+        &mut self,
+        path: &str,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) -> Result<(), String> {
+        let id = self.active.ok_or("Open a request first")?;
+        let r = self
+            .tab(id)
+            .and_then(|t| t.response.as_mut())
+            .ok_or("Send a request first")?;
+        let value = r.json.as_ref().ok_or("Open a complete JSON response")?;
+        let parsed = serde_json_path::JsonPath::parse(path).map_err(|_| "Invalid JSONPath")?;
+        let hits = parsed.query(value);
+        let nodes = hits.all();
+        let mut out = vec![0u8; 2 * 1024 * 1024];
+        if nodes.len() > 5000 {
+            return Err("Narrow the search to 5,000 results".into());
+        }
+        let mut writer = std::io::Cursor::new(out.as_mut_slice());
+        serde_json::to_writer_pretty(&mut writer, &nodes)
+            .map_err(|_| "Narrow the search to 2 MiB")?;
+        let n = writer.position() as usize;
+        out.truncate(n);
+        r.pages[QUERY] = Some(code(
+            String::from_utf8_lossy(&out).into_owned(),
+            true,
+            w,
+            cx,
+        ));
+        r.page = QUERY;
+        Ok(())
+    }
     pub(super) fn response_page(&mut self, id: Uuid, page: usize, w: &mut Window, cx: &mut Cx) {
         let Some(r) = self.tab(id).and_then(|t| t.response.as_mut()) else {
             return;
@@ -209,6 +477,9 @@ impl InsomniaAppView {
         }
         r.page = page;
         cx.notify();
+        if matches!(page, IMAGE | TIMELINE) {
+            return;
+        }
         if page == TREE {
             if r.tree.is_none()
                 && let Some(value) = &r.json
@@ -248,6 +519,7 @@ impl InsomniaAppView {
                             && r.generation == generation
                         {
                             r.comparing = false;
+                            r.lines = text.lines().map(str::to_owned).collect();
                             r.pages[DIFF] = Some(code(text, false, w, cx));
                             cx.notify();
                         }
@@ -423,6 +695,12 @@ mod tests {
             json.pointer(&tree.rows[3].path),
             Some(&serde_json::json!(2))
         );
+    }
+    #[test]
+    fn token_inspector_marks_claims_unverified() {
+        let text = jwt("e30.eyJleHAiOjB9.xyz").unwrap();
+        assert!(text.contains("not verified") && text.contains("expired"));
+        assert!(jwt("not a token").is_none());
     }
     #[test]
     fn diff_includes_status_and_both_sides() {

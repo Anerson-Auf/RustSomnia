@@ -9,9 +9,11 @@ rust-version.workspace = true
 gpui = { package = "gpui-pre", version = "=0.3.12" }
 insomnia-application = { workspace = true }
 insomnia-domain = { workspace = true, features = ["serde"] }
-serde = { version="1", features=["derive"] }
+serde = { version="1", features=["derive","rc"] }
 time = {version = "0.3", features = ["formatting"]}
 serde_yaml_ng = "0.10"
+image = { version = "0.25", default-features=false, features=["jpeg","png","webp"] }
+base64="0.23"
 serde_json_path = { version = "0.7", default-features = false }
 serde_json = "1.0.157"
 uuid = { version = "1.26.1", features = ["v4","serde"] }

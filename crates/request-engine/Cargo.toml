@@ -6,6 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+tower = "0.5"
 base64 = "0.23.1"
 bytes = "1.12.2"
 eyre = "0.6.14"
@@ -15,7 +16,7 @@ cookie = "0.18"
 serde_json = "1.0.157"
 smallvec = "1.16.6"
 thiserror = "2.0.21"
-tokio = { version = "1.54.2", features = ["macros", "rt", "test-util","fs","io-util"] }
+tokio = { version = "1.54.2", features = ["macros", "rt", "test-util","fs","io-util","net"] }
 tempfile = "3"
 url = "2.5.9"
 

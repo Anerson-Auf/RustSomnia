@@ -336,6 +336,10 @@ impl InsomniaAppView {
             (1, "Raw"),
             (2, "Headers"),
             (responses::DIFF, "Diff"),
+            (responses::TIMELINE, "Timeline"),
+            (responses::IMAGE, "Image"),
+            (responses::QUERY, "Matches"),
+            (responses::INSPECT, "JWT"),
         ] {
             if !r.supports(i) {
                 continue;
@@ -354,6 +358,10 @@ impl InsomniaAppView {
                 .on_click(cx.listener(move |v, _, w, cx| v.response_page(id, i, w, cx))),
             )
         }
+        bar = bar
+            .child(command(Action::Compare, "Compare", cx))
+            .child(command(Action::Query, "JSONPath", cx))
+            .child(command(Action::FullResponse, "⤢", cx));
         view.child(
             row()
                 .flex_wrap()
@@ -369,8 +377,13 @@ impl InsomniaAppView {
                 .child(format!("{} ms", res.elapsed.as_millis()))
                 .child(size)
                 .child(div().flex_1().truncate().child(r.environment.clone()))
-                .child(command(Action::Copy, "Copy", cx))
-                .child(command(Action::Download, "Save", cx)),
+                .when(
+                    !matches!(r.page, responses::IMAGE | responses::TIMELINE),
+                    |s| s.child(command(Action::Copy, "Copy", cx)),
+                )
+                .when(!r.historical, |s| {
+                    s.child(command(Action::Download, "Save", cx))
+                }),
         )
         .when(t.running.is_some(), |el| {
             el.child(

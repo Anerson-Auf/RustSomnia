@@ -1,5 +1,6 @@
 mod auth;
 mod cookies;
+mod trace;
 pub use cookies::SessionCookies;
 mod builder_ext;
 mod errors;
@@ -75,9 +76,12 @@ impl RequestEngine {
             builder = builder.tls_certs_merge(reqwest::Certificate::from_pem_bundle(pem)?);
         }
         let client = builder
+            .dns_resolver(std::sync::Arc::new(trace::Meter))
+            .connector_layer(trace::Meter)
             .cookie_provider(cookies.clone())
             .referer(false)
             .redirect(Policy::custom(|attempt| {
+                trace::redirect(attempt.status().as_u16(), attempt.url());
                 // Custom headers and replayable bodies can both carry credentials.
                 if attempt
                     .previous()
@@ -116,10 +120,46 @@ impl RequestEngine {
 
         let start = std::time::Instant::now();
 
-        let response = req.send().await.map_err(reqwest::Error::without_url)?;
+        let built = req.build().map_err(reqwest::Error::without_url)?;
+        let mut sent = format!(
+            "{} {}{}\n",
+            built.method(),
+            built.url().origin().ascii_serialization(),
+            built.url().path()
+        );
+        for (name, _) in built.headers() {
+            sent.push_str(&format!("{name}: [hidden]\n"))
+        }
+        if let Some(body) = built.body() {
+            sent.push_str(&body.as_bytes().map_or_else(
+                || "Streamed body".into(),
+                |bytes| format!("Body · {} bytes", bytes.len()),
+            ))
+        }
+        let trace = std::sync::Arc::new(std::sync::Mutex::new(trace::Trace::default()));
+        let response = trace::CURRENT
+            .scope(trace.clone(), self.client.execute(built))
+            .await
+            .map_err(reqwest::Error::without_url)?;
         let elapsed = start.elapsed();
 
-        let response = RequestResponse::from_response(response, elapsed).await?;
+        let peer = response
+            .remote_addr()
+            .map(|p| p.to_string())
+            .unwrap_or_default();
+        let protocol = format!("{:?}", response.version());
+        let mut response = RequestResponse::from_response(response, elapsed).await?;
+        let info = trace.lock().unwrap_or_else(|e| e.into_inner());
+        response.dns = info.dns;
+        response.connect = info.connect;
+        response.details = format!(
+            "{} · {}\n\nRequest before dispatch · values hidden\n{}\n\nRedirect targets ({})\n{}",
+            protocol,
+            peer,
+            sent,
+            info.redirects.len(),
+            info.redirects.join("\n")
+        );
 
         Ok(response)
     }

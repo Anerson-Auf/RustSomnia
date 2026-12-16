@@ -14,6 +14,7 @@ pub(super) enum Menu {
     Workspaces,
     Destination(Uuid, bool),
     Move(Uuid),
+    Compare,
     History,
     Request(Uuid),
     Folder(Uuid),
@@ -22,6 +23,7 @@ pub(super) enum Menu {
 pub(super) enum Form {
     Defaults(Uuid),
     Capture(Uuid),
+    Query,
     ImportUrl,
     OAuth(Uuid),
     Transport(Uuid),
@@ -35,7 +37,7 @@ pub(super) enum Form {
 #[derive(Clone)]
 enum Pick {
     Pref(&'static str),
-    Recall(usize),
+    Recall(Uuid),
     Code(&'static str),
     Run(Action),
     Open(Uuid),
@@ -431,18 +433,25 @@ impl InsomniaAppView {
                     }
                 }
             }
-            Menu::History => {
-                for (i, h) in self
+            Menu::History | Menu::Compare => {
+                for h in self
                     .desktop
                     .history
                     .iter()
-                    .enumerate()
-                    .filter(|(_, h)| h.workspace == self.ws().id)
+                    .filter(|h| h.workspace == self.ws().id)
                 {
                     add(
                         &h.label,
-                        &format!("{} ms · Open copy", h.elapsed),
-                        Pick::Recall(i),
+                        &format!(
+                            "{} ms · {}",
+                            h.elapsed,
+                            if menu == Menu::Compare {
+                                "Compare"
+                            } else {
+                                "Open copy"
+                            }
+                        ),
+                        Pick::Recall(h.sequence),
                     )
                 }
             }
@@ -465,10 +474,23 @@ impl InsomniaAppView {
         self.dismiss(w, cx);
         match action {
             Pick::Recall(i) => {
-                if let Some(h) = self.desktop.history.get(i) {
+                if let Some(h) = self
+                    .desktop
+                    .history
+                    .iter()
+                    .find(|h| h.sequence == i && h.workspace == self.ws().id)
+                    .cloned()
+                {
+                    if menu == Some(Menu::Compare) {
+                        return self.compare_to(&h, w, cx);
+                    }
                     let mut req = h.request.clone();
                     req.id = Uuid::new_v4();
-                    self.draft(req, None, w, cx)
+                    let id = req.id;
+                    self.draft(req, None, w, cx);
+                    if let Some(t) = self.tab(id) {
+                        t.response = Some(Response::from_history(&h, w, cx))
+                    }
                 }
             }
             Pick::Pref(key) => {
@@ -826,6 +848,12 @@ impl InsomniaAppView {
             self.dismiss(w, cx);
             return self.note("Updated response rule", false, cx);
         }
+        if matches!(form, Form::Query) {
+            return match self.query_json(&name, w, cx) {
+                Ok(()) => self.dismiss(w, cx),
+                Err(e) => self.panel_error(&e, cx),
+            };
+        }
         if matches!(form, Form::ImportUrl) {
             self.dismiss(w, cx);
             return self.import_source(Some(name), w, cx);
@@ -843,6 +871,7 @@ impl InsomniaAppView {
             | Form::Transport(_)
             | Form::Defaults(_)
             | Form::Capture(_)
+            | Form::Query
             | Form::ImportUrl
             | Form::Key(_) => unreachable!(),
             Form::Timeout => {
@@ -945,6 +974,7 @@ impl InsomniaAppView {
             Some(Menu::Cookies) => "Cookies · current workspace and environment",
             Some(Menu::Environments) => "Environments",
             Some(Menu::Workspaces) => "Workspaces",
+            Some(Menu::Compare) => "Compare current response with history",
             Some(Menu::History) => "History · Filter by URL, method, status or UTC date",
             Some(Menu::Variables) => "Insert environment variable",
             Some(Menu::Request(_)) => "Request actions",
@@ -956,6 +986,7 @@ impl InsomniaAppView {
                 Form::Transport(_) => "Request connection · proxy and trusted PEM files",
                 Form::Defaults(_) => "Collection defaults · applied to nested requests",
                 Form::Capture(_) => "After 2xx · overwrite secret in active environment",
+                Form::Query => "JSONPath · e.g. $.items[*].name",
                 Form::ImportUrl => "Import · direct HTTP(S) specification URL",
                 Form::Key(a) => COMMANDS.iter().find(|x| x.0 == a).unwrap().1,
                 Form::Workspace => "New workspace",
