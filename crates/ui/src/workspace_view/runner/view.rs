@@ -300,6 +300,12 @@ impl Runner {
             .gap_2()
             .child(self.dataset.view(cx))
             .children(controls)
+            .when_some(
+                self.stream
+                    .as_ref()
+                    .filter(|_| self.entries.iter().any(|e| e.selected && e.rpc.is_some())),
+                |el, ctrl| el.child(ctrl.view(cx)),
+            )
             .child(
                 div()
                     .text_xs()
@@ -449,9 +455,17 @@ impl Report {
                         let out = report.rows.get(i)?;
                         let rec = &out.record;
                         let req = &report.plan.targets[rec.target].request;
-                        let status = rec
-                            .status
-                            .map_or_else(|| tr("Error").to_owned(), |s| s.to_string());
+                        let status = rec.status.map_or_else(
+                            || {
+                                tr(if rec.stream.as_ref().is_some_and(|s| s.sampled) {
+                                    "Sample"
+                                } else {
+                                    "Error"
+                                })
+                                .to_owned()
+                            },
+                            |s| s.to_string(),
+                        );
                         let select = report.selected == Some(i);
                         let mut line = row()
                             .px_1()
@@ -490,6 +504,18 @@ impl Report {
                                     })
                                     .child(status),
                             )
+                            .when_some(rec.stream.as_ref(), |line, stats| {
+                                line.child(div().text_xs().child(format!(
+                                        "{} {}/{}   {} {} ms",
+                                        tr("Sent / received"),
+                                        stats.sent,
+                                        stats.received,
+                                        tr("First reply"),
+                                        stats
+                                            .first_reply_ms
+                                            .map_or_else(|| "-".into(), |n| n.to_string())
+                                    )))
+                            })
                             .when_some(out.failure.as_ref(), |line, failure| {
                                 let reason = tr(failure.reason);
                                 let label = match &failure.name {

@@ -9,7 +9,7 @@ use tokio::{
 
 #[derive(Default)]
 pub(super) struct Target {
-    pub rpc: Option<Arc<unary::Unary>>,
+    pub rpc: Option<Arc<RpcCall>>,
     pub step: scenario::Step,
     pub request: Request,
     pub options: Option<Transport>,
@@ -33,6 +33,8 @@ pub(super) struct Plan {
 
 #[derive(Clone, Default, serde::Serialize)]
 pub(super) struct Record {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stream: Option<rpc::StreamStats>,
     pub number: usize,
     pub target: usize,
     pub status: Option<u16>,
@@ -139,6 +141,7 @@ async fn execute(
             status,
             elapsed_ms,
             bytes,
+            stream: None,
             issue,
             success: status.is_some() && failure.is_none() && issue.is_none(),
         },
@@ -342,6 +345,7 @@ mod tests {
                 status: None,
                 elapsed_ms: 1,
                 bytes: 0,
+                stream: None,
                 issue: None,
                 success,
             },

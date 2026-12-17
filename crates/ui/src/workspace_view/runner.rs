@@ -4,19 +4,19 @@ mod engine;
 mod plugins;
 mod portable;
 mod report;
+mod rpc;
 mod scenario;
-mod unary;
 mod view;
 use super::*;
 use engine::{Outcome, Plan, Target};
+pub(super) use rpc::Call as RpcCall;
 use std::{collections::HashMap, sync::Arc};
 use tokio::sync::{mpsc, watch};
-pub(super) use unary::Unary;
 
 pub mod batch;
 
 struct Entry {
-    rpc: Option<Arc<Unary>>,
+    rpc: Option<Arc<RpcCall>>,
     id: Uuid,
     label: String,
     selected: bool,
@@ -63,6 +63,7 @@ pub(super) struct Runner {
     entries: Vec<Entry>,
     preset: Uuid,
     scenario_name: Field,
+    stream: Option<rpc::Controls>,
     editor: Option<steps::Editor>,
     cursor: usize,
     scroll: gpui::UniformListScrollHandle,
@@ -231,7 +232,7 @@ impl InsomniaAppView {
     pub(super) fn open_with_rpc(
         &mut self,
         folder: Option<Uuid>,
-        rpc: Option<Unary>,
+        rpc: Option<RpcCall>,
         w: &mut Window,
         cx: &mut Cx,
     ) {
@@ -322,6 +323,9 @@ impl InsomniaAppView {
                 );
             }
         }
+        let stream = rpc
+            .as_ref()
+            .and_then(|call| rpc::Controls::new(call, w, cx));
         if let Some(call) = rpc {
             for entry in &mut entries {
                 entry.selected = false;
@@ -365,6 +369,7 @@ impl InsomniaAppView {
             confirming: false,
             entries,
             preset: folder.unwrap_or(self.ws().id),
+            stream,
             scenario_name: field("", tr("Scenario name"), false, w, cx),
             editor: None,
             settings,
@@ -410,12 +415,16 @@ impl InsomniaAppView {
                     || !entry.step.rules.actions.empty()
                     || inputs.is_some()
                 {
-                    return Err("Unary gRPC supports JSON checks and time limits only");
+                    return Err("gRPC supports JSON checks and time limits only");
                 }
                 let mut request = transfer::blank();
+                let mut call = call.clone();
+                if let Some(inputs) = &runner.stream {
+                    Arc::make_mut(&mut call).sequence = inputs.sequence(cx)?;
+                }
                 request.name = call.method.clone();
                 targets.push(Target {
-                    rpc: Some(call.clone()),
+                    rpc: Some(call),
                     request,
                     step: entry.step.clone(),
                     delay: entry

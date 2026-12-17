@@ -123,11 +123,9 @@ impl Schema {
     pub fn methods(&self) -> impl Iterator<Item = &str> {
         self.methods.keys().map(String::as_str)
     }
-    pub fn validate_unary(&self, name: &str, text: &str) -> Result<()> {
+    pub fn validate_batch(&self, address: &str, name: &str, text: &str) -> Result<()> {
+        origin(address)?;
         let method = self.methods.get(name).ok_or("Select a method")?;
-        if method.is_client_streaming() || method.is_server_streaming() {
-            return Err("Runner accepts unary methods only".into());
-        }
         messages(method, text).map(|_| ())
     }
 
@@ -151,7 +149,7 @@ impl Schema {
     }
 }
 
-async fn connect(address: &str) -> Result<Channel> {
+fn origin(address: &str) -> Result<url::Url> {
     let invalid = "Enter an http or https server origin";
     let url = url::Url::parse(address.trim()).map_err(|_| invalid)?;
     if !matches!(url.scheme(), "http" | "https")
@@ -163,6 +161,11 @@ async fn connect(address: &str) -> Result<Channel> {
     {
         return Err(invalid.into());
     }
+    Ok(url)
+}
+async fn connect(address: &str) -> Result<Channel> {
+    let invalid = "Enter an http or https server origin";
+    let url = origin(address)?;
     let mut endpoint = Endpoint::from_shared(url.origin().ascii_serialization())
         .map_err(|_| invalid)?
         .connect_timeout(Duration::from_secs(8));
@@ -331,8 +334,59 @@ pub async fn invoke_with(
     text: &str,
     options: CallOptions,
 ) -> Result<Reply> {
+    Ok(
+        invoke_sequence(schema, address, name, text, options, Sequence::default())
+            .await?
+            .reply,
+    )
+}
+
+/// Finite input, optional request pacing and an explicit prefix for long-lived server streams.
+#[derive(Clone, Copy, Default)]
+pub struct Sequence {
+    pub take: Option<usize>,
+    pub gap: Duration,
+    pub wait_for_reply: bool,
+}
+impl Sequence {
+    fn validate(&self, m: &MethodDescriptor) -> Result<()> {
+        if self.take.is_some_and(|n| {
+            !(1..=MAX_MESSAGES).contains(&n) || !m.is_server_streaming() || m.is_client_streaming()
+        }) {
+            return Err("Sample 1 to 128 replies from a server stream".into());
+        }
+        if self.wait_for_reply && !(m.is_server_streaming() && m.is_client_streaming()) {
+            return Err("Reply pacing requires bidirectional streaming".into());
+        }
+        if !self.gap.is_zero() && (!m.is_client_streaming() || self.gap > Duration::from_secs(60)) {
+            return Err("Use a message interval from 0 to 60000 ms".into());
+        }
+        Ok(())
+    }
+}
+
+pub struct SequenceReply {
+    pub reply: Reply,
+    pub sent: usize,
+    pub received: usize,
+    pub first_ms: Option<u64>,
+    pub sampled: bool,
+}
+
+pub async fn invoke_sequence(
+    schema: &Schema,
+    address: &str,
+    name: &str,
+    text: &str,
+    options: CallOptions,
+    sequence: Sequence,
+) -> Result<SequenceReply> {
     let limit = options.limit;
-    options::bounded(limit, invoke_inner(schema, address, name, text, options)).await
+    options::bounded(
+        limit,
+        invoke_inner(schema, address, name, text, options, sequence),
+    )
+    .await
 }
 
 async fn invoke_inner(
@@ -341,8 +395,16 @@ async fn invoke_inner(
     name: &str,
     text: &str,
     options: CallOptions,
-) -> Result<Reply> {
+    sequence: Sequence,
+) -> Result<SequenceReply> {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use tokio_stream::StreamExt;
+    let start = std::time::Instant::now();
     let method = schema.methods.get(name).ok_or("Select a method")?;
+    sequence.validate(method)?;
     let inputs = messages(method, text)?;
     let path = format!("/{name}")
         .parse()
@@ -351,12 +413,36 @@ async fn invoke_inner(
     grpc.ready()
         .await
         .map_err(|_| "gRPC channel is not ready")?;
+    let expected = inputs.len();
+    let sent = Arc::new(AtomicUsize::new(0));
+    let progress = sent.clone();
+    let (acks, received) = tokio::sync::watch::channel(0usize);
+    // Let tonic pull the next message. No detached producer survives cancellation.
+    let requests = tokio_stream::iter(inputs.into_iter().enumerate())
+        .then(move |(i, msg)| {
+            let mut received = received.clone();
+            let progress = progress.clone();
+            async move {
+                if i > 0 {
+                    if sequence.wait_for_reply
+                        && received.wait_for(|count| *count >= i).await.is_err()
+                    {
+                        return None;
+                    }
+                    if !sequence.gap.is_zero() {
+                        tokio::time::sleep(sequence.gap).await;
+                    }
+                }
+                if received.has_changed().is_err() {
+                    return None;
+                }
+                progress.fetch_add(1, Ordering::Release);
+                Some(msg)
+            }
+        })
+        .map_while(|m| m);
     let reply = grpc
-        .streaming(
-            options.wrap(tokio_stream::iter(inputs)),
-            path,
-            DynamicCodec(method.output()),
-        )
+        .streaming(options.wrap(requests), path, DynamicCodec(method.output()))
         .await
         .map_err(status)?;
     let initial = options::display(reply.metadata());
@@ -364,12 +450,20 @@ async fn invoke_inner(
     use std::io::Write;
     let mut output = BoundedJson(Vec::new());
     let mut count = 0;
+    let mut sampled = false;
+    let mut first_ms = None;
     const SIZE: &str = "Response exceeds 4 MiB";
     if method.is_server_streaming() {
         output.write_all(b"[\n").map_err(|_| SIZE)?;
     }
     while let Some(value) = stream.message().await.map_err(status)? {
         count += 1;
+        if count == 1 {
+            first_ms = Some(start.elapsed().as_millis() as u64);
+        }
+        if sequence.wait_for_reply && count > sent.load(Ordering::Acquire) {
+            return Err("Unexpected bidirectional reply count".into());
+        }
         if count > MAX_MESSAGES || (!method.is_server_streaming() && count > 1) {
             return Err("Unexpected response count or stream exceeds 128 messages".into());
         }
@@ -377,6 +471,20 @@ async fn invoke_inner(
             output.write_all(b",\n").map_err(|_| SIZE)?;
         }
         serde_json::to_writer_pretty(&mut output, &value).map_err(|_| SIZE)?;
+        if sequence.wait_for_reply {
+            acks.send_replace(count);
+        }
+        if sequence.take == Some(count) {
+            sampled = true;
+            break;
+        }
+    }
+    if sequence.take.is_some() && !sampled {
+        return Err("Stream ended before the requested sample".into());
+    }
+    let sent = sent.load(Ordering::Acquire);
+    if sent != expected || sequence.wait_for_reply && count != expected {
+        return Err("Stream ended before all messages were exchanged".into());
     }
     if method.is_server_streaming() {
         output.write_all(b"\n]").map_err(|_| SIZE)?;
@@ -384,8 +492,20 @@ async fn invoke_inner(
     let bytes = output.0;
     if method.is_server_streaming() || count == 1 {
         let json = String::from_utf8(bytes).map_err(|_| "Invalid JSON".to_owned())?;
-        let metadata = options::finish(initial, stream.trailers().await.map_err(status)?);
-        Ok(Reply { json, metadata })
+        // A sample deliberately stops listening before the final status and trailers.
+        let trailers = if sampled {
+            None
+        } else {
+            stream.trailers().await.map_err(status)?
+        };
+        let metadata = options::finish(initial, trailers);
+        Ok(SequenceReply {
+            reply: Reply { json, metadata },
+            sent,
+            received: count,
+            first_ms,
+            sampled,
+        })
     } else {
         Err("Missing unary response".into())
     }

@@ -107,7 +107,8 @@ impl InsomniaAppView {
             r.message = tr("Reload reflection for this server").into();
             return cx.notify();
         }
-        let call = runner::Unary {
+        let call = runner::RpcCall {
+            sequence: Default::default(),
             schema,
             address,
             method,
