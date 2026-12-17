@@ -1,5 +1,7 @@
 # Git sync
 
+Git sync, template export and OpenAPI refresh load all outstanding request details before comparing or sharing a collection. If a saved request is missing or unreadable, the operation stops before publishing a partial snapshot.
+
 Use one branch per workspace and a separate RustSomnia profile on each computer. For public examples, use the redacted Git template export instead.
 
 1. Install Git. Check the name and email in your global Git configuration. Both will be visible in the commit history.

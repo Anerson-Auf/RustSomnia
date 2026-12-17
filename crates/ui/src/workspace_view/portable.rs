@@ -184,6 +184,9 @@ impl InsomniaAppView {
         if self.writing {
             return self.note(tr("Save in progress"), false, cx);
         }
+        if !self.ws().unloaded.is_empty() {
+            return self.fetch_collection(|v, w, cx| v.export_collection(w, cx), w, cx);
+        }
         let choice=w.prompt(PromptLevel::Info,tr("Export saved HTTP templates?"),Some(tr("Literal values become variables. Streams and file requests are omitted. Include names only after checking them for sensitive text.")),&[tr("Cancel"),tr("Hide names"),tr("Include names")],cx);
         let id = self.ws().id;
         cx.spawn_in(w, async move |this, cx| {
@@ -191,7 +194,7 @@ impl InsomniaAppView {
                 return;
             };
             let Ok(Some(groups)) = this.update(cx, |v, _| {
-                (v.ws().id == id).then(|| v.ws().collections.clone())
+                (v.ws().id == id && v.ws().unloaded.is_empty()).then(|| v.ws().collections.clone())
             }) else {
                 return;
             };
