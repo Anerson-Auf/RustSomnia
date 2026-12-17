@@ -40,7 +40,8 @@ pub struct Session {
     transport: Arc<Transport>,
     next: Arc<AtomicU64>,
     generation: u64,
-    tools: BTreeMap<String, String>,
+    catalog: BTreeMap<String, String>,
+    advertised: [bool; 3],
 }
 
 fn endpoint(address: &str) -> Result<Url> {
@@ -245,8 +246,10 @@ impl Session {
             Some("2025-03-26") => "2025-03-26",
             _ => return Err("Unsupported MCP protocol version"),
         };
-        if !info["capabilities"]["tools"].is_object() {
-            return Err("Server does not advertise tools");
+        let advertised =
+            ["tools", "resources", "prompts"].map(|k| info["capabilities"][k].is_object());
+        if !advertised.contains(&true) {
+            return Err("No supported MCP capabilities");
         }
         match &mut transport {
             Transport::Http(http) => {
@@ -265,9 +268,10 @@ impl Session {
         }
         Self {
             transport: Arc::new(transport),
+            advertised,
             next: Arc::new(AtomicU64::new(2)),
             generation: 0,
-            tools: BTreeMap::new(),
+            catalog: BTreeMap::new(),
         }
         .discover()
         .await
@@ -276,9 +280,10 @@ impl Session {
     pub async fn refresh(&self) -> Result<Self> {
         Self {
             transport: self.transport.clone(),
+            advertised: self.advertised,
             next: self.next.clone(),
             generation: 0,
-            tools: BTreeMap::new(),
+            catalog: BTreeMap::new(),
         }
         .discover()
         .await
@@ -304,32 +309,60 @@ impl Session {
         if let Transport::Stdio(io) = &*self.transport {
             self.generation = io.generation();
         }
+        let mut budget = 2 * LIMIT;
+        for (enabled, kind) in self
+            .advertised
+            .into_iter()
+            .zip(["tools", "resources", "prompts"])
+        {
+            if enabled {
+                self.discover_kind(kind, &mut budget).await?;
+            }
+        }
+        Ok(self)
+    }
+
+    async fn discover_kind(&mut self, kind: &str, budget: &mut usize) -> Result<()> {
         let mut params = json!({});
         let mut seen = HashSet::new();
-        let mut budget = 2 * LIMIT;
         for _ in 0..32 {
-            let list = self.rpc("tools/list", params).await?;
-            for tool in list["tools"].as_array().ok_or(INVALID)? {
-                let name = tool["name"].as_str().ok_or(INVALID)?;
+            let list = self.rpc(&format!("{kind}/list"), params).await?;
+            for item in list[kind].as_array().ok_or(INVALID)? {
+                let name = item[if kind == "resources" { "uri" } else { "name" }]
+                    .as_str()
+                    .ok_or(INVALID)?;
                 if name.is_empty()
-                    || name.len() > 128
-                    || !name
-                        .bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c))
-                    || !tool["inputSchema"].is_object()
+                    || name.len() > 4096
+                    || name.chars().any(|c| {
+                        c.is_control()
+                            || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+                    })
                 {
-                    return Err("Invalid MCP tool definition");
+                    return Err(INVALID);
                 }
-                let text = serde_json::to_string(&tool).map_err(|_| INVALID)?;
-                budget = budget
+                let key = match kind {
+                    "resources" => format!("Resource {name}"),
+                    "prompts" => format!("Prompt {name}"),
+                    _ if name.len() <= 128
+                        && name
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c))
+                        && item["inputSchema"].is_object() =>
+                    {
+                        name.into()
+                    }
+                    _ => return Err("Invalid MCP tool definition"),
+                };
+                let text = serde_json::to_string(item).map_err(|_| INVALID)?;
+                *budget = budget
                     .checked_sub(text.len())
-                    .ok_or("Tool catalog exceeds 2 MiB")?;
-                if self.tools.len() >= 1024 || self.tools.insert(name.into(), text).is_some() {
-                    return Err("Duplicate tool or too many tools");
+                    .ok_or("Catalog exceeds 2 MiB")?;
+                if self.catalog.len() >= 1024 || self.catalog.insert(key, text).is_some() {
+                    return Err("Duplicate entry or too many items");
                 }
             }
             let Some(cursor) = list.get("nextCursor") else {
-                return Ok(self);
+                return Ok(());
             };
             let cursor = cursor.as_str().ok_or(INVALID)?;
             if cursor.len() > 4096 || !seen.insert(cursor.to_owned()) {
@@ -337,13 +370,37 @@ impl Session {
             }
             params = json!({"cursor":cursor});
         }
-        Err("Too many tool pages")
+        Err("Too many catalog pages")
+    }
+    pub fn entries(&self) -> impl Iterator<Item = &str> {
+        self.catalog.keys().map(String::as_str)
     }
     pub fn tools(&self) -> impl Iterator<Item = &str> {
-        self.tools.keys().map(String::as_str)
+        self.entries().filter(|n| !n.contains(' '))
     }
     pub fn definition(&self, name: &str) -> Option<&str> {
-        self.tools.get(name).map(String::as_str)
+        self.catalog.get(name).map(String::as_str)
+    }
+
+    pub async fn inspect(&self, item: &str, arguments: &str) -> Result<String> {
+        if self.catalog_changed() || !self.catalog.contains_key(item) {
+            return Err("Refresh and select a listed item");
+        }
+        if arguments.len() > 256 * 1024 {
+            return Err("Input exceeds 256 KiB");
+        }
+        let result = if let Some(uri) = item.strip_prefix("Resource ") {
+            // Treat the URI as an opaque server identifier. Never resolve it locally.
+            self.rpc("resources/read", json!({"uri":uri})).await?
+        } else if let Some(name) = item.strip_prefix("Prompt ") {
+            let args: BTreeMap<String, String> =
+                serde_json::from_str(arguments).map_err(|_| "Use string arguments for prompts")?;
+            self.rpc("prompts/get", json!({"name":name,"arguments":args}))
+                .await?
+        } else {
+            return self.call(item, arguments).await;
+        };
+        serde_json::to_string(&result).map_err(|_| INVALID)
     }
     pub fn endpoint(&self) -> &str {
         match &*self.transport {
@@ -355,7 +412,7 @@ impl Session {
         if self.catalog_changed() {
             return Err("Tool list changed. Refresh before calling");
         }
-        if !self.tools.contains_key(name) {
+        if name.contains(' ') || !self.catalog.contains_key(name) {
             return Err("Select a listed tool");
         }
         if arguments.len() > 256 * 1024 {

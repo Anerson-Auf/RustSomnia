@@ -30,6 +30,37 @@ fn main() {
         "eof" => return,
         _ => {}
     }
+    if mode == "catalog" {
+        reply(
+            1,
+            r#"{"protocolVersion":"2025-11-25","capabilities":{"resources":{},"prompts":{}}}"#,
+        );
+        assert!(pipe.next().unwrap().contains("notifications/initialized"));
+        assert!(pipe.next().unwrap().contains("resources/list"));
+        reply(
+            2,
+            r#"{"resources":[{"name":"Notes","uri":"file:///sample"}]}"#,
+        );
+        assert!(pipe.next().unwrap().contains("prompts/list"));
+        reply(
+            3,
+            r#"{"prompts":[{"name":"draft","arguments":[{"name":"title"}]}]}"#,
+        );
+        let read = pipe.next().unwrap();
+        assert!(read.contains("resources/read") && read.contains("file:///sample"));
+        reply(
+            4,
+            r#"{"contents":[{"uri":"file:///sample","text":"from server"}]}"#,
+        );
+        let prompt = pipe.next().unwrap();
+        assert!(prompt.contains("prompts/get") && prompt.contains(r#""title":"hello""#));
+        reply(
+            5,
+            r#"{"messages":[{"role":"user","content":{"type":"text","text":"drafted"}}]}"#,
+        );
+        assert!(pipe.next().is_none());
+        return;
+    }
     eprintln!("diagnostics are separate from protocol frames");
     reply(
         1,

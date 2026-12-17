@@ -50,6 +50,14 @@ enum Data {
     Reply(String),
 }
 
+fn action(name: Option<&str>) -> &'static str {
+    match name {
+        Some(n) if n.starts_with("Resource ") => "Read resource",
+        Some(n) if n.starts_with("Prompt ") => "Get prompt",
+        _ => "Call tool",
+    }
+}
+
 impl Tools {
     fn refresh(&mut self, cx: &App) {
         let Some(session) = &self.session else {
@@ -57,7 +65,7 @@ impl Tools {
         };
         let filter = read(&self.filter, cx).to_ascii_lowercase();
         self.names = session
-            .tools()
+            .entries()
             .filter(|n| n.to_ascii_lowercase().contains(&filter))
             .map(str::to_owned)
             .collect();
@@ -164,7 +172,7 @@ impl Tools {
             })
             .when(linked, |s| {
                 s.child(
-                    btn("mcp-refresh", tr("Refresh tools"), "Refresh tools")
+                    btn("mcp-refresh", tr("Refresh catalog"), "Refresh catalog")
                         .disabled(busy || closed)
                         .on_click(cx.listener(|v, _, w, cx| v.reload_mcp(w, cx))),
                 )
@@ -184,7 +192,7 @@ impl Tools {
             .child(
                 Input::new(&self.filter)
                     .small()
-                    .aria_label(tr("Filter tools")),
+                    .aria_label(tr("Filter catalog")),
             )
             .child(column().flex_1().overflow_hidden().child(tools));
         let content = column()
@@ -195,13 +203,13 @@ impl Tools {
                 div().text_sm().truncate().child(
                     self.selected
                         .clone()
-                        .unwrap_or_else(|| tr("Select a tool to view its input schema").into()),
+                        .unwrap_or_else(|| tr("Select an item to inspect its definition").into()),
                 ),
             )
             .child(
                 column().flex_1().overflow_hidden().child(
                     Editor::new(&self.schema)
-                        .aria_label(tr("Tool definition"))
+                        .aria_label(tr("Definition"))
                         .readonly(true)
                         .h(relative(1.)),
                 ),
@@ -220,26 +228,35 @@ impl Tools {
                             .child(status),
                     )
                     .child(
-                        btn("mcp-call", tr("Call tool"), "Call tool")
-                            .primary()
-                            .disabled(busy || closed || changed || self.selected.is_none())
-                            .on_click(cx.listener(|v, _, w, cx| v.confirm_mcp(w, cx))),
+                        btn(
+                            "mcp-call",
+                            tr(action(self.selected.as_deref())),
+                            action(self.selected.as_deref()),
+                        )
+                        .primary()
+                        .disabled(busy || closed || changed || self.selected.is_none())
+                        .on_click(cx.listener(|v, _, w, cx| v.confirm_mcp(w, cx))),
                     ),
             )
             .child(
                 column().flex_1().overflow_hidden().child(
                     Editor::new(&self.args)
-                        .readonly(busy)
+                        .readonly(
+                            busy || self
+                                .selected
+                                .as_deref()
+                                .is_some_and(|s| s.starts_with("Resource ")),
+                        )
                         .aria_label(tr("JSON arguments"))
                         .h(relative(1.)),
                 ),
             )
-            .child(div().text_xs().child(tr("Tool result")))
+            .child(div().text_xs().child(tr("Result")))
             .child(
                 column().flex_1().overflow_hidden().child(
                     Editor::new(&self.reply)
                         .readonly(true)
-                        .aria_label(tr("Tool result"))
+                        .aria_label(tr("Result"))
                         .h(relative(1.)),
                 ),
             );
@@ -301,7 +318,7 @@ impl InsomniaAppView {
         let executable = field(&program, tr("Local executable"), false, w, cx);
         let parameters = field(&parameters, r#"["--stdio"]"#, false, w, cx);
         let address = field(&url, "https://example.com/mcp", false, w, cx);
-        let filter = field("", tr("Filter tools"), false, w, cx);
+        let filter = field("", tr("Filter catalog"), false, w, cx);
         cx.subscribe(&filter, |v, _, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change)
                 && let Some(m) = &mut v.mcp
@@ -376,7 +393,7 @@ impl InsomniaAppView {
                         m.schema = code(String::new(), false, w, cx);
                         m.args = code("{}".into(), true, w, cx);
                         m.refresh(cx);
-                        m.message = format!("{} {}", tr("Tools"), m.names.len());
+                        m.message = format!("{} {}", tr("Catalog"), m.names.len());
                         m.monitor =
                             m.session
                                 .as_ref()
@@ -503,13 +520,15 @@ impl InsomniaAppView {
         let details = format!("{}\n{}", session.endpoint(), name);
         let prompt = w.prompt(
             PromptLevel::Warning,
-            tr(if m.local {
+            tr(if name.contains(' ') {
+                "Send this request to the connected MCP server?"
+            } else if m.local {
                 "Call this local tool with the displayed arguments? It may change files."
             } else {
                 "Call this tool with the displayed arguments? It may change remote data."
             }),
             Some(&details),
-            &[tr("Cancel"), tr("Call tool")],
+            &[tr("Cancel"), tr(action(Some(&name)))],
             cx,
         );
         cx.spawn_in(w, async move |this, cx| {
@@ -523,7 +542,7 @@ impl InsomniaAppView {
                         return;
                     }
                     v.mcp_job(w, cx, async move {
-                        session.call(&name, &args).await.map(Data::Reply)
+                        session.inspect(&name, &args).await.map(Data::Reply)
                     });
                 });
             }

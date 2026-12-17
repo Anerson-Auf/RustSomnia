@@ -295,7 +295,12 @@ fn dispatch(
             };
             return line(&answer).map(Some);
         }
-        if method == "notifications/tools/list_changed" {
+        if matches!(
+            method,
+            "notifications/tools/list_changed"
+                | "notifications/prompts/list_changed"
+                | "notifications/resources/list_changed"
+        ) {
             generation.send_modify(|n| *n = n.wrapping_add(1));
         }
         return Ok(None);
