@@ -73,6 +73,7 @@ fn apply(ws: &mut Workspace, edit: WorkspaceEdit) -> Option<()> {
         }
         DeleteRequest { request, .. } => {
             remove_request(&mut ws.collections, request)?;
+            ws.unloaded.remove(&request);
         }
         SelectEnvironment(id) => ws.active_environment = id,
         SaveEnvironment(env) => {

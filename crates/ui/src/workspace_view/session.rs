@@ -54,6 +54,16 @@ pub(crate) struct Desktop {
 }
 const KEY: &str = "desktop-v1";
 impl Desktop {
+    pub(crate) fn open_requests(&self, workspace: Uuid) -> Vec<Uuid> {
+        if self.no_restore {
+            return Vec::new();
+        }
+        self.tabs
+            .get(&workspace)
+            .into_iter()
+            .flat_map(|t| t.open.iter().map(|o| o.id))
+            .collect()
+    }
     pub(crate) fn load(services: &SharedServices) -> Result<Self, String> {
         services
             .read_local(KEY)?
@@ -94,6 +104,9 @@ fn commit(
 }
 impl InsomniaAppView {
     fn restore_opened(&mut self, opened: Opened, w: &mut Window, cx: &mut Cx) {
+        if self.ws().unloaded.contains(&opened.id) && opened.draft.is_none() {
+            return;
+        }
         let saved = locate(&self.ws().collections, opened.id);
         let folder = saved.map(|(id, _)| id).or(opened.folder);
         let dirty = opened.draft.as_ref().is_some_and(|r| {

@@ -5,6 +5,83 @@ use insomnia_ui::bridge::AppServices;
 use uuid::Uuid;
 
 #[tokio::test]
+async fn details_are_loaded_only_for_open_tabs_or_selected_requests() {
+    use insomnia_domain::{Auth, Body, Header, Headers, QueryParam, Request, SomniaMethod};
+    let app = AppContainer::in_memory().unwrap();
+    let mut ws = Workspace::new("Library");
+    let mut folder = Collection::new("Examples");
+    let mut ids = Vec::new();
+    for i in 0..3 {
+        let id = Uuid::new_v4();
+        ids.push(id);
+        folder.requests.push(Request {
+            id,
+            name: i.to_string(),
+            method: SomniaMethod::Post,
+            url: format!("https://example.test/{i}"),
+            headers: Headers {
+                entries: vec![Header {
+                    name: "X-Test".into(),
+                    value: i.to_string(),
+                    enabled: true,
+                }],
+            },
+            query: vec![QueryParam {
+                name: "q".into(),
+                value: "ok".into(),
+                enabled: true,
+            }],
+            auth: Some(Auth::Bearer {
+                token: "fixture".into(),
+            }),
+            body: Some(Body::Raw("x".repeat(131072))),
+        });
+    }
+    ws.collections.push(folder);
+    app.storage.save(&ws).await.unwrap();
+    let mut active = app
+        .resume(Some(ws.id), vec![ids[0], ids[0], Uuid::new_v4()])
+        .await
+        .unwrap()
+        .active;
+    assert_eq!(active.unloaded.len(), 2);
+    let list = &active.collections[0].requests;
+    assert!(list[0].auth.is_some() && list[0].body.is_some());
+    assert_eq!(list[1].url, "https://example.test/1");
+    assert!(
+        list[1].headers.entries.is_empty()
+            && list[1].body.is_none()
+            && list[1].auth.is_none()
+            && list[1].query.is_empty()
+    );
+    assert!(app.storage.save(&active).await.is_err());
+    assert!(
+        app.request_details(Uuid::new_v4(), ids.clone())
+            .await
+            .is_err()
+    );
+    assert!(
+        app.request_details(ws.id, vec![ids[1], Uuid::new_v4()])
+            .await
+            .is_err()
+    );
+    let mut rows = app.request_details(ws.id, ids[1..].to_vec()).await.unwrap();
+    rows[0].0 = Uuid::new_v4();
+    assert!(!active.install_details(rows));
+    assert_eq!(active.unloaded.len(), 2);
+    assert!(active.install_details(app.request_details(ws.id, ids[1..].to_vec()).await.unwrap()));
+    assert!(active.unloaded.is_empty());
+    app.storage.save(&active).await.unwrap();
+    let full = app.load_workspace(ws.id).await.unwrap();
+    for (i, r) in full.collections[0].requests.iter().enumerate() {
+        assert_eq!(r.headers.entries[0].value, i.to_string());
+        assert_eq!(r.query[0].value, "ok");
+        assert!(matches!(&r.body,Some(Body::Raw(s)) if s.len()==131072));
+        assert!(matches!(&r.auth,Some(Auth::Bearer{token}) if token=="fixture"));
+    }
+}
+
+#[tokio::test]
 async fn startup_creates_once_and_resumes_the_requested_workspace() {
     let app = AppContainer::in_memory().unwrap();
     let first = app.startup(None).await.unwrap();

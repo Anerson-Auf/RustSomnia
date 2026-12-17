@@ -324,6 +324,9 @@ impl InsomniaAppView {
             let request = if let Some(t) = open.get(&id) {
                 self.effective(t, cx)
             } else {
+                if self.ws().unloaded.contains(&id) {
+                    return Err("Request unavailable");
+                }
                 let (folder, req) = saved.get(&id).copied().ok_or("Request unavailable")?;
                 self.with_defaults(req.clone(), Some(folder))
             };
@@ -362,6 +365,41 @@ impl InsomniaAppView {
         if self.writing {
             self.runner.as_mut().unwrap().message = Some(tr("Save in progress").into());
             return cx.notify();
+        }
+        if !retry && r.report.is_none() {
+            let ids: Vec<_> = r
+                .entries
+                .iter()
+                .filter(|e| e.selected && self.ws().unloaded.contains(&e.id))
+                .map(|e| e.id)
+                .collect();
+            if !ids.is_empty() {
+                let panel = r.settings[0].clone();
+                let selected: Vec<_> = r
+                    .entries
+                    .iter()
+                    .filter(|e| e.selected)
+                    .map(|e| e.id)
+                    .collect();
+                return self.fetch_details(
+                    ids,
+                    move |v, w, cx| {
+                        if let Some(r) = &v.runner
+                            && r.visible
+                            && r.settings[0] == panel
+                            && r.entries
+                                .iter()
+                                .filter(|e| e.selected)
+                                .map(|e| e.id)
+                                .eq(selected)
+                        {
+                            v.start_runner(false, w, cx);
+                        }
+                    },
+                    w,
+                    cx,
+                );
+            }
         }
         let plan = if let Some(report) = &r.report {
             if !retry {

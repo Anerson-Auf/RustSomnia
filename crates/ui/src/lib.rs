@@ -48,6 +48,13 @@ impl StartupSession {
     pub fn load(services: &bridge::SharedServices) -> Self {
         Self(workspace_view::session::Desktop::load(services))
     }
+    pub fn open_requests(&self) -> Vec<uuid::Uuid> {
+        self.0
+            .as_ref()
+            .ok()
+            .and_then(|d| d.workspace.map(|id| d.open_requests(id)))
+            .unwrap_or_default()
+    }
     pub fn preferred_workspace(&self) -> Option<uuid::Uuid> {
         self.0.as_ref().ok()?.workspace
     }

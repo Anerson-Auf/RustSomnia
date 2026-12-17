@@ -43,7 +43,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let services: insomnia_ui::bridge::SharedServices = container.clone();
     let session = insomnia_ui::StartupSession::load(&services);
-    let initial = rt.block_on(container.startup(session.preferred_workspace()))?;
+    let initial =
+        rt.block_on(container.resume(session.preferred_workspace(), session.open_requests()))?;
 
     let _guard = rt.enter();
     let platform = current_platform(false);

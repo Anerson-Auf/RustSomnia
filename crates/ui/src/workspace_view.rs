@@ -7,6 +7,7 @@ mod duration;
 mod editor;
 mod edits;
 use insomnia_application::ports::WorkspaceEdit;
+mod details;
 mod execution;
 mod inspector;
 mod language;
@@ -288,6 +289,23 @@ impl InsomniaAppView {
             self.repeat = None;
         }
         if self.tab(id).is_none() {
+            if self.ws().unloaded.contains(&id) {
+                let active = self.active;
+                return self.fetch_details(
+                    vec![id],
+                    move |v, w, cx| {
+                        if v.active == active
+                            && v.panel.is_none()
+                            && !v.runner_visible()
+                            && v.browser.is_none()
+                        {
+                            v.select(id, w, cx);
+                        }
+                    },
+                    w,
+                    cx,
+                );
+            }
             let Some((folder, r)) = locate(&self.ws().collections, id) else {
                 return;
             };
