@@ -16,12 +16,12 @@ pub(super) fn btn(
     let label = label.into();
     let tip = tr(tip);
     let icon = match label.as_ref() {
-        "×" => Some(Icon::X),
+        "×" => Some(Icon::Close),
         "+" => Some(Icon::Plus),
         "···" => Some(Icon::Ellipsis),
         "★" => Some(Icon::Star),
         "☰" => Some(Icon::PanelLeft),
-        "↗" => Some(Icon::ArrowUpRight),
+        "↗" => Some(Icon::ExternalLink),
         "⤢" => Some(Icon::Maximize),
         _ => None,
     };
