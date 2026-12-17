@@ -108,6 +108,77 @@ fn postman_scripts_require_consent_and_remain_visible_in_junit() {
 }
 
 #[test]
+fn actions_require_opt_in_and_only_publish_successful_responses() {
+    let dir = tempfile::tempdir().unwrap();
+    fixture(
+        &dir,
+        r#"{"request":{"method":"GET","url":"{{base_url}}/job/{{hook_key}}"}},{"request":{"method":"GET","url":"{{base_url}}/poll/{{hook_trace}}"}}"#,
+    );
+    std::fs::write(dir.path().join("checks.json"),r#"[{"rules":{"actions":{"before":{"hook_key":"uuid"},"after":{"hook_trace":"request_id"}}}},{}]"#).unwrap();
+    let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", socket.local_addr().unwrap());
+    socket.set_nonblocking(true).unwrap();
+    let denied = run(&dir, &origin, &["--checks", "checks.json"]);
+    assert_eq!(denied.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("--allow-actions"));
+    assert_eq!(
+        socket.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    let server = std::thread::spawn(move || {
+        for i in 0..2 {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            let mut s = loop {
+                if let Ok((s, _)) = socket.accept() {
+                    break s;
+                }
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(5))
+            };
+            s.set_nonblocking(false).unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut line = String::new();
+            while !line.ends_with("\r\n\r\n") {
+                let mut byte = [0];
+                s.read_exact(&mut byte).unwrap();
+                line.push(byte[0] as char);
+                assert!(line.len() < 8192)
+            }
+            if i == 0 {
+                let key = line
+                    .strip_prefix("GET /job/")
+                    .unwrap()
+                    .split(' ')
+                    .next()
+                    .unwrap();
+                assert_eq!(key.len(), 36);
+            } else {
+                assert!(line.starts_with("GET /poll/mock-private "));
+            }
+            s.write_all(b"HTTP/1.1 200 OK\r\nX-Request-ID: mock-private\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+        }
+    });
+    let ok = run(
+        &dir,
+        &origin,
+        &[
+            "--allow-actions",
+            "--checks",
+            "checks.json",
+            "--junit",
+            "result.xml",
+        ],
+    );
+    assert!(ok.status.success(), "{ok:?}");
+    server.join().unwrap();
+    assert!(
+        !std::fs::read_to_string(dir.path().join("result.xml"))
+            .unwrap()
+            .contains("mock-private")
+    );
+}
+
+#[test]
 fn actual_http_success_failure_and_redacted_junit() {
     let dir = tempfile::tempdir().unwrap();
     fixture(

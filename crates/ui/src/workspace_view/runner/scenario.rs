@@ -1,6 +1,7 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+pub(super) mod actions;
 mod rules;
 pub(super) use rules::Rules;
 
@@ -28,12 +29,13 @@ impl Step {
         std::iter::once(self.capture.as_str())
             .filter(|s| !s.is_empty())
             .chain(self.rules.captures.keys().map(String::as_str))
+            .chain(self.rules.actions.outputs())
     }
     pub(super) fn chained(&self) -> bool {
         self.outputs().next().is_some()
     }
     pub(super) fn capture_bytes(&self, preview: usize) -> usize {
-        if self.pointer.is_empty() && self.rules.empty() {
+        if self.pointer.is_empty() && self.rules.no_json() {
             preview
         } else {
             preview.max(self.json_limit())
@@ -79,6 +81,12 @@ impl Step {
         }
         if self.max_ms == Some(0) {
             return Err("Use a positive time limit");
+        }
+        self.rules.actions.validate()?;
+        if self.capture.starts_with("hook_")
+            || self.rules.captures.keys().any(|k| k.starts_with("hook_"))
+        {
+            return Err("Reserve hook_ for step actions");
         }
         if !self.rules.empty() {
             self.rules.validate()?;
@@ -145,8 +153,9 @@ impl Step {
         {
             return Err("Header missing");
         }
-        if self.pointer.is_empty() && self.rules.empty() {
-            return Ok(Vec::new());
+        let mut values = self.rules.actions.collect(response)?;
+        if self.pointer.is_empty() && self.rules.no_json() {
+            return Ok(values);
         }
         if response.body_size > self.json_limit() as u64 {
             return Err("JSON check blocked by body limit");
@@ -156,7 +165,7 @@ impl Step {
         }
         let json =
             serde_json::from_slice::<Value>(&response.body).map_err(|_| "Invalid JSON body")?;
-        let mut values = self.rules.evaluate(&json, response.status)?;
+        values.extend(self.rules.evaluate(&json, response.status)?);
         if self.pointer.is_empty() {
             return Ok(values);
         }

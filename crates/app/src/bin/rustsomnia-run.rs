@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-const USAGE: &str = "rustsomnia-run COLLECTION.json --origin URL [--env-file FILE] [--checks FILE] [--junit FILE] [--status 2xx] [--content-type MIME] [--timeout SECONDS] [--concurrency N] [--allow-writes] [--skip-postman-scripts]";
+const USAGE: &str = "rustsomnia-run COLLECTION.json --origin URL [--env-file FILE] [--checks FILE] [--junit FILE] [--status 2xx] [--content-type MIME] [--timeout SECONDS] [--concurrency N] [--allow-writes] [--allow-actions] [--skip-postman-scripts]";
 
 fn read(path: &str, max: u64) -> Result<Vec<u8>, &'static str> {
     let mut bytes = Vec::new();
@@ -37,6 +37,7 @@ async fn run() -> Result<bool, &'static str> {
         concurrency: 1,
         allow_writes: false,
         skip_postman_scripts: false,
+        allow_actions: false,
         variables: Default::default(),
         rules: None,
     };
@@ -45,6 +46,10 @@ async fn run() -> Result<bool, &'static str> {
     while let Some(arg) = args.next() {
         if !seen.insert(arg.clone()) {
             return Err(USAGE);
+        }
+        if arg == "--allow-actions" {
+            options.allow_actions = true;
+            continue;
         }
         if arg == "--allow-writes" {
             options.allow_writes = true;

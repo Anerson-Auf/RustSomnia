@@ -30,3 +30,15 @@ In the step editor, paste the following object into JSON rules. For the CLI, put
 ```
 
 All checks must pass before any output is published. A rule set accepts one offline JSON Schema, up to 32 inclusive numeric ranges and 16 named captures, within 64 KiB. Numeric comparisons use floating point and reject values beyond the safe integer range. Keep concurrency at 1 for outputs. A failed rule stops the chain. For privacy, Copy checks accepts structural schemas and rejects keywords such as `const` or `examples` that could carry literal data.
+
+## Temporary actions
+
+For a fresh request key and the server's tracking ID, add this property to the JSON rules object.
+
+```json
+{"actions":{"before":{"hook_key":"uuid"},"after":{"hook_trace":"request_id"}}}
+```
+
+Use `{{hook_key}}` in the current request and `{{hook_trace}}` in a later step. Before supports `uuid` and `unix_seconds`. After supports `status`, `request_id` (X-Request-ID) and `e_tag` (ETag) from successful 2xx responses. Use at most 12 action names prefixed with `hook_` per step. Keep them out of host names and header names.
+
+Review both the actions and their destinations. The desktop asks for confirmation on every run. The CLI blocks actions until you pass `--allow-actions`. This feature cannot execute imported scripts or call external programs.
