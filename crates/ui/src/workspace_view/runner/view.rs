@@ -408,9 +408,12 @@ impl Report {
                             .h(px(32.))
                             .rounded_md()
                             .when(select, |s| s.bg(t.bg_selected))
-                            .when_some(rec.issue, |line, issue| {
-                                line.child(div().text_xs().text_color(t.danger).child(tr(issue)))
-                            })
+                            .when_some(
+                                report.plan.targets[rec.target].step.failure_detail(rec, tr),
+                                |line, issue| {
+                                    line.child(div().text_xs().text_color(t.danger).child(issue))
+                                },
+                            )
                             .child(
                                 btn(("inspect", i), format!("#{}", rec.number), "View response")
                                     .selected(select)

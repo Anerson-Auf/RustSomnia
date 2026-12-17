@@ -59,6 +59,11 @@ pub(super) fn tr(text: &str) -> &str {
         }
         "Use a variable like {{order_id}}" => "Укажите переменную в формате {{order_id}}",
         "Step rule is too long" => "Слишком длинное правило",
+        "Expected" => "Ожидалось",
+        "received" => "получено",
+        "Time limit" => "Лимит времени",
+        "elapsed" => "прошло",
+        "values hidden" => "значения скрыты",
         "Step status mismatch" => "Неожиданный статус шага",
         "Step too slow" => "Шаг превысил лимит времени",
         "A step failed. Remaining requests were skipped." => {

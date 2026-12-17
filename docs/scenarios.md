@@ -5,7 +5,9 @@ Save a POST request to create an order and a GET request to read `{{base_url}}/o
 1. Open Runner with `Ctrl+Shift+R`, select both requests and put POST first. Set concurrency to 1.
 2. On POST, select Checks. Enter status `201`, JSON pointer `/id` and Pass as `order_id`. Apply the rule. If you already have a response open, the Check button in its JSON tree opens the step with the pointer filled in.
 3. On GET, set status `200`, pointer `/id` and Equals `{{order_id}}`. Leave Equals empty to check only that the field exists. The optional time limit covers the full request. Header names are case insensitive.
-4. Save the scenario, review the selected requests and run it. The confirmation counts requests that may write data. Results show the failed condition without printing the compared values. Response previews can still contain sensitive data.
+4. Save the scenario, review the selected requests and run it. The confirmation counts requests that may write data. If a step misses its status or time limit, the result shows the expected and measured numbers. JSON comparisons hide both values. Response previews can still contain sensitive data.
+
+The JSON report includes `expected_status` and `max_ms` when configured. A failed step check adds `step_failure` with the reason. Header names, JSON pointers and compared values stay out of the report. CSV keeps its original six columns.
 
 Step checks apply alongside the common status and media type checks. A partial response cannot pass a JSON check. Only successful 2xx responses can supply a nonempty string, number or boolean. Values are substituted literally. Use them only in trusted templates.
 
