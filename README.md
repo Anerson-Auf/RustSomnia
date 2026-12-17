@@ -50,15 +50,18 @@ The importer skips URLs with embedded credentials and discards query values, fra
 
 ## Windows startup
 
-The screenshot and measurements are from [RustSomnia 0.1.0](https://github.com/Anerson-Auf/RustSomnia/commit/4dc9626ac77c627b016b598647457cc65bdd5862). The table shows five launches of the release build on Windows 11 with an empty workspace, after one warm-up.
+On one Windows 11 machine, the median time to a visible main window was 179 ms for RustSomnia and 1,439 ms for Insomnia. Each client had one warm-up and five measured launches with fresh profiles.
 
-| Measurement | Median of 5 | Range |
+| Metric | RustSomnia 0.2.5 | Insomnia 13.5.0 |
 | --- | ---: | ---: |
-| Main window detected | 207.3 ms | 205.3 to 220.3 ms |
-| Window detected and input idle | 209.8 ms | 207.7 to 223.2 ms |
-| Working set after 5 s | 67.34 MiB | 67.27 to 67.41 MiB |
+| Window detected | 178.8 ms | 1,439.1 ms |
+| Working set after 5 s | 72.71 MiB | 1,039.04 MiB |
+| Private bytes after 5 s | 133.50 MiB | 881.84 MiB |
+| Processes | 1 | 7 |
 
-[Reproduce the measurements](docs/windows-startup.md) or [inspect the samples](docs/startup.csv).
+The clients open on different screens. Window detection can precede readiness for input. Memory totals include child processes, so shared pages can appear more than once in the working set.
+
+[Read the method and ranges](docs/windows-clients.md) or [inspect the samples](docs/windows-clients.csv). The [earlier startup measurements](docs/windows-startup.md) and screenshot used RustSomnia 0.1.0.
 
 ## Contributing
 
