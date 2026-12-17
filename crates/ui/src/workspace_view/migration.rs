@@ -309,6 +309,22 @@ impl InsomniaAppView {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn imports_nested_requests_skips_files() {
+        let data=br#"{"__export_format":4,"resources":[
+            {"_type":"workspace","_id":"w","name":"API"},
+            {"_type":"request","parentId":"g","method":"GET","name":"List","url":"{{ _.host }}/items"},
+            {"_type":"request_group","_id":"g","name":"Group","parentId":"w"},
+            {"_type":"request","parentId":"g","method":"POST","url":"https://example.com","body":{"fileName":"private"}}
+        ]}"#;
+        let result = super::parse(data).unwrap();
+        assert_eq!((result.requests, result.skipped), (1, 1));
+        assert_eq!(
+            result.workspace.collections[0].requests[0].url,
+            "{{host }}/items"
+        );
+    }
+
+    #[test]
     fn imports_yaml_with_anchors_and_literal_urls() {
         let data = br#"__export_format: 4
 workspace: &root ws_1
@@ -326,22 +342,6 @@ resources:
         assert_eq!(
             result.workspace.collections[0].requests[0].url,
             "https://example.com/items?sort=001"
-        );
-    }
-
-    #[test]
-    fn imports_nested_requests_skips_files() {
-        let data=br#"{"__export_format":4,"resources":[
-            {"_type":"workspace","_id":"w","name":"API"},
-            {"_type":"request","parentId":"g","method":"GET","name":"List","url":"{{ _.host }}/items"},
-            {"_type":"request_group","_id":"g","name":"Group","parentId":"w"},
-            {"_type":"request","parentId":"g","method":"POST","url":"https://example.com","body":{"fileName":"private"}}
-        ]}"#;
-        let result = super::parse(data).unwrap();
-        assert_eq!((result.requests, result.skipped), (1, 1));
-        assert_eq!(
-            result.workspace.collections[0].requests[0].url,
-            "{{host }}/items"
         );
     }
 }

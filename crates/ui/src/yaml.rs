@@ -36,6 +36,8 @@ mod tests {
         let deep = format!("{}1{}", "[".repeat(90), "]".repeat(90));
         assert!(parse(deep.as_bytes()).is_err());
         assert!(parse(b"items: &a [*a]").is_err());
+        let aliases = format!("root: &a text\nitems: [{}]", "*a,".repeat(200));
+        assert!(parse(aliases.as_bytes()).is_err());
     }
 
     #[test]
