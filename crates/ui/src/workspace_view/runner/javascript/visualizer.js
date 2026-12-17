@@ -17,6 +17,33 @@
     const AsyncFunction = (async () => {}).constructor;
     const window = document.defaultView;
     window.pm = pm;
+    const fire = (node,type) => node.dispatchEvent(new window.Event(type,{bubbles:true,cancelable:true}));
+    const defaults = new WeakMap();
+    function initialize(node) {
+        if (defaults.has(node)) return;
+        if (node.localName === "select" && !node.multiple && node.options.length &&
+            !Array.from(node.options).some(o=>o.selected)) node.options[0].selected = true;
+        if (node.checked === undefined) node.checked = node.hasAttribute("checked");
+        defaults.set(node, {
+            value:node.value, checked:node.checked,
+            selected:node.localName === "select" && Array.from(node.options).find(o=>o.selected)
+        });
+    }
+    function reset(form) {
+        if (!fire(form,"reset")) return;
+        for (const field of form.querySelectorAll("input, textarea, select")) {
+            const original = defaults.get(field);
+            if (!original) continue;
+            if (field.localName === "select") {
+                if (original.selected) original.selected.selected = true;
+            } else {
+                field.value = original.value;
+                field.checked = original.checked;
+            }
+        }
+    }
+    for (const field of document.querySelectorAll("input, textarea, select")) initialize(field);
+    for (const form of document.querySelectorAll("form")) form.reset = () => reset(form);
     for (const script of scripts) {
         if (script.hasAttribute("src") || !["", "text/javascript", "application/javascript"].includes(script.type || "")) continue;
         await new AsyncFunction("pm", "document", "window", script.textContent).call(window, pm, document, window);
@@ -52,7 +79,7 @@
             const label = node.getAttribute("aria-label") || node.getAttribute("placeholder") ||
                 (type === "button" && (node.textContent || node.value)) ||
                 node.closest("label")?.textContent || node.name || node.id || type;
-            if (node.checked === undefined) node.checked = node.hasAttribute("checked");
+            initialize(node);
             const options = type === "select" ? Array.from(node.options, o => o.textContent) : [];
             if (options.length > 64) throw Error();
             const selected = type === "select" ? Math.max(0, Array.from(node.options).findIndex(o=>o.selected)) : 0;
@@ -66,7 +93,6 @@
         }
         return JSON.stringify({html:body.innerHTML, controls});
     }
-    const fire = (node,type) => node.dispatchEvent(new window.Event(type,{bubbles:true,cancelable:true}));
     return async raw => {
         if (!raw) return frame();
         const {id,value} = JSON.parse(raw);
@@ -76,21 +102,32 @@
         if (type === "button") {
             if (fire(node,"click")) {
                 const form = node.closest("form");
-                if (form && node.type === "reset") fire(form,"reset");
+                if (form && node.type === "reset") reset(form);
                 if (form && (node.type === "submit" || (node.localName === "button" && !node.hasAttribute("type")))) fire(form, "submit");
                 if (node.localName === "summary" && node.parentElement) node.parentElement.toggleAttribute("open");
             }
         } else {
             if (type === "checkbox" || type === "radio") {
+                const before = new Map([[node,node.checked]]);
                 if (type === "radio") {
-                    for (const other of visible.values()) if (other.name === node.name && kind(other) === "radio") other.checked = false;
+                    if (node.name) {
+                        for (const other of document.querySelectorAll('input[type="radio"]')) {
+                            if (other.name !== node.name || other.closest("form") !== node.closest("form")) continue;
+                            before.set(other,other.checked);
+                            other.checked = false;
+                        }
+                    }
                     node.checked = true;
                 } else node.checked = !node.checked;
-                fire(node,"click");
+                if (!fire(node,"click")) {
+                    for (const [field,checked] of before) field.checked = checked;
+                    return frame();
+                }
+                if (before.get(node) === node.checked) return frame();
             } else if (type === "select") {
                 const option = node.options[Number(value)];
                 if (!option || option.disabled) return frame();
-                for (const item of node.options) item.selected = (item === option);
+                option.selected = true;
             } else node.value = value;
             fire(node,"input");
             fire(node,"change");
