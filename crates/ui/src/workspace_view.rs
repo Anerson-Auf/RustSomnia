@@ -110,6 +110,7 @@ pub struct InsomniaAppView {
     expanded: HashSet<Uuid>,
     root: FocusHandle,
     panel: Option<Panel>,
+    request_search: std::cell::RefCell<panels::SearchIndex>,
     login_pending: bool,
     notice_id: u64,
     message: Option<(String, bool)>,
@@ -174,6 +175,7 @@ impl InsomniaAppView {
             expanded,
             root,
             panel: None,
+            request_search: Default::default(),
             login_pending: false,
             notice_id: 0,
             message: None,
@@ -418,6 +420,7 @@ impl InsomniaAppView {
                 v.writing = false;
                 match result {
                     Ok(value) => {
+                        *v.request_search.get_mut() = Default::default();
                         v.note("Saved", false, cx);
                         after(v, value, w, cx);
                     }
