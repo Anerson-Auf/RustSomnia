@@ -12,12 +12,20 @@ fn run(dir: &tempfile::TempDir, origin: &str, extra: &[&str]) -> Output {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000);
     }
-    command
-        .current_dir(dir.path())
-        .args(["collection.json", "--origin", origin, "--timeout", "3"])
-        .args(extra)
-        .output()
-        .unwrap()
+    if !extra.contains(&"--scenario") {
+        command.current_dir(dir.path()).args([
+            "collection.json",
+            "--origin",
+            origin,
+            "--timeout",
+            "3",
+        ]);
+    } else {
+        command
+            .current_dir(dir.path())
+            .args(["collection.json", "--origin", origin]);
+    }
+    command.args(extra).output().unwrap()
 }
 
 fn fixture(dir: &tempfile::TempDir, items: &str) {
@@ -176,6 +184,90 @@ fn actions_require_opt_in_and_only_publish_successful_responses() {
             .unwrap()
             .contains("mock-private")
     );
+}
+
+#[test]
+fn portable_scenario_uses_paths_in_file_order_for_every_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let a =
+        r#"{"name":"first","request":{"method":"GET","url":"{{base_url}}/one/{{row.region}}"}}"#;
+    let b =
+        r#"{"name":"second","request":{"method":"GET","url":"{{base_url}}/two/{{row.region}}"}}"#;
+    let path = dir.path().join("scenario.json");
+    std::fs::write(
+        &path,
+        r#"{
+      "name":"regional","timeout_seconds":3,
+      "steps":[
+        {"request":{"path":["private","second"],"method":"GET"},"checks":{"status":201}},
+        {"request":{"path":["private","first"],"method":"GET"},"checks":{"status":200}}
+      ],
+      "data":{"columns":["region"],"rows":[["a"],["b"]]}
+    }"#,
+    )
+    .unwrap();
+    let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", socket.local_addr().unwrap());
+    socket.set_nonblocking(true).unwrap();
+    let args = ["--scenario", "scenario.json", "--junit", "result.xml"];
+    for invalid in [a.to_owned(), format!("{a},{b},{b}")] {
+        fixture(&dir, &invalid);
+        let result = run(&dir, &origin, &args);
+        assert_eq!(result.status.code(), Some(2), "{result:?}");
+        assert_eq!(
+            socket.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        )
+    }
+    let server = std::thread::spawn(move || {
+        for expected in ["/two/a", "/one/a", "/two/b", "/one/b"]
+            .into_iter()
+            .cycle()
+            .take(8)
+        {
+            let start = std::time::Instant::now();
+            let mut s = loop {
+                if let Ok((s, _)) = socket.accept() {
+                    break s;
+                }
+                assert!(start.elapsed() < Duration::from_secs(5));
+                std::thread::sleep(Duration::from_millis(5))
+            };
+            s.set_nonblocking(false).unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                s.read_exact(&mut byte).unwrap();
+                request.push(byte[0]);
+                assert!(request.len() < 8192)
+            }
+            assert!(request.starts_with(format!("GET {expected} ").as_bytes()));
+            let status = if expected.starts_with("/two") {
+                201
+            } else {
+                200
+            };
+            write!(
+                s,
+                "HTTP/1.1 {status} OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            )
+            .unwrap();
+        }
+    });
+    for (i, items) in [format!("{a},{b}"), format!("{b},{a}")]
+        .into_iter()
+        .enumerate()
+    {
+        let file = format!("case-{i}.xml");
+        let args = ["--scenario", "scenario.json", "--junit", &file];
+        fixture(&dir, &items);
+        let out = run(&dir, &origin, &args);
+        assert!(out.status.success(), "{out:?}");
+        let xml = std::fs::read_to_string(dir.path().join(file)).unwrap();
+        assert!(xml.contains("tests=\"4\""));
+    }
+    server.join().unwrap()
 }
 
 #[test]

@@ -36,7 +36,17 @@ impl Picker {
             .map(Arc::new)
             .map(Some)
     }
-    fn with(table: Table, w: &mut Window, cx: &mut Cx) -> Self {
+    pub(super) fn snapshot(&self, cx: &App) -> Option<Table> {
+        self.data.as_ref().map(|table| Table {
+            columns: self
+                .names
+                .iter()
+                .map(|f| read(f, cx).trim().to_owned())
+                .collect(),
+            rows: table.rows.clone(),
+        })
+    }
+    pub(super) fn with(table: Table, w: &mut Window, cx: &mut Cx) -> Self {
         let names = table
             .columns
             .iter()

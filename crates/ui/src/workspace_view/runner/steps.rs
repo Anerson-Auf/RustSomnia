@@ -158,7 +158,12 @@ impl Runner {
         }
     }
 
-    fn restore(&mut self, p: &Scenario, w: &mut Window, cx: &mut Cx) -> Result<(), &'static str> {
+    pub(super) fn restore(
+        &mut self,
+        p: &Scenario,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) -> Result<(), &'static str> {
         let positions = positions(&self.entries, p)?;
         self.entries
             .sort_by_key(|e| positions.get(&e.id).copied().unwrap_or(usize::MAX));
@@ -191,7 +196,7 @@ fn positions(entries: &[Entry], p: &Scenario) -> Result<HashMap<Uuid, usize>, &'
     Ok(positions)
 }
 
-fn scenario_name(s: &str) -> Result<&str, &'static str> {
+pub(super) fn scenario_name(s: &str) -> Result<&str, &'static str> {
     let s = s.trim();
     if s.chars().count() > 80 || s.chars().any(char::is_control) {
         return Err("Use a scenario name of up to 80 characters");
@@ -437,7 +442,7 @@ impl InsomniaAppView {
         true
     }
 }
-fn portable(selected: &[&Step]) -> Result<String, &'static str> {
+pub(super) fn portable(selected: &[&Step]) -> Result<String, &'static str> {
     for s in selected {
         s.validate()?;
         if !s.rules.portable() {
