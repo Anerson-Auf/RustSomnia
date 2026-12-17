@@ -1216,6 +1216,7 @@ impl InsomniaAppView {
                     .child("Defaults apply to /paths and URLs under this base. Keep credentials in the fields below.");
             }
             if matches!(p.form, Some(Form::Environment(_) | Form::Defaults(_))) {
+                let defaults = matches!(p.form, Some(Form::Defaults(_)));
                 let mut rows = column()
                     .gap_1()
                     .id("variables")
@@ -1234,7 +1235,11 @@ impl InsomniaAppView {
                                 btn(
                                     ("env-enabled", i),
                                     if pair.enabled { "On" } else { "Off" },
-                                    "Enable variable",
+                                    if defaults {
+                                        "Include in request"
+                                    } else {
+                                        "Enable variable"
+                                    },
                                 )
                                 .selected(pair.enabled)
                                 .on_click(cx.listener(
@@ -1248,8 +1253,44 @@ impl InsomniaAppView {
                                     },
                                 )),
                             )
-                            .child(input(&pair.key, "Variable name"))
-                            .child(input(&pair.value, "Variable value"))
+                            .child(
+                                btn(
+                                    ("del-var", i),
+                                    tr("Remove"),
+                                    if defaults {
+                                        "Remove header"
+                                    } else {
+                                        "Remove variable"
+                                    },
+                                )
+                                .on_click(cx.listener(
+                                    move |v, _, w, cx| {
+                                        if let Some(p) = &mut v.panel
+                                            && i < p.rows.len()
+                                        {
+                                            p.rows.remove(i);
+                                            w.focus(&v.root, cx);
+                                            cx.notify()
+                                        }
+                                    },
+                                )),
+                            )
+                            .child(input(
+                                &pair.key,
+                                if defaults {
+                                    "Header name"
+                                } else {
+                                    "Variable name"
+                                },
+                            ))
+                            .child(input(
+                                &pair.value,
+                                if defaults {
+                                    "Header value"
+                                } else {
+                                    "Variable value"
+                                },
+                            ))
                             .child(
                                 btn(
                                     ("secret", i),
@@ -1269,17 +1310,7 @@ impl InsomniaAppView {
                                         }
                                     },
                                 )),
-                            )
-                            .child(btn(("del-var", i), "×", "Remove variable").on_click(
-                                cx.listener(move |v, _, _, cx| {
-                                    if let Some(p) = &mut v.panel
-                                        && i < p.rows.len()
-                                    {
-                                        p.rows.remove(i);
-                                        cx.notify()
-                                    }
-                                }),
-                            )),
+                            ),
                     );
                 }
                 card = card.child(rows).child(

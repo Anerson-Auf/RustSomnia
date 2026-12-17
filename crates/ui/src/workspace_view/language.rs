@@ -5,6 +5,11 @@ pub(super) fn tr(text: &str) -> &str {
         return text;
     }
     match text {
+        "Remove" => "Удалить",
+        "Remove header" => "Удалить заголовок",
+        "Remove row" => "Удалить строку",
+        "Remove variable" => "Удалить переменную",
+        "Include in request" => "Включить в запрос",
         "OAuth 2.0 · Sign in or disconnect" => "OAuth 2.0 · Войти или отключить",
         "Proxy and TLS certificates…" => "Прокси и сертификаты TLS…",
         "Preview resolved URL" => "Проверить итоговый URL",

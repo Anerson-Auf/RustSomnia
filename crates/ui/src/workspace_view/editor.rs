@@ -43,6 +43,26 @@ impl InsomniaAppView {
                             }
                         })),
                     )
+                    .child(
+                        btn(
+                            ("remove", i),
+                            tr("Remove"),
+                            if t.section == Section::Headers {
+                                "Remove header"
+                            } else {
+                                "Remove row"
+                            },
+                        )
+                        .on_click(cx.listener(move |v, _, w, cx| {
+                            if let Some(t) = v.tab(id)
+                                && i < t.rows().len()
+                            {
+                                t.rows().remove(i);
+                                w.focus(&v.root, cx);
+                                v.changed(id, cx)
+                            }
+                        })),
+                    )
                     .child(input(&p.key, "Key"))
                     .when(files, |el| {
                         el.child(
@@ -61,17 +81,7 @@ impl InsomniaAppView {
                             )),
                         )
                     })
-                    .child(input(&p.value, if p.file { "File path" } else { "Value" }))
-                    .child(btn(("remove", i), "×", "Remove row").on_click(cx.listener(
-                        move |v, _, _, cx| {
-                            if let Some(t) = v.tab(id)
-                                && i < t.rows().len()
-                            {
-                                t.rows().remove(i);
-                                v.changed(id, cx)
-                            }
-                        },
-                    ))),
+                    .child(input(&p.value, if p.file { "File path" } else { "Value" })),
             );
         }
         column().flex_1().gap_2().child(toolbar).child(list)
