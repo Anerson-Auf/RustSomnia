@@ -1,4 +1,6 @@
+mod merge;
 mod repo;
+pub use sync::Conflict;
 mod sync;
 #[cfg(test)]
 mod tests;

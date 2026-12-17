@@ -188,6 +188,12 @@ impl Repo {
                 .await
                 .map_err(|_| "Remote history changed. Sync paused")?;
         }
+        self.snapshot(head).await
+    }
+
+    pub(crate) async fn snapshot(&self, revision: &str) -> Result<(String, Vec<u8>)> {
+        let hash = oid(revision.as_bytes())?;
+        let head = hash.as_str();
         let tree = self.run(&["ls-tree", "-z", head], &[]).await?;
         let row = std::str::from_utf8(&tree).map_err(|_| FOREIGN)?;
         let blob = row

@@ -131,6 +131,88 @@ async fn two_replicas_sync_reject_stale_writes_and_resolve_conflicts() {
     assert!(third == mark);
 }
 
+#[tokio::test]
+async fn separate_changes_reach_both_clients_from_the_authenticated_common_parent() {
+    let dir = remote();
+    let config = Config::new(dir.path().to_str().unwrap(), "team", &generate().unwrap()).unwrap();
+    let a = client(&config).await;
+    let b = client(&config).await;
+    let mut local = sample("https://example.test/one");
+    local[0].requests.push(
+        sample("https://example.test/two")
+            .remove(0)
+            .requests
+            .remove(0),
+    );
+    let Outcome::Pushed(first) = exchange(&a, &config, local.clone(), None, None)
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    let mut remote = local.clone();
+    remote[0].requests[0].name = "New label".into();
+    local[0].requests[1].url.push_str("/edit");
+    let Outcome::Pushed(second) = exchange(&a, &config, remote.clone(), Some(first.clone()), None)
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    let mut invalid = first.clone();
+    invalid.digest = "invalid".into();
+    assert!(
+        exchange(&b, &config, local.clone(), Some(invalid), None)
+            .await
+            .is_err()
+    );
+    let Outcome::Incoming { groups, mark, .. } = exchange(&b, &config, local, Some(first), None)
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(groups[0].requests[0].name, "New label");
+    assert!(groups[0].requests[1].url.ends_with("/edit"));
+    let Outcome::Incoming {
+        groups: reloaded,
+        mark: confirmed,
+        ..
+    } = exchange(&a, &config, remote, Some(second), None)
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert!(mark == confirmed);
+    assert_eq!(encode(&groups).unwrap(), encode(&reloaded).unwrap());
+}
+
+#[test]
+fn same_name_distinct_ids_field_conflicts_and_unsafe_combinations() {
+    use crate::merge::combine;
+    let base = sample("https://example.test");
+    let mut a = base.clone();
+    let mut b = base.clone();
+    a[0].requests[0].name = "First".into();
+    b[0].requests[0].body = Some(Body::Raw("private".into()));
+    assert_eq!(combine(&base, &a, &b).unwrap()[0].requests[0].name, "First");
+    a[0].requests[0].url = "https://other.example.test".into();
+    assert_eq!(combine(&base, &a, &b).unwrap_err().field, "destination");
+    a[0].requests.clear();
+    assert_eq!(combine(&base, &a, &b).unwrap_err().field, "delete/edit");
+    let mut a = base.clone();
+    let mut b = base.clone();
+    for tree in [&mut a, &mut b] {
+        tree[0]
+            .requests
+            .push(sample("https://example.test").remove(0).requests.remove(0));
+    }
+    let merged = combine(&base, &a, &b).unwrap();
+    assert_eq!(merged[0].requests.len(), 3);
+    assert_ne!(merged[0].requests[1].id, merged[0].requests[2].id);
+}
+
 #[test]
 fn rejects_commands_files_wrong_branch_and_modified_payload() {
     let dir = remote();
