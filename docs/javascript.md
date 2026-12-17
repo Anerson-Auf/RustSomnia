@@ -1,6 +1,6 @@
 # JavaScript in Runner
 
-In a request's Checks dialog choose Before request JS or After response JS. Set concurrency to 1. Run asks for consent every time, including in a production environment. The prompt shows the server. Review the code and the selected environment first. Scripts can read enabled variables, request data and response values, and can send these values to the selected server through your requests.
+In a request's Checks dialog choose Before request JS or After response JS. Set concurrency to 1. Run asks for consent every time, including in a production environment. The prompt shows the server. Review the code and the selected environment first. Scripts can read enabled variables, request data including configured credentials, and response values, and can send these values to the selected server through your requests.
 
 Importing a file never runs code. Select Import scripts into Runner to keep inline Postman v2 or Insomnia v4/v5 scripts for the chosen requests locally. Without that choice, only the HTTP definitions are imported. Open Runner to inspect or edit each step. Saved scenarios include the source. Exported scenario JSON is plain text. Keep credentials out of code. The Copy checks shortcut is disabled for steps with scripts.
 
@@ -52,6 +52,20 @@ To use `pm.require("npm:my-helper")`, pass `--postman-packages packages.json` wi
 ```json
 {"npm:my-helper":"exports.next = n => n + 1"}
 ```
+
+### GraphQL and request fields
+
+Runner imports Postman GraphQL bodies with their query, variables and operation name. For JSON GraphQL operations use `pm.request.query` and `JSON.parse(pm.request.variables)`. The response exposes `data`, optional `errors`, and `transport.http` with the HTTP status code and headers.
+
+```js
+pm.test("GraphQL result", () => {
+    pm.response.to.have.statusCode(200)
+    pm.response.to.be.ok
+    pm.expect(pm.response.data).to.have.property("item")
+})
+```
+
+The SDK exposes configured Basic, Bearer and API key fields through `pm.request.auth`. Stored templates remain templates. For example, use `pm.variables.replaceIn(pm.request.auth.parameters().get("token"))` to resolve a Bearer value. URL-encoded and text multipart fields are available on `pm.request.body`.
 
 ### Additional HTTP requests
 

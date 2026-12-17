@@ -172,8 +172,8 @@
         dispatch
     }
     const req = {
-        method: request.method, url: request.url, header: request.headers,
-        body: request.body == null ? undefined : {mode:"raw", raw:request.body}
+        method: request.method, url: request.url, header: request.headers, auth:request.auth ?? undefined,
+        body: request.form ?? (request.body == null ? undefined : {mode:"raw", raw:request.body})
     }
     const context = {
         request: req, data, cookies: input.cookies,
@@ -224,9 +224,44 @@
         const message = current ? {data:current.data, timestamp:new Date(current.timestamp)} : undefined
         return {request:{value:request},response:{value:response},message:{value:message}}
     }
+    function graphFields(pm) {
+        const {query, variables} = JSON.parse(pm.request.body.raw)
+        const request = Object.create(pm.request, {
+            query:{value:query}, variables:{value:JSON.stringify(variables ?? {})}
+        })
+        if (!pm.response) return {request:{value:request}}
+        let raw
+        try { raw = pm.response.json() ?? {} } catch { raw = {} }
+        const http = {statusCode:pm.response.code,headers:pm.response.headers}
+        const response = Object.create(pm.response, {
+            data:{value:raw.data},
+            transport:{value:{http}},
+            to:{get() {
+                const wrap = chain => new Proxy(chain, {
+                    get(target,key) {
+                        if (key === "statusCode") return n => pm.expect(http.statusCode).to.equal(n)
+                        if (key === "ok") return pm.expect(raw.errors || []).to.be.empty
+                        const value = Reflect.get(target,key)
+                        return key === "have" || key === "be" ? wrap(value) : value
+                    }
+                })
+                return wrap(pm.response.to)
+            }}
+        })
+        if (raw.errors?.length) response.errors = raw.errors
+        return {request:{value:request},response:{value:response}}
+    }
+    function isGraph() {
+        if (!request.body) return false
+        try {
+            const payload = JSON.parse(request.body)
+            return typeof payload?.query === "string" &&
+                /^\s*(?:#.*\n\s*)*(?:query\b|mutation\b|subscription\b|fragment\b|\{)/.test(payload.query)
+        } catch { return false }
+    }
     const fields = input.grpc
         ? "(" + rpcFields.toString() + ")(pm,JSON.parse(" + JSON.stringify(JSON.stringify(input.grpc)) + "))"
-        : "{}"
+        : isGraph() ? "(" + graphFields.toString() + ")(pm)" : "{}"
     const source = size + `
         await (async (pm) => {
             const insomnia = pm, expect = pm.expect

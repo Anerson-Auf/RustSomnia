@@ -237,6 +237,37 @@ pub(super) struct Run {
     pub state: Option<serde_json::Value>,
     pub visualizer: Option<String>,
 }
+fn request_auth(auth: &Auth) -> serde_json::Value {
+    match auth {
+        Auth::Bearer { token } => json!({"type":"bearer","bearer":[{"key":"token","value":token}]}),
+        Auth::Basic { username, password } => json!({"type":"basic","basic":[
+            {"key":"username","value":username},{"key":"password","value":password}]}),
+        Auth::ApiKey {
+            key,
+            value,
+            location,
+        } => json!({"type":"apikey","apikey":[
+            {"key":"key","value":key},{"key":"value","value":value},
+            {"key":"in","value":if *location==ApiKeyLocation::Query{"query"}else{"header"}}]}),
+    }
+}
+
+fn form_body(body: &Body) -> Option<serde_json::Value> {
+    match body {
+        Body::Form(fields) => Some(
+            json!({"mode":"urlencoded","urlencoded":fields.iter().map(|f|
+            json!({"key":f.name,"value":f.value,"disabled":!f.enabled})).collect::<Vec<_>>()}),
+        ),
+        Body::Multipart(fields) => Some(
+            json!({"mode":"formdata","formdata":fields.iter().filter_map(|f|
+            if let MultipartValue::Text(v)=&f.value {
+                Some(json!({"key":f.name,"value":v,"type":"text","disabled":!f.enabled}))
+            }else{None}).collect::<Vec<_>>()}),
+        ),
+        _ => None,
+    }
+}
+
 impl Run {
     pub(super) async fn phase(
         &mut self,
@@ -312,6 +343,7 @@ impl Run {
             "datasets":plan.profile.datasets,"nested":self.nested, "packages":plan.profile.packages, "origin":fixed, "host":server.host_str(),"cookies":cookies,
             "info":{"requestName":req.name,"requestId":id,"path":path,"iteration":index/steps,"iterationCount":plan.order.len().div_ceil(steps),"eventName":event},
             "request":{"method":method(&req.method),"url":req.url,"body":body,
+                "auth":req.auth.as_ref().map(request_auth),"form":req.body.as_ref().and_then(form_body),
                 "headers":req.headers.entries.iter().filter(|h|h.enabled).map(|h|json!({"key":h.name,"value":h.value})).collect::<Vec<_>>()}});
         let host = self.services.as_ref().map(|services| requests::Host {
             services,

@@ -149,6 +149,24 @@ pub(in crate::workspace_view) fn request(item: &Value, parent_auth: &Value) -> O
     if body["disabled"] != true {
         r.body = match body["mode"].as_str() {
             None => None,
+            Some("graphql") => {
+                let graph = &body["graphql"];
+                let query = graph["query"].as_str()?;
+                let vars = match &graph["variables"] {
+                    Value::Null => serde_json::json!({}),
+                    Value::String(s) if s.trim().is_empty() => serde_json::json!({}),
+                    Value::String(s) => serde_json::from_str(s).ok()?,
+                    v => v.clone(),
+                };
+                if !vars.is_object() || query.trim().is_empty() {
+                    return None;
+                }
+                let mut payload = serde_json::json!({"query":query,"variables":vars});
+                if let Some(name) = graph["operationName"].as_str() {
+                    payload["operationName"] = name.into();
+                }
+                Some(Body::Json(payload.to_string()))
+            }
             Some("raw") => {
                 let raw = text(body, "raw");
                 let json = body["options"]["raw"]["language"] == "json"
