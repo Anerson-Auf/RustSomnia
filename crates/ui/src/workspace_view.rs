@@ -16,6 +16,7 @@ mod panels;
 mod responses;
 mod runner;
 use responses::Response;
+pub use runner::batch;
 mod streams;
 mod tab;
 mod updates;
