@@ -1,7 +1,8 @@
 //! Single-use authenticated HTTP calls with no shared session.
 #[cfg(windows)]
 mod windows;
-use curl::easy::{Auth, Easy2, Handler, List, WriteError};
+use curl::easy::{Easy2, Handler, List, WriteError};
+use http_auth::{DigestClient, PasswordParams, digest::Algorithm};
 use insomnia_application::{contracts::PreparedRequest, request_validation::RequestValidator};
 use insomnia_domain::{Body, SomniaMethod};
 use std::{
@@ -9,7 +10,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use url::Url;
 
@@ -60,8 +61,39 @@ struct Buffer {
     bytes: Vec<u8>,
     cancel: Cancel,
     overflow: bool,
+    challenge: Option<DigestClient>,
+    probe: bool,
+    in_headers: bool,
 }
 impl Handler for Buffer {
+    fn header(&mut self, line: &[u8]) -> bool {
+        if !self.probe {
+            return true;
+        }
+        if line.starts_with(b"HTTP/") {
+            self.challenge = None;
+            self.in_headers = true;
+        } else if line == b"\r\n" || line == b"\n" {
+            self.in_headers = false;
+        } else if self.in_headers
+            && let Ok(line) = std::str::from_utf8(line)
+            && let Some((name, value)) = line.split_once(':')
+            && name.eq_ignore_ascii_case("www-authenticate")
+            && let Ok(challenges) = http_auth::parse_challenges(value.trim())
+        {
+            for challenge in &challenges {
+                if let Ok(candidate) = DigestClient::try_from(challenge)
+                    && self.challenge.as_ref().is_none_or(|old| {
+                        old.algorithm() == Algorithm::Md5 && candidate.algorithm() != Algorithm::Md5
+                    })
+                {
+                    self.challenge = Some(candidate);
+                }
+            }
+        }
+        true
+    }
+
     fn write(&mut self, chunk: &[u8]) -> std::result::Result<usize, WriteError> {
         if self.cancel.stopped() {
             return Ok(0);
@@ -257,41 +289,97 @@ impl Call {
             #[cfg(not(windows))]
             return Err("NTLM requires Windows");
         }
+        let limit = limit.clamp(Duration::from_secs(1), Duration::from_secs(120));
+        let started = Instant::now();
+        let authorization = if scheme == Scheme::Digest {
+            let probe = self.exchange(scheme, &fields, limit, cancel.clone(), None)?;
+            if probe.status != 401 {
+                if matches!(self.method, "HEAD" | "GET") || (300..400).contains(&probe.status) {
+                    return probe.reply();
+                }
+                return Err("HEAD did not request Digest authentication. Request not sent");
+            }
+            let mut challenge = probe.challenge.ok_or("No supported Digest challenge")?;
+            let response = challenge
+                .respond(&PasswordParams {
+                    username: &fields[0],
+                    password: &fields[1],
+                    method: self.method,
+                    uri: &self.url[url::Position::BeforePath..],
+                    body: Some(self.body.as_deref().unwrap_or_default().as_bytes()),
+                })
+                .map_err(|_| "No supported Digest challenge")?;
+            if response.chars().any(char::is_control) {
+                return Err("No supported Digest challenge");
+            }
+            Some(response)
+        } else {
+            None
+        };
+        let remaining = limit.saturating_sub(started.elapsed());
+        if remaining < Duration::from_millis(1) {
+            return Err("Request timed out");
+        }
+        self.exchange(scheme, &fields, remaining, cancel, authorization.as_deref())?
+            .reply()
+    }
+
+    fn exchange(
+        &self,
+        scheme: Scheme,
+        fields: &[String],
+        limit: Duration,
+        cancel: Cancel,
+        digest: Option<&str>,
+    ) -> Result<Exchange> {
+        if cancel.stopped() {
+            return Err("Cancelled");
+        }
+        let probe = scheme == Scheme::Digest && digest.is_none();
+        // A write must run at most once, even when the endpoint accepts anonymous requests.
+        let head_probe = probe && !matches!(self.method, "GET" | "HEAD");
         let mut easy = Easy2::new(Buffer {
             bytes: Vec::new(),
             cancel,
             overflow: false,
+            challenge: None,
+            probe,
+            in_headers: false,
         });
         let mut headers = List::new();
         let config = "Cannot configure authenticated request";
-        for h in &self.headers {
-            headers.append(h).map_err(|_| config)?;
+        if !head_probe {
+            for h in &self.headers {
+                headers.append(h).map_err(|_| config)?;
+            }
         }
         easy.url(self.url.as_str()).map_err(|_| config)?;
         easy.proxy("").map_err(|_| config)?;
         easy.follow_location(false).map_err(|_| config)?;
         easy.progress(true).map_err(|_| config)?;
-        easy.timeout(limit.clamp(Duration::from_secs(1), Duration::from_secs(120)))
-            .map_err(|_| config)?;
+        easy.timeout(limit).map_err(|_| config)?;
         easy.connect_timeout(Duration::from_secs(10))
             .map_err(|_| config)?;
-        if let Some(data) = &self.body {
+        if !head_probe && let Some(data) = &self.body {
             easy.post_fields_copy(data.as_bytes()).map_err(|_| config)?;
         }
-        if self.method == "HEAD" {
+        if self.method == "HEAD" || head_probe {
             easy.nobody(true).map_err(|_| config)?;
         }
-        easy.custom_request(self.method).map_err(|_| config)?;
-        if scheme != Scheme::OAuth1 {
-            easy.username(&fields[0]).map_err(|_| config)?;
-            easy.password(&fields[1]).map_err(|_| config)?;
-        }
+        easy.custom_request(if head_probe { "HEAD" } else { self.method })
+            .map_err(|_| config)?;
         match scheme {
-            Scheme::Digest => easy
-                .http_auth(Auth::new().digest(true))
-                .map_err(|_| config)?,
+            Scheme::Digest => {
+                if let Some(value) = digest {
+                    headers
+                        .append(&format!("Authorization: {value}"))
+                        .map_err(|_| config)?;
+                }
+            }
             Scheme::Ntlm => unreachable!(),
             Scheme::Aws => {
+                easy.username(&fields[0]).map_err(|_| config)?;
+                easy.password(&fields[1]).map_err(|_| config)?;
                 if !fields[2..4].iter().all(|s| {
                     s.len() <= 63 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
                 }) {
@@ -306,7 +394,7 @@ impl Call {
                     .map_err(|_| config)?;
             }
             Scheme::OAuth1 => headers
-                .append(&format!("Authorization: {}", self.oauth(&fields)?))
+                .append(&format!("Authorization: {}", self.oauth(fields)?))
                 .map_err(|_| config)?,
         }
         easy.http_headers(headers).map_err(|_| config)?;
@@ -323,8 +411,27 @@ impl Call {
             return Err("Authenticated request failed");
         }
         let status = easy.response_code().map_err(|_| config)?;
-        let text = String::from_utf8(std::mem::take(&mut easy.get_mut().bytes))
-            .map_err(|_| "Response is not UTF-8")?;
-        Ok(Reply { status, text })
+        let result = easy.get_mut();
+        Ok(Exchange {
+            status,
+            bytes: std::mem::take(&mut result.bytes),
+            challenge: result.challenge.take(),
+        })
+    }
+}
+
+struct Exchange {
+    status: u32,
+    bytes: Vec<u8>,
+    challenge: Option<DigestClient>,
+}
+
+impl Exchange {
+    fn reply(self) -> Result<Reply> {
+        let text = String::from_utf8(self.bytes).map_err(|_| "Response is not UTF-8")?;
+        Ok(Reply {
+            status: self.status,
+            text,
+        })
     }
 }

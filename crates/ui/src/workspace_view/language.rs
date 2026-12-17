@@ -138,6 +138,10 @@ pub(super) fn tr(text: &str) -> &str {
         "Use HTTPS or a loopback IP without URL credentials or fragments" => {
             "Нужен HTTPS или локальный IP. Уберите данные входа и фрагмент из URL"
         }
+        "HEAD did not request Digest authentication. Request not sent" => {
+            "Сервер не запросил Digest для HEAD. Основной запрос не отправлен"
+        }
+        "No supported Digest challenge" => "Сервер не предложил поддерживаемый вариант Digest",
         "Authenticated request failed" => "Не удалось отправить запрос",
         "Windows authentication failed" => "Ошибка авторизации Windows",
         "Remove conflicting authentication or transport headers" => {
