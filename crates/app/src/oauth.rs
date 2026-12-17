@@ -233,7 +233,27 @@ pub async fn login(
     save(db, id, &grant)?;
     Ok(id)
 }
+fn grant_lock(id: Uuid) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    use std::{
+        collections::HashMap,
+        sync::{Arc, LazyLock, Mutex, Weak},
+    };
+    type Gate = tokio::sync::Mutex<()>;
+    static LOCKS: LazyLock<Mutex<HashMap<Uuid, Weak<Gate>>>> = LazyLock::new(Default::default);
+    let mut locks = LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(gate) = locks.get(&id).and_then(Weak::upgrade) {
+        return gate;
+    }
+    locks.retain(|_, gate| gate.strong_count() > 0);
+    let gate = Arc::new(Gate::new(()));
+    locks.insert(id, Arc::downgrade(&gate));
+    gate
+}
+
 pub async fn access(db: &Db, id: Uuid) -> Result<String, String> {
+    // Re-read after the previous waiter has saved a rotated refresh token.
+    let gate = grant_lock(id);
+    let _guard = gate.lock().await;
     let mut grant: Grant = serde_json::from_str(
         &db.read_local(&format!("oauth-v1/{id}"))?
             .ok_or("Sign in first")?,
@@ -256,6 +276,12 @@ pub async fn access(db: &Db, id: Uuid) -> Result<String, String> {
         grant.access = tokens.access_token;
         grant.refresh = tokens.refresh_token.or(grant.refresh);
         grant.expiry = tokens.expires_in.map(|n| now().saturating_add(n));
+        if db
+            .read_local(&format!("oauth-v1/{id}"))?
+            .is_none_or(|s| s.is_empty())
+        {
+            return Err("OAuth disconnected".into());
+        }
         save(db, id, &grant)?;
     }
     Ok(grant.access)
@@ -263,6 +289,44 @@ pub async fn access(db: &Db, id: Uuid) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn concurrent_refreshes_share_a_gate_only_for_the_same_grant() {
+        let id = Uuid::new_v4();
+        let gate = grant_lock(id);
+        let busy = gate.try_lock().unwrap();
+        assert!(grant_lock(id).try_lock().is_err());
+        assert!(grant_lock(Uuid::new_v4()).try_lock().is_ok());
+        drop(busy);
+        assert!(grant_lock(id).try_lock().is_ok());
+    }
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn concurrent_callers_reread_the_updated_grant() {
+        let id = Uuid::new_v4();
+        let db = Db::open_in_memory().unwrap();
+        let mut grant = Grant {
+            client: "example".into(),
+            endpoint: "https://example.test/".into(),
+            access: String::new(),
+            refresh: None,
+            expiry: Some(0),
+        };
+        save(&db, id, &grant).unwrap();
+        let gate = grant_lock(id);
+        let guard = gate.lock().await;
+        let mut waiting = Box::pin(access(&db, id));
+        assert!(
+            timeout(Duration::from_millis(5), &mut waiting)
+                .await
+                .is_err()
+        );
+        grant.access = "updated".into();
+        grant.expiry = Some(now() + 600);
+        save(&db, id, &grant).unwrap();
+        drop(guard);
+        assert_eq!(waiting.await.unwrap(), "updated");
+    }
+
     #[test]
     fn pkce_vector_and_callback() {
         assert_eq!(

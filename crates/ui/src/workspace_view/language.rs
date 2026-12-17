@@ -5,6 +5,17 @@ pub(super) fn tr(text: &str) -> &str {
         return text;
     }
     match text {
+        "Inherit" => "Наследовать",
+        "Request only" => "Только запрос",
+        "Disable auth" => "Без авторизации",
+        "Share OAuth with folder" => "Общий OAuth для папки",
+        "Stop sharing OAuth" => "Отключить общий OAuth",
+        "No explicit request credentials" => "Отдельные данные входа не заданы",
+        "Folder login unavailable" => "Войдите заново для этой папки",
+        "Folder login belongs to another origin" => "Вход для папки привязан к другому адресу",
+        "Request and folder authorization disabled for this environment" => {
+            "Авторизация запроса и папки выключена для этого окружения"
+        }
         "Use an interval of 1 ms to 24 h" => "Задайте интервал от 1 мс до 24 ч",
         "Repeat GET, HEAD or OPTIONS · 30s, 250ms, 1.5s, 2min" => {
             "Повтор GET, HEAD или OPTIONS · 30 с, 250 мс, 1,5 с, 2 мин"

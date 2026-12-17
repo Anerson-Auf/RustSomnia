@@ -26,6 +26,12 @@ Open a file with `Ctrl+Shift+I` or import a specification by URL. All requests s
 
 Use the arrow keys to navigate, `Ctrl+Space` to toggle a row and `Ctrl+Enter` to import. `Esc` cancels. The new workspace keeps the selected requests in their folders and includes the imported environments. Check variables and authentication before sending.
 
+## Share an OAuth login
+
+Sign in on a saved request, open its Auth tab and choose `Share OAuth with folder`. The current environment and nested folders use that login for requests without their own authorization. The closest shared login wins. The server origin stays pinned. Proxies and client certificates stay with their original requests.
+
+Choose `Request only` to skip inherited credentials, or `Disable auth` to skip request authorization, the Authorization header and OAuth in this environment. Cookies, client certificates and custom headers are separate. Use `Stop sharing OAuth` to remove the folder link. Runner uses the same policy.
+
 ## Run a collection
 
 Open Request Runner with `Ctrl+Shift+R` or choose `Run folder` from a folder’s menu. Set concurrency to 1 to run requests in order. Use intervals such as `250 ms`, `1.5 s` or `2 min` to space out starts.

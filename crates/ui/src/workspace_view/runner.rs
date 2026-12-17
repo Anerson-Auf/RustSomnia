@@ -331,8 +331,13 @@ impl InsomniaAppView {
                 return Err("Check selected HTTP request URLs");
             }
             targets.push(Target {
+                options: self.request_profile(
+                    &request,
+                    open.get(&id)
+                        .and_then(|t| t.folder)
+                        .or_else(|| saved.get(&id).map(|p| p.0)),
+                )?,
                 request,
-                options: self.desktop.profiles.get(&self.profile_key(id)).cloned(),
                 delay: entry
                     .delay
                     .as_ref()
