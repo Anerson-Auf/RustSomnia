@@ -1,4 +1,4 @@
-use super::{Value, name_ok};
+use super::{Value, actions::Actions, name_ok};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
@@ -18,6 +18,8 @@ pub(in crate::workspace_view::runner) struct Range {
 pub(in crate::workspace_view::runner) struct Rules {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     numbers: Vec<Range>,
+    #[serde(skip_serializing_if = "Actions::empty")]
+    pub(in crate::workspace_view::runner) actions: Actions,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub(in crate::workspace_view::runner) captures: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -27,7 +29,8 @@ pub(in crate::workspace_view::runner) struct Rules {
 }
 impl PartialEq for Rules {
     fn eq(&self, other: &Self) -> bool {
-        self.numbers == other.numbers
+        self.actions == other.actions
+            && self.numbers == other.numbers
             && self.captures == other.captures
             && self.schema == other.schema
     }
@@ -59,6 +62,9 @@ pub(super) fn capture(v: String, status: u16) -> Result<String, &'static str> {
 }
 impl Rules {
     pub(in crate::workspace_view::runner) fn empty(&self) -> bool {
+        self.no_json() && self.actions.empty()
+    }
+    pub(super) fn no_json(&self) -> bool {
         self.numbers.is_empty() && self.captures.is_empty() && self.schema.is_none()
     }
     pub(in crate::workspace_view::runner) fn portable(&self) -> bool {

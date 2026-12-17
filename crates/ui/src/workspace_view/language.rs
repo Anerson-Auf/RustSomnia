@@ -5,6 +5,9 @@ pub(super) fn tr(text: &str) -> &str {
         return text;
     }
     match text {
+        "Allow step actions for this run?" => "Разрешить действия шагов для этого запуска?",
+        "steps with temporary variable actions" => "шагов с временными переменными",
+        "Action response header missing" => "В ответе нет заголовка для действия",
         "JSON rules (schema, numbers, captures)" => "Правила JSON (schema, numbers, captures)",
         "JSON Schema mismatch" => "Ответ не соответствует JSON Schema",
         "JSON number outside range" => "Число в JSON вне диапазона",

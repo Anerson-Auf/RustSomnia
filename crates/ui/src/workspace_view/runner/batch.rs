@@ -13,6 +13,7 @@ pub struct Options {
     pub timeout_seconds: u64,
     pub concurrency: usize,
     pub allow_writes: bool,
+    pub allow_actions: bool,
     pub variables: HashMap<String, String>,
     pub rules: Option<Vec<u8>>,
 }
@@ -91,6 +92,9 @@ fn prepare(bytes: &[u8], options: Options) -> Result<Plan, &'static str> {
         }
         for (target, step) in requests.iter_mut().zip(steps) {
             step.validate()?;
+            if !step.rules.actions.empty() && !options.allow_actions {
+                return Err("Review step actions and pass --allow-actions");
+            }
             for name in step.outputs() {
                 if name == "base_url" || !captures.insert(name.to_owned()) {
                     return Err("Use unique output names other than base_url");
@@ -107,8 +111,20 @@ fn prepare(bytes: &[u8], options: Options) -> Result<Plan, &'static str> {
     let mut preflight = env.clone();
     let fixed = format!("{}/", origin.origin().ascii_serialization());
     let checks = insomnia_plugin_host::Checks::http(&options.status, &options.media_type)?;
+    let actions = requests.iter().any(|t| !t.step.rules.actions.empty());
     for item in &requests {
         let r = &item.request;
+        if actions {
+            scenario::actions::destination(r)?;
+        }
+        let mut scoped;
+        let bindings = if item.step.rules.actions.before() {
+            scoped = preflight.clone();
+            item.step.rules.actions.prepare(&mut scoped);
+            &scoped
+        } else {
+            &preflight
+        };
         // A later response must not be able to change the server or create a Host override.
         if chained
             && (!(r.url.starts_with("{{base_url}}/") || r.url.starts_with(&fixed))
@@ -120,8 +136,7 @@ fn prepare(bytes: &[u8], options: Options) -> Result<Plan, &'static str> {
         {
             return Err("Use a fixed origin or {{base_url}}/ and static header names for chains");
         }
-        if item.step.reference().is_some()
-            && item.step.expected_variable(Some(&preflight)).is_none()
+        if item.step.reference().is_some() && item.step.expected_variable(Some(bindings)).is_none()
         {
             return Err("Expected value must come from the environment or an earlier step");
         }
@@ -132,7 +147,7 @@ fn prepare(bytes: &[u8], options: Options) -> Result<Plan, &'static str> {
         {
             return Err("Potential write blocked. Review the collection and pass --allow-writes");
         }
-        let req = RequestPreparation::prepare(r, Some(&preflight))
+        let req = RequestPreparation::prepare(r, Some(bindings))
             .map_err(|_| "Missing, disabled or malformed variable")?;
         RequestValidator::validate(&req).map_err(|_| "Invalid request template")?;
         let url = Url::parse(&req.url).map_err(|_| "Invalid request URL")?;

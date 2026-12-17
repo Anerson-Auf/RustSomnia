@@ -381,6 +381,11 @@ impl InsomniaAppView {
                     .unwrap_or_default(),
             });
         }
+        if targets.iter().any(|t| !t.step.rules.actions.empty()) {
+            for item in &targets {
+                scenario::actions::destination(&item.request)?;
+            }
+        }
         if inputs.is_some() {
             for item in &targets {
                 data::check_destination(&item.request)?;
@@ -461,19 +466,28 @@ impl InsomniaAppView {
                 )
             })
             .count();
+        let actions = plan
+            .targets
+            .iter()
+            .filter(|t| !t.step.rules.actions.empty())
+            .count();
         let prod = self.is_production();
-        if writes > 0 || prod {
+        if writes > 0 || prod || actions > 0 {
             let detail = format!(
-                "{} · {} HTTP · {} {}",
-                plan.env.as_ref().map_or("—", |e| e.name.as_str()),
+                "{}\n{} HTTP, {} {}\n{} {}",
+                plan.env.as_ref().map_or("", |e| e.name.as_str()),
                 plan.order.len(),
                 writes,
-                tr("potential writes")
+                tr("potential writes"),
+                actions,
+                tr("steps with temporary variable actions")
             );
             let prompt = w.prompt(
                 PromptLevel::Warning,
                 tr(if prod {
                     "Run against production?"
+                } else if actions > 0 {
+                    "Allow step actions for this run?"
                 } else {
                     "Run requests that may change data?"
                 }),

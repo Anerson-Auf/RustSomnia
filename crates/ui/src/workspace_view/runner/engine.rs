@@ -68,7 +68,13 @@ async fn execute(
 ) -> Outcome {
     let target = plan.order[index];
     let item = &plan.targets[target];
-    let env = outputs.environment(&plan, index);
+    let mut env = outputs.environment(&plan, index);
+    if item.step.rules.actions.before() {
+        item.step
+            .rules
+            .actions
+            .prepare(env.get_or_insert_with(|| Environment::new("Runner")));
+    }
     let expected = item.step.expected_variable(env.as_ref());
     let start = Instant::now();
     let result = timeout(
