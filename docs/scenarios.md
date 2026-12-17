@@ -13,7 +13,9 @@ Step checks apply alongside the common status and media type checks. A partial r
 
 Each iteration starts without the output names, even if they exist in the active environment. A failure stops the sequence before further requests start. Review the sequence in New run before repeating it. Individual retries are disabled for chains.
 
-Save scenario replaces the local preset for the current folder or workspace. It stores request IDs, order, delays, settings and rules in desktop state. Use variable references for sensitive expectations. The active environment, output values and response bodies are excluded. Load scenario resolves the current requests and refuses to load if a step is missing.
+Type a name and choose Save scenario to keep multiple presets per folder or workspace. Saving again under the same name replaces that preset. A blank name selects the default preset. Next name cycles through saved names without changing the current run. Choose Load scenario to apply the selected preset. Reattach input files after loading.
+
+A preset is local. It stores request IDs, order, delays, settings and rules in desktop state. Use variable references for sensitive expectations. The active environment, output values and response bodies are excluded. Load scenario resolves the current requests and refuses to load if a step is missing.
 
 Choose `Copy checks` to copy a JSON array in the order of the selected steps. Each entry describes one request. The array excludes request content, environment values and results. Replace literal expectations with variable references before copying. The file is limited to 1 MiB. Keep requests in the same order in the target collection.
 

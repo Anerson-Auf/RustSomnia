@@ -37,6 +37,13 @@ pub(super) fn tr(text: &str) -> &str {
         "Reset data" => "Сбросить данные",
         "Mock data cleared" => "Данные мока удалены",
 
+        "Scenario name" => "Название сценария",
+        "Next name" => "Следующее имя",
+        "Next saved scenario name" => "Следующее название сценария",
+        "Choose Load scenario to apply" => "Для применения нажмите «Загрузить сценарий»",
+        "Use a scenario name of up to 80 characters" => {
+            "Название сценария не должно превышать 80 символов"
+        }
         "Allow step actions for this run?" => "Разрешить действия шагов для этого запуска?",
         "steps with temporary variable actions" => "шагов с временными переменными",
         "Action response header missing" => "В ответе нет заголовка для действия",

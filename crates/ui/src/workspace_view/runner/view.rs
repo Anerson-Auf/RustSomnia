@@ -148,6 +148,18 @@ impl Runner {
                 },
             )));
         }
+        tools = tools
+            .child(
+                div().w(px(150.)).child(
+                    Input::new(&self.scenario_name)
+                        .small()
+                        .aria_label(tr("Scenario name")),
+                ),
+            )
+            .child(
+                btn("next-run", tr("Next name"), "Next saved scenario name")
+                    .on_click(cx.listener(|v, _, w, cx| v.next_scenario(w, cx))),
+            );
         for (id, label, save) in [
             ("save-run", "Save scenario", true),
             ("load-run", "Load scenario", false),

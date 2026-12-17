@@ -40,6 +40,7 @@ pub(crate) struct Desktop {
     pub tools: Option<bool>,
     pub pinned: HashSet<Uuid>,
     pub scenarios: HashMap<Uuid, runner::Scenario>,
+    pub named_scenarios: HashMap<Uuid, std::collections::BTreeMap<String, runner::Scenario>>,
     pub favorites: HashSet<Uuid>,
     pub keys: HashMap<String, String>,
     pub openapi: HashMap<Uuid, migration::refresh::Source>,
