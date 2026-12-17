@@ -1,4 +1,6 @@
 //! Dynamic gRPC requests from local descriptors or server reflection.
+mod live;
+pub use live::{StreamCall, Writer};
 use prost::Message;
 use prost_reflect::{DescriptorPool, DynamicMessage, MessageDescriptor, MethodDescriptor};
 use prost_types::{FileDescriptorProto, FileDescriptorSet};
