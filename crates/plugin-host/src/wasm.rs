@@ -22,13 +22,23 @@ struct Program {
     linker: Linker<State>,
 }
 
-/// Compiled code is shared. Each invocation gets its own store and fuel budget.
+#[derive(Clone, Copy, Default)]
+pub struct Access {
+    pub status: bool,
+    pub media_type: bool,
+}
+
+/// Compiled code is shared. Permissions are local to the selected check.
 #[derive(Clone)]
-pub struct WasmCheck(Arc<Program>);
+pub struct WasmCheck(Arc<Program>, Access);
 
 type CheckFn = TypedFunc<(i32, i32), i32>;
 
 impl WasmCheck {
+    pub fn with_access(&self, access: Access) -> Self {
+        Self(self.0.clone(), access)
+    }
+
     pub fn compile(bytes: &[u8]) -> Result<Self, &'static str> {
         if bytes.len() > MAX_MODULE_BYTES {
             return Err("Plugin exceeds 128 KiB");
@@ -62,7 +72,7 @@ impl WasmCheck {
                 },
             )
             .map_err(|_| INVALID)?;
-        let plugin = Self(Arc::new(Program { module, linker }));
+        let plugin = Self(Arc::new(Program { module, linker }), Access::default());
         // Validate the entry point, initial memory and start function before a run can send anything.
         plugin.instance("").map_err(|_| INVALID)?;
         Ok(plugin)
@@ -105,11 +115,16 @@ impl WasmCheck {
 
 impl ResponseCheck for WasmCheck {
     fn failure(&self, response: ResponseMeta<'_>) -> Option<&'static str> {
-        let media = response.media_type.unwrap_or_default();
+        let status = if self.1.status { response.status } else { 0 };
+        let media = if self.1.media_type {
+            response.media_type.unwrap_or_default()
+        } else {
+            ""
+        };
         let Ok((mut store, check)) = self.instance(media) else {
             return Some(TRAP);
         };
-        match check.call(&mut store, (response.status.into(), media.len() as i32)) {
+        match check.call(&mut store, (status.into(), media.len() as i32)) {
             Ok(abi::PASS) => None,
             Ok(abi::FAIL) => Some("Plugin check failed"),
             _ => Some(TRAP),

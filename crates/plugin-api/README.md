@@ -13,7 +13,7 @@ cargo run --locked -p insomnia-plugin-host --example build_check -- crates/plugi
 The helper validates the module and writes `json-or-empty.wasm` next to the source file. It refuses to overwrite an existing file.
 
 1. Open Request Runner with `Ctrl+Shift+R`. Keep the default status range and leave the Content-Type field blank.
-2. Press `Ctrl+P`, choose `Add .wasm` and select the compiled file. Adding a plugin enables it for this Runner session.
+2. Press `Ctrl+P`, choose `Add .wasm` and select the compiled file. Grant this example both `HTTP status` and `MIME`, then click `Enable`.
 3. Choose `Done` and run the selected requests. A `200` with `application/json; charset=utf-8` passes. A `200` with `text/html` fails.
 
 ![Runner showing the enabled json-or-empty.wasm check in the Store API workspace](../../docs/runner-plugins.png)
@@ -21,6 +21,8 @@ The helper validates the module and writes `json-or-empty.wasm` next to the sour
 You can add up to four checks. On Windows, Runner saves a copy of each module in encrypted local storage for this workspace. Changes to the original file have no effect. Remove the old copy before adding an updated module. Reopening Runner requires enabling saved checks again. On other platforms checks last only until you close Runner.
 
 ## WebAssembly interface
+
+Each module starts without access. A hidden status is passed as zero. A hidden media type has length zero and the byte import returns -1 for every index. Revoking the last permission disables the module. Closing Runner clears all grants.
 
 Export `rustsomnia_check_v1(status: i32, media_type_length: i32) -> i32`. Return `0` for success or `1` for failure. A trap, exhausted fuel or any other return value counts as an execution error and fails the check.
 

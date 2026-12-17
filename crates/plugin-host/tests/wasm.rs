@@ -1,4 +1,4 @@
-use insomnia_plugin_host::{Checks, MAX_MODULE_BYTES, WasmCheck};
+use insomnia_plugin_host::{Access, Checks, MAX_MODULE_BYTES, WasmCheck};
 
 fn compile(source: &str) -> Result<WasmCheck, &'static str> {
     WasmCheck::compile(&wat::parse_str(source).unwrap())
@@ -17,7 +17,13 @@ fn check(code: &str) -> Checks {
 fn the_example_receives_a_normalized_type_and_reports_its_name() {
     let wasm = compile(include_str!("../../plugin-api/examples/json-or-empty.wat")).unwrap();
     let mut plan = Checks::http("2xx", "").unwrap();
-    plan.add_plugin("json.wasm", wasm);
+    plan.add_plugin(
+        "json.wasm",
+        wasm.with_access(Access {
+            status: true,
+            media_type: true,
+        }),
+    );
     assert_eq!(
         plan.failure(200, Some("Application/JSON; charset=utf-8")),
         None
@@ -78,7 +84,13 @@ fn concurrent_calls_have_fresh_state_and_no_access_to_media_parameters() {
     )
     .unwrap();
     let mut checks = Checks::default();
-    checks.add_plugin("fresh.wasm", plugin);
+    checks.add_plugin(
+        "fresh.wasm",
+        plugin.with_access(Access {
+            status: false,
+            media_type: true,
+        }),
+    );
     std::thread::scope(|s| {
         for _ in 0..4 {
             s.spawn(|| {
@@ -88,4 +100,28 @@ fn concurrent_calls_have_fresh_state_and_no_access_to_media_parameters() {
             });
         }
     });
+}
+
+#[test]
+fn grants_are_explicit_and_independent_for_shared_code() {
+    let rule = compile(include_str!("../../plugin-api/examples/json-or-empty.wat")).unwrap();
+    for (status, media_type) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut plan = Checks::default();
+        plan.add_plugin("data", rule.with_access(Access { status, media_type }));
+        assert_eq!(
+            plan.failure(200, Some("application/json")).is_none(),
+            media_type
+        );
+        assert_eq!(plan.failure(204, None).is_none(), status);
+    }
+    let hidden = compile(
+        r#"(module
+       (import "rustsomnia" "media_type_byte" (func $byte (param i32) (result i32)))
+       (func (export "rustsomnia_check_v1") (param i32 i32) (result i32)
+         local.get 0 local.get 1 i32.or i32.const 0 call $byte i32.const -1 i32.ne i32.or))"#,
+    )
+    .unwrap();
+    let mut defaults = Checks::default();
+    defaults.add_plugin("hidden", hidden);
+    assert_eq!(defaults.failure(201, Some("application/json")), None);
 }

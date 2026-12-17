@@ -1,7 +1,7 @@
 use super::*;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use gpui_component::Disableable;
-use insomnia_plugin_host::{Checks, MAX_MODULE_BYTES, WasmCheck};
+use insomnia_plugin_host::{Access, Checks, MAX_MODULE_BYTES, WasmCheck};
 use layout::{btn, column, row};
 use std::io::Read;
 use std::path::Path;
@@ -19,6 +19,8 @@ struct Plugin {
     binary: Arc<str>,
     #[serde(skip)]
     enabled: Option<WasmCheck>,
+    #[serde(skip)]
+    access: Access,
 }
 
 impl Plugin {
@@ -34,11 +36,12 @@ impl Plugin {
         std::fs::File::open(path)
             .and_then(|f| f.take(MAX_MODULE_BYTES as u64 + 1).read_to_end(&mut bytes))
             .map_err(|_| FILE_ERROR)?;
-        let check = WasmCheck::compile(&bytes)?;
+        WasmCheck::compile(&bytes)?;
         Ok(Self {
             name: name.into(),
             binary: STANDARD.encode(bytes).into(),
-            enabled: Some(check),
+            enabled: None,
+            access: Access::default(),
         })
     }
 
@@ -91,6 +94,8 @@ enum Action {
     Open,
     Add,
     Toggle(usize),
+    Status(usize),
+    Media(usize),
     Remove(usize),
 }
 
@@ -112,7 +117,7 @@ impl Library {
     pub fn register(&self, checks: &mut Checks) {
         for plugin in self.items() {
             if let Some(check) = &plugin.enabled {
-                checks.add_plugin(&plugin.name, check.clone());
+                checks.add_plugin(&plugin.name, check.with_access(plugin.access));
             }
         }
     }
@@ -141,7 +146,7 @@ impl Library {
                 div()
                     .text_xs()
                     .text_color(t.text_secondary)
-                    .child(tr("Checks receive only the status and media type.")),
+                    .child(tr("Select the fields each check can read, then enable it.")),
             );
         if self.items().is_empty() {
             list = list.child(
@@ -169,10 +174,20 @@ impl Library {
                         .bg(t.bg_elevated)
                         .child(div().flex_1().truncate().child(p.name.clone()))
                         .child(
-                            div()
-                                .text_xs()
-                                .text_color(if on { t.success } else { t.text_secondary })
-                                .child(tr(if on { "Enabled" } else { "Disabled" })),
+                            btn(("grant-status", i), tr("HTTP status"), "Share status")
+                                .selected(p.access.status)
+                                .disabled(busy)
+                                .on_click(cx.listener(move |v, _, w, cx| {
+                                    v.change_plugin(Action::Status(i), w, cx)
+                                })),
+                        )
+                        .child(
+                            btn(("grant-media", i), "MIME", "Share media type")
+                                .selected(p.access.media_type)
+                                .disabled(busy)
+                                .on_click(cx.listener(move |v, _, w, cx| {
+                                    v.change_plugin(Action::Media(i), w, cx)
+                                })),
                         )
                         .child(
                             btn(
@@ -180,7 +195,8 @@ impl Library {
                                 tr(button),
                                 button,
                             )
-                            .disabled(busy)
+                            .selected(on)
+                            .disabled(busy || (!p.access.status && !p.access.media_type))
                             .on_click(cx.listener(
                                 move |v, _, w, cx| v.change_plugin(Action::Toggle(i), w, cx),
                             )),
@@ -199,7 +215,7 @@ impl Library {
                 );
         }
         let hint = if cfg!(windows) {
-            "Adding a plugin enables it until you close Runner. Saved plugins start disabled."
+            "Closing Runner resets permissions and disables saved checks."
         } else {
             "Plugins are removed when you close Runner."
         };
@@ -263,6 +279,18 @@ impl InsomniaAppView {
                         current.get_mut(i).ok_or(LOAD_ERROR)?.toggle()?;
                         return Ok(current);
                     }
+                    Action::Status(i) | Action::Media(i) => {
+                        let p = current.get_mut(i).ok_or(LOAD_ERROR)?;
+                        if matches!(action, Action::Status(_)) {
+                            p.access.status = !p.access.status;
+                        } else {
+                            p.access.media_type = !p.access.media_type;
+                        }
+                        if !p.access.status && !p.access.media_type {
+                            p.enabled = None;
+                        }
+                        return Ok(current);
+                    }
                     Action::Add => {
                         let Some(path) = path? else {
                             return Ok(current);
@@ -311,8 +339,10 @@ mod tests {
 
     #[test]
     fn saved_data_cannot_enable_a_check_or_bypass_validation() {
-        let text = r#"[{"name":"check.wasm","binary":"AA==","enabled":true}]"#;
+        let text = r#"[{"name":"check.wasm","binary":"AA==","enabled":true,"access":{"status":true,"media_type":true}}]"#;
         let mut entries = decode(Some(text.into())).unwrap();
+        assert!(!entries[0].access.status && !entries[0].access.media_type);
+        assert!(!serde_json::to_string(&entries).unwrap().contains("access"));
         assert!(entries[0].enabled.is_none());
         assert!(entries[0].toggle().is_err());
         assert!(entries[0].enabled.is_none());

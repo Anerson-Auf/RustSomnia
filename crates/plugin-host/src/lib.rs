@@ -3,7 +3,7 @@ pub use insomnia_plugin_api::{ResponseCheck, ResponseMeta};
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 mod wasm;
-pub use wasm::{MAX_MODULE_BYTES, WasmCheck};
+pub use wasm::{Access, MAX_MODULE_BYTES, WasmCheck};
 
 struct Entry {
     name: Option<Arc<str>>,

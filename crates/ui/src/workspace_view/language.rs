@@ -24,15 +24,18 @@ pub(super) fn tr(text: &str) -> &str {
         "Response checks" => "Проверки ответа",
         "Add .wasm" => "Добавить .wasm",
         "Enable" => "Включить",
+        "HTTP status" => "Код ответа",
         "Disable" => "Выключить",
         "Enabled" => "Включён",
         "Disabled" => "Выключен",
         "No plugins installed" => "Плагины не установлены",
-        "Checks receive only the status and media type." => {
-            "Проверки получают только статус и тип данных."
+        "Select the fields each check can read, then enable it." => {
+            "Выберите доступные поля для каждого плагина и включите его."
         }
-        "Adding a plugin enables it until you close Runner. Saved plugins start disabled." => {
-            "Новый плагин сразу включён. При следующем открытии серии включите его вручную."
+        "Share status" => "Передавать код ответа",
+        "Share media type" => "Передавать тип данных",
+        "Closing Runner resets permissions and disables saved checks." => {
+            "При закрытии серии плагины отключаются, права сбрасываются."
         }
         "Plugins are removed when you close Runner." => "Плагины действуют до закрытия серии.",
         "Plugin check failed" => "Проверка не пройдена",
