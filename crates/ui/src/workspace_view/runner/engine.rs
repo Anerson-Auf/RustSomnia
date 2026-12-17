@@ -22,7 +22,8 @@ pub(super) struct Plan {
     pub env: Option<Environment>,
     pub chained: bool,
     pub targets: Arc<Vec<Target>>,
-    pub order: Vec<usize>,
+    pub order: Arc<[usize]>,
+    pub inputs: Option<Arc<data::Inputs>>,
     pub parallel: usize,
     pub interval: Duration,
     pub timeout: Duration,
@@ -66,6 +67,7 @@ async fn execute(
     outputs: Arc<scenario::Outputs>,
 ) -> Outcome {
     let target = plan.order[index];
+    let plan = plan.for_row(index);
     let item = &plan.targets[target];
     let env = outputs.environment(&plan, index);
     let expected = item.step.expected_variable(env.as_ref());
@@ -221,7 +223,8 @@ mod tests {
                 options: None,
                 delay: Duration::ZERO,
             }]),
-            order: vec![0; 15],
+            order: vec![0; 15].into(),
+            inputs: None,
             parallel,
             interval: Duration::ZERO,
             timeout: Duration::from_secs(1),
