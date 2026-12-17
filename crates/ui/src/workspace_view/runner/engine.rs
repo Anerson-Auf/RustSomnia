@@ -67,7 +67,6 @@ async fn execute(
     outputs: Arc<scenario::Outputs>,
 ) -> Outcome {
     let target = plan.order[index];
-    let plan = plan.for_row(index);
     let item = &plan.targets[target];
     let env = outputs.environment(&plan, index);
     let expected = item.step.expected_variable(env.as_ref());
@@ -232,6 +231,34 @@ mod tests {
         }
     }
 
+    #[test]
+    fn rows_and_captures_share_one_isolated_request_environment() {
+        let mut p = plan(1);
+        p.chained = true;
+        Arc::get_mut(&mut p.targets)
+            .unwrap()
+            .push(Target::default());
+        let table = Arc::new(data::Table {
+            columns: vec!["id".into()],
+            rows: vec![vec!["one".into()], vec!["two".into()]],
+        });
+        p.inputs = Some(Arc::new(
+            data::Inputs::new(table, vec!["id".into()], 2, 1).unwrap(),
+        ));
+        p.env = Some(Environment::new("base"));
+        let out = scenario::Outputs::new();
+        let a = out.environment(&p, 0).unwrap();
+        out.put("code", "42".into());
+        let b = out.environment(&p, 1).unwrap();
+        let c = out.environment(&p, 2).unwrap();
+        assert_eq!(a.variables["row.id"].value, "one");
+        assert_eq!(b.variables["row.id"].value, "one");
+        assert_eq!(b.variables["code"].value, "42");
+        assert!(b.variables.values().all(|v| v.secret));
+        assert_eq!(c.variables["row.id"].value, "two");
+        assert!(!c.variables.contains_key("code"));
+        assert!(p.env.unwrap().variables.is_empty());
+    }
     #[test]
     fn outputs_are_private_to_one_round_and_retry() {
         let mut p = plan(1);
