@@ -9,6 +9,7 @@ Open `Assets` on the latest release, download `Rustsomnia-<version>-windows-x64-
 Open Environments with `Ctrl+E` and choose `Use as base` to share enabled, non-secret variables across one workspace. Active values take precedence. Disabling a key locally blocks inheritance for that key. The URL suggestions and `Ctrl+Space` picker show which environment supplies each value. Selecting no environment disables inheritance.
 
 - Send HTTP requests, exchange WebSocket messages and follow server-sent events.
+- Load a service definition in the [gRPC client](docs/grpc.md) and invoke a method with JSON.
 - Organize requests in nested folders. Switch environments without editing URLs, inherit folder settings and preview the resolved URL with `Ctrl+Shift+L`.
 - [Send once](docs/single-auth.md) with Digest, AWS Signature V4, OAuth 1.0 or Windows NTLM without saving credentials.
 - Run a request or a folder with configurable concurrency and delays. Retry failures and export timings and statuses to CSV or JSON.
