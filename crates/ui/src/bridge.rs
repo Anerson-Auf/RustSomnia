@@ -87,7 +87,7 @@ pub trait AppServices: Send + Sync + 'static {
         version: String,
         progress: tokio::sync::watch::Sender<UpdateProgress>,
     ) -> BoxFuture<'_, Result<ApplyUpdate, String>>;
-    fn load_workspaces(&self) -> BoxFuture<'_, Result<Vec<Workspace>, StorageError>>;
+    fn load_workspace(&self, id: Uuid) -> BoxFuture<'_, Result<Workspace, StorageError>>;
     fn create_workspace(&self, name: String) -> BoxFuture<'_, Result<Workspace, StorageError>>;
     fn create_collection(
         &self,

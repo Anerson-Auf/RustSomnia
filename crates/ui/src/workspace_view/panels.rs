@@ -46,7 +46,7 @@ enum Pick {
     Open(Uuid),
     Method(SomniaMethod),
     ForgetCookies(String, Option<String>),
-    Workspace(usize),
+    Workspace(Uuid),
     Environment(Option<Uuid>),
     Insert(String),
     Folder(Uuid),
@@ -430,11 +430,11 @@ impl InsomniaAppView {
                 }
             }
             Menu::Workspaces => {
-                for (i, ws) in self.workspaces.iter().enumerate() {
+                for ws in &self.directory {
                     add(
                         &ws.name,
-                        if i == self.workspace { "Active" } else { "" },
-                        Pick::Workspace(i),
+                        if ws.id == self.ws().id { "Active" } else { "" },
+                        Pick::Workspace(ws.id),
                     )
                 }
                 add("New workspace…", "", Pick::Form(Form::Workspace))
@@ -669,7 +669,7 @@ impl InsomniaAppView {
                     self.changed(id, cx)
                 }
             }
-            Pick::Workspace(i) => self.switch_workspace(i, w, cx),
+            Pick::Workspace(id) => self.open_workspace(id, w, cx),
             Pick::Environment(id) => {
                 self.repeat = None;
                 self.edit(WorkspaceEdit::SelectEnvironment(id), |_, _, _| {}, w, cx);
@@ -772,14 +772,48 @@ impl InsomniaAppView {
             }
         }
     }
+    fn open_workspace(&mut self, id: Uuid, w: &mut Window, cx: &mut Cx) {
+        if let Some(i) = self.workspaces.iter().position(|ws| ws.id == id) {
+            return self.switch_workspace(i, w, cx);
+        }
+        if !self.can_switch() {
+            return self.note(
+                "Finish requests and save or close drafts before switching",
+                true,
+                cx,
+            );
+        }
+        let services = self.services.clone();
+        self.writing = true;
+        self.note(tr("Loading workspace…"), false, cx);
+        cx.spawn_in(w, async move |this, cx| {
+            let loaded = services.load_workspace(id).await;
+            let _ = this.update_in(cx, |v, w, cx| {
+                v.writing = false;
+                let Ok(ws) = loaded else {
+                    return v.note(tr("Could not load workspace"), true, cx);
+                };
+                if ws.id != id
+                    || v.panel.is_some()
+                    || v.browser.is_some()
+                    || v.runner_visible()
+                    || !v.can_switch()
+                {
+                    return v.note(tr("Workspace switch cancelled"), false, cx);
+                }
+                v.message = None;
+                let index = v.workspaces.len();
+                v.workspaces.push(ws);
+                v.switch_workspace(index, w, cx);
+            });
+        })
+        .detach();
+    }
     pub(super) fn switch_workspace(&mut self, i: usize, w: &mut Window, cx: &mut Cx) {
         if self.workspace == i {
             return;
         }
-        if self.runner_busy()
-            || self.writing
-            || self.tabs.iter().any(|t| t.dirty || t.running.is_some())
-        {
+        if !self.can_switch() {
             return self.note(
                 "Finish requests and save or close drafts before switching",
                 true,
@@ -793,7 +827,12 @@ impl InsomniaAppView {
         self.tabs.clear();
         self.active = None;
 
-        self.workspace = i;
+        // Keep the previous workspace for a quick switch back, with a fixed memory bound.
+        let previous = self.ws().id;
+        let active = self.workspaces[i].id;
+        self.workspaces
+            .retain(|ws| ws.id == active || ws.id == previous);
+        self.workspace = usize::from(self.workspaces[0].id != active);
         self.restore_tabs(w, cx);
         self.expanded = self.ws().collections.iter().map(|c| c.id).collect();
         w.focus(&self.root, cx);
