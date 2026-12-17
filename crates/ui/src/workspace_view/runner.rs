@@ -1,6 +1,7 @@
 mod data;
 mod dataset;
 mod engine;
+mod plugins;
 mod portable;
 mod report;
 mod scenario;
@@ -8,7 +9,7 @@ mod unary;
 mod view;
 use super::*;
 use engine::{Outcome, Plan, Target};
-use std::{collections::HashMap, sync::Arc, time::Instant};
+use std::{collections::HashMap, sync::Arc};
 use tokio::sync::{mpsc, watch};
 pub(super) use unary::Unary;
 
@@ -46,14 +47,17 @@ impl Drop for Job {
 struct Report {
     plan: Arc<Plan>,
     rows: Vec<Outcome>,
-    started: Instant,
+    timings: Vec<u64>,
     elapsed: Duration,
+    summary: String,
+    failed: usize,
     stopped: bool,
     selected: Option<usize>,
     detail: Option<Code>,
 }
 
 pub(super) struct Runner {
+    plugins: plugins::Library,
     visible: bool,
     confirming: bool,
     entries: Vec<Entry>,
@@ -111,7 +115,7 @@ impl InsomniaAppView {
     }
     pub(super) fn runner_label(&self) -> String {
         if let Some(report) = self.runner.as_ref().and_then(|r| r.report.as_ref()) {
-            return format!("Runner · {}/{}", report.rows.len(), report.plan.order.len());
+            return format!("Runner  {}/{}", report.rows.len(), report.plan.order.len());
         }
         "Runner".into()
     }
@@ -134,6 +138,10 @@ impl InsomniaAppView {
         }
         if key == "escape" {
             self.close_runner(w, cx);
+        } else if r.plugins.open {
+            return false;
+        } else if ctrl && key == "p" && r.report.is_none() {
+            self.manage_plugins(w, cx);
         } else if key == "enter" && ctrl && shift {
             if let Some(job) = &r.job {
                 job.abort.abort();
@@ -201,6 +209,12 @@ impl InsomniaAppView {
         if let Some(r) = &mut self.runner {
             if r.confirming {
                 return;
+            }
+            if r.plugins.open {
+                r.plugins.open = false;
+                r.message = None;
+                focus(&r.settings[0], w, cx);
+                return cx.notify();
             }
             if r.job.is_some() {
                 r.visible = false;
@@ -344,6 +358,7 @@ impl InsomniaAppView {
         let scroll = gpui::UniformListScrollHandle::new();
         scroll.scroll_to_item(cursor, gpui::ScrollStrategy::Nearest);
         self.runner = Some(Runner {
+            plugins: plugins::Library::default(),
             cursor,
             scroll,
             visible: true,
@@ -364,7 +379,8 @@ impl InsomniaAppView {
 
     fn plan(&self, runner: &Runner, cx: &App) -> Result<Plan, &'static str> {
         let [iterations, parallel, interval, limit, status, media] = &runner.settings;
-        let checks = insomnia_plugin_host::Checks::http(&read(status, cx), &read(media, cx))?;
+        let mut checks = insomnia_plugin_host::Checks::http(&read(status, cx), &read(media, cx))?;
+        runner.plugins.register(&mut checks);
         let iterations = number(iterations, 1, 10_000, "Iterations must be 1–10,000", cx)? as usize;
         let parallel = number(parallel, 1, 32, "Concurrency must be 1–32", cx)? as usize;
         let interval = delay(interval, cx)?;
@@ -415,6 +431,9 @@ impl InsomniaAppView {
             let request = if let Some(t) = open.get(&id) {
                 self.effective(t, cx)
             } else {
+                if self.ws().unloaded.contains(&id) {
+                    return Err("Request unavailable");
+                }
                 let (folder, req) = saved.get(&id).copied().ok_or("Request unavailable")?;
                 self.with_defaults(req.clone(), Some(folder))
             };
@@ -429,8 +448,13 @@ impl InsomniaAppView {
             targets.push(Target {
                 rpc: None,
                 step: entry.step.clone(),
+                options: self.request_profile(
+                    &request,
+                    open.get(&id)
+                        .and_then(|t| t.folder)
+                        .or_else(|| saved.get(&id).map(|p| p.0)),
+                )?,
                 request,
-                options: self.desktop.profiles.get(&self.profile_key(id)).cloned(),
                 delay: entry
                     .delay
                     .as_ref()
@@ -464,9 +488,60 @@ impl InsomniaAppView {
         })
     }
 
+    // Saving and starting both validate the plan against full request bodies.
+    fn ensure_runner_selection(
+        &mut self,
+        resume: impl FnOnce(&mut Self, &mut Window, &mut Cx) + 'static,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) -> bool {
+        let Some(r) = &self.runner else { return false };
+        let ids: Vec<_> = r
+            .entries
+            .iter()
+            .filter(|e| e.selected && self.ws().unloaded.contains(&e.id))
+            .map(|e| e.id)
+            .collect();
+        if ids.is_empty() {
+            return true;
+        }
+        let panel = r.settings[0].clone();
+        let name = read(&r.scenario_name, cx);
+        let selected: Vec<_> = r
+            .entries
+            .iter()
+            .filter(|e| e.selected)
+            .map(|e| e.id)
+            .collect();
+        self.fetch_details(
+            ids,
+            move |v, w, cx| {
+                if let Some(r) = &v.runner
+                    && r.visible
+                    && !v.runner_busy()
+                    && r.report.is_none()
+                    && r.editor.is_none()
+                    && !r.plugins.open
+                    && r.settings[0] == panel
+                    && read(&r.scenario_name, cx) == name
+                    && r.entries
+                        .iter()
+                        .filter(|e| e.selected)
+                        .map(|e| e.id)
+                        .eq(selected)
+                {
+                    resume(v, w, cx);
+                }
+            },
+            w,
+            cx,
+        );
+        false
+    }
+
     pub(super) fn start_runner(&mut self, retry: bool, w: &mut Window, cx: &mut Cx) {
         let Some(r) = &self.runner else { return };
-        if self.runner_busy() || !r.visible {
+        if self.runner_busy() || !r.visible || r.plugins.open {
             return;
         }
         if r.editor.is_some() {
@@ -476,6 +551,13 @@ impl InsomniaAppView {
             self.runner.as_mut().unwrap().message = Some(tr("Save in progress").into());
             return cx.notify();
         }
+        if !retry
+            && r.report.is_none()
+            && !self.ensure_runner_selection(|v, w, cx| v.start_runner(false, w, cx), w, cx)
+        {
+            return;
+        }
+        let Some(r) = &self.runner else { return };
         let plan = if let Some(report) = &r.report {
             if !retry {
                 return;
@@ -534,7 +616,7 @@ impl InsomniaAppView {
         if writes > 0 || prod || actions > 0 {
             let detail = format!(
                 "{}\n{} HTTP, {} gRPC, {} {}\n{} {}",
-                plan.env.as_ref().map_or("", |e| e.name.as_str()),
+                plan.env.as_ref().map_or_else(|| tr("No environment"), |e| e.name.as_str()),
                 plan.order
                     .iter()
                     .filter(|&&i| plan.targets[i].rpc.is_none())
@@ -586,7 +668,9 @@ impl InsomniaAppView {
         w.focus(&self.root, cx);
         let r = self.runner.as_mut().unwrap();
         let (pause, paused) = watch::channel(false);
-        let (tx, mut rx) = mpsc::channel(128);
+        let (tx, rx) = mpsc::channel(128);
+        let (updates, mut batches) = mpsc::channel(1);
+        let collector = tokio::spawn(engine::collect(rx, updates));
         let plan = Arc::new(plan);
         let job = tokio::spawn(engine::run(self.services.clone(), plan.clone(), paused, tx));
         r.job = Some(Job {
@@ -596,8 +680,10 @@ impl InsomniaAppView {
         r.report = Some(Report {
             plan,
             rows: Vec::new(),
-            started: Instant::now(),
+            timings: Vec::new(),
             elapsed: Duration::ZERO,
+            summary: String::new(),
+            failed: 0,
             stopped: false,
             selected: None,
             detail: None,
@@ -605,13 +691,17 @@ impl InsomniaAppView {
         r.message = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let mut batch = Vec::new();
-            while rx.recv_many(&mut batch, 256).await != 0 {
+            while let Some(mut batch) = batches.recv().await {
                 if this
                     .update(cx, |v, cx| {
                         if let Some(report) = v.runner.as_mut().and_then(|r| r.report.as_mut()) {
+                            report.failed += batch.iter().filter(|row| !row.record.success).count();
+                            report
+                                .timings
+                                .extend(batch.iter().map(|row| row.record.elapsed_ms));
+                            report.elapsed = batch.last().unwrap().finished;
                             report.rows.append(&mut batch);
-                            report.elapsed = report.started.elapsed();
+                            report.summary = report.stats();
                             cx.notify();
                         }
                     })
@@ -619,9 +709,14 @@ impl InsomniaAppView {
                 {
                     return;
                 }
-                tokio::time::sleep(Duration::from_millis(32)).await;
             }
-            let result = job.await;
+            let result = match collector.await {
+                Ok(()) => job.await,
+                Err(e) => {
+                    job.abort();
+                    Err(e)
+                }
+            };
             let _ = this.update(cx, |v, cx| {
                 if let Some(r) = &mut v.runner {
                     r.job = None;

@@ -107,6 +107,7 @@ pub(super) struct Tab {
     pub saved: bool,
     pub dirty: bool,
     pub revision: u64,
+    recovery: Option<(u64, std::sync::Arc<Request>)>,
     pub method: SomniaMethod,
     pub name: Field,
     pub url: Field,
@@ -114,6 +115,7 @@ pub(super) struct Tab {
     pub params: Vec<Pair>,
     pub headers: Vec<Pair>,
     pub body: Code,
+    pub graphql: Option<graphql::Graph>,
     pub format: Format,
     pub form: Vec<Pair>,
     pub multipart: Vec<Pair>,
@@ -257,6 +259,7 @@ impl Tab {
             saved,
             dirty: !saved && (!r.url.is_empty() || r.name != "Untitled"),
             revision: 0,
+            recovery: None,
             method: r.method,
             name,
             url,
@@ -269,6 +272,7 @@ impl Tab {
             headers,
             format,
             body,
+            graphql: None,
             path,
             form,
             multipart,
@@ -292,12 +296,26 @@ impl Tab {
             _ => &mut self.multipart,
         }
     }
+    pub(super) fn recovery_snapshot(&mut self, cx: &App) -> std::sync::Arc<Request> {
+        if let Some((rev, data)) = &self.recovery
+            && *rev == self.revision
+        {
+            return data.clone();
+        }
+        let data = std::sync::Arc::new(self.snapshot(cx));
+        self.recovery = Some((self.revision, data.clone()));
+        data
+    }
+
     pub fn snapshot(&self, cx: &App) -> Request {
         let filled = |p: &&Pair| !read(&p.key, cx).is_empty() || !read(&p.value, cx).is_empty();
         let body = match self.format {
             Format::None => None,
             Format::Raw => Some(Body::Raw(self.body.read(cx).value().to_string())),
-            Format::Json => Some(Body::Json(self.body.read(cx).value().to_string())),
+            Format::Json => Some(Body::Json(match &self.graphql {
+                Some(g) => g.body(cx),
+                None => self.body.read(cx).value().to_string(),
+            })),
             Format::Binary => Some(Body::Binary(read(&self.path, cx).into())),
             Format::Form => Some(Body::Form(
                 self.form

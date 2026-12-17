@@ -1,4 +1,5 @@
 /target/
+/crates/plugin-api/examples/*.wasm
 .env
 
 .vscode/

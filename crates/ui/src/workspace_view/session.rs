@@ -1,4 +1,6 @@
 use super::*;
+mod recovery;
+pub(super) use recovery::Writer;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, hash_map::DefaultHasher},
@@ -10,7 +12,7 @@ use std::{
 pub(super) struct Opened {
     pub id: Uuid,
     pub folder: Option<Uuid>,
-    pub draft: Option<Request>,
+    pub draft: Option<Arc<Request>>,
 }
 #[derive(Clone, Serialize, Deserialize, Default)]
 struct Tabs {
@@ -41,6 +43,7 @@ pub(crate) struct Desktop {
     pub named_scenarios: HashMap<Uuid, std::collections::BTreeMap<String, runner::Scenario>>,
     pub favorites: HashSet<Uuid>,
     pub keys: HashMap<String, String>,
+    pub openapi: HashMap<Uuid, migration::refresh::Source>,
     pub history: Vec<Arc<Recent>>,
     pub no_history: bool,
     pub no_restore: bool,
@@ -50,13 +53,29 @@ pub(crate) struct Desktop {
     pub compact: bool,
     pub russian: bool,
     pub confirm_prod: bool,
+    pub base_environments: HashMap<Uuid, Uuid>,
     pub profiles: HashMap<String, crate::bridge::Transport>,
+    pub auth_modes: HashMap<String, automation::Policy>,
+    pub shared_logins: HashMap<String, Uuid>,
     pub defaults: HashMap<Uuid, automation::Defaults>,
     pub captures: HashMap<Uuid, (String, String)>,
 }
 const KEY: &str = "desktop-v1";
 impl Desktop {
+    pub(crate) fn open_requests(&self, workspace: Uuid) -> Vec<Uuid> {
+        if self.no_restore {
+            return Vec::new();
+        }
+        self.tabs
+            .get(&workspace)
+            .into_iter()
+            .flat_map(|t| t.open.iter().map(|o| o.id))
+            .collect()
+    }
     pub(crate) fn load(services: &SharedServices) -> Result<Self, String> {
+        if let Some(index) = services.read_local(recovery::INDEX)? {
+            return recovery::restore(&index, |key| services.read_local(key));
+        }
         services
             .read_local(KEY)?
             .map(|s| serde_json::from_str(&s).map_err(|e| e.to_string()))
@@ -81,21 +100,20 @@ impl Desktop {
 }
 fn commit(
     services: SharedServices,
-    lock: Arc<Mutex<u64>>,
+    lock: Arc<Mutex<Writer>>,
     seq: u64,
     data: Desktop,
 ) -> Result<(), String> {
-    let json = serde_json::to_string(&data).map_err(|e| e.to_string())?;
     let mut last = lock.lock().map_err(|_| "Session lock failed")?;
-    if seq <= *last {
-        return Ok(());
-    }
-    services.write_local(KEY, json)?;
-    *last = seq;
-    Ok(())
+    last.save(seq, data, |index, parts| {
+        services.write_recovery(index, parts)
+    })
 }
 impl InsomniaAppView {
     fn restore_opened(&mut self, opened: Opened, w: &mut Window, cx: &mut Cx) {
+        if self.ws().unloaded.contains(&opened.id) && opened.draft.is_none() {
+            return;
+        }
         let saved = locate(&self.ws().collections, opened.id);
         let folder = saved.map(|(id, _)| id).or(opened.folder);
         let dirty = opened.draft.as_ref().is_some_and(|r| {
@@ -108,7 +126,11 @@ impl InsomniaAppView {
                 || !r.query.is_empty()
                 || r.method != SomniaMethod::Get
         });
-        let Some(req) = opened.draft.or_else(|| saved.map(|(_, r)| r.clone())) else {
+        let Some(req) = opened
+            .draft
+            .map(Arc::unwrap_or_clone)
+            .or_else(|| saved.map(|(_, r)| r.clone()))
+        else {
             return;
         };
         if req.id != opened.id || self.tabs.iter().any(|t| t.id == req.id) {
@@ -119,6 +141,7 @@ impl InsomniaAppView {
         self.tabs.push(t);
     }
     pub(super) fn restore_tabs(&mut self, w: &mut Window, cx: &mut Cx) {
+        self.local_mock = None;
         self.expanded = self.ws().collections.iter().map(|f| f.id).collect();
         if self.desktop.no_restore {
             return;
@@ -158,12 +181,12 @@ impl InsomniaAppView {
         let drafts = !discard && !self.desktop.no_drafts;
         let open = self
             .tabs
-            .iter()
+            .iter_mut()
             .filter(|t| t.saved || drafts)
             .map(|t| Opened {
                 id: t.id,
                 folder: t.folder,
-                draft: (drafts && (t.dirty || !t.saved)).then(|| t.snapshot(cx)),
+                draft: (drafts && (t.dirty || !t.saved)).then(|| t.recovery_snapshot(cx)),
             })
             .collect();
         self.desktop.tabs.insert(
@@ -202,7 +225,7 @@ impl InsomniaAppView {
         (
             self.revision,
             self.active,
-            self.workspace,
+            self.ws().id,
             self.sidebar,
             self.desktop.tools,
             self.stack,
@@ -331,7 +354,7 @@ mod tests {
                 open: vec![Opened {
                     id,
                     folder: None,
-                    draft: Some(draft),
+                    draft: Some(Arc::new(draft)),
                 }],
             },
         );

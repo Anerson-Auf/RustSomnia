@@ -2,6 +2,7 @@ use uuid::Uuid;
 
 use crate::Request;
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone)]
 pub struct Collection {
     pub id: Uuid,

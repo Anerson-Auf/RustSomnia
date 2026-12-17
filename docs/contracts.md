@@ -1,4 +1,10 @@
-# Check an OpenAPI response in CI
+# Check an OpenAPI response
+
+From the command palette open OpenAPI editor. Paste a document or open a local file. Validate and compare lists the operation IDs and changes from the last opened or saved copy. A YAML syntax error moves the caret to the reported line.
+
+Enter an operation ID and choose Check active response to validate the last complete live response from the current tab. The editor keeps a draft in memory when hidden. Save a copy to a new file before exiting. Existing files are never overwritten.
+
+## Command line
 
 Use OpenAPI 3.0 or 3.1 YAML or JSON. All inputs are local files up to 4 MiB each.
 

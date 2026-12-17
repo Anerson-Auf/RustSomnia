@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-const USAGE: &str = "rustsomnia-run COLLECTION.json --origin URL [--env-file FILE] [--checks FILE | --scenario FILE] [--junit FILE] [--status 2xx] [--content-type MIME] [--timeout SECONDS] [--concurrency N] [--allow-writes] [--allow-actions]";
+const USAGE: &str = "rustsomnia-run COLLECTION.json --origin URL [--env-file FILE] [--checks FILE | --scenario FILE] [--junit FILE] [--status 2xx] [--content-type MIME] [--timeout SECONDS] [--concurrency N] [--allow-writes] [--allow-actions] [--skip-postman-scripts]";
 
 fn read(path: &str, max: u64) -> Result<Vec<u8>, &'static str> {
     let mut bytes = Vec::new();
@@ -36,6 +36,7 @@ async fn run() -> Result<bool, &'static str> {
         timeout_seconds: 30,
         concurrency: 1,
         allow_writes: false,
+        skip_postman_scripts: false,
         allow_actions: false,
         variables: Default::default(),
         rules: None,
@@ -53,6 +54,10 @@ async fn run() -> Result<bool, &'static str> {
         }
         if arg == "--allow-writes" {
             options.allow_writes = true;
+            continue;
+        }
+        if arg == "--skip-postman-scripts" {
+            options.skip_postman_scripts = true;
             continue;
         }
         let value = args.next().ok_or(USAGE)?;
@@ -108,6 +113,12 @@ async fn run() -> Result<bool, &'static str> {
         "{} requests, {} failed, {} skipped",
         result.tests, result.failures, result.skipped
     );
+    if result.skipped_scripts > 0 {
+        eprintln!(
+            "Skipped {} unsupported Postman scripts",
+            result.skipped_scripts
+        );
+    }
     Ok(result.failures == 0)
 }
 

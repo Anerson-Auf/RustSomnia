@@ -93,26 +93,42 @@ impl InsomniaAppView {
         .detach();
     }
 
+    fn ready_to_restart(&self) -> bool {
+        self.can_restart()
+            && !self
+                .git_sync
+                .as_ref()
+                .is_some_and(|s| s.visible || s.label().is_some())
+    }
+
     pub(super) fn defer_restart(&mut self) {
         if let UpdatePhase::Downloading { restart, .. } = &mut self.update_phase {
             *restart = false;
         }
     }
 
-    fn can_restart(&self) -> bool {
+    pub(super) fn can_switch(&self) -> bool {
         !self.writing
-            && !self.login_pending
+            && self.login_pending.is_none()
             && !self.runner_busy()
-            && !self.runner_visible()
-            && self.repeat.is_none()
+            && self.single.is_none()
             && self.grpc.is_none()
-            && self.panel.is_none()
-            && self.browser.is_none()
+            && self.mcp.is_none()
             && !self.tabs.iter().any(|t| t.dirty || t.running.is_some())
     }
 
+    fn can_restart(&self) -> bool {
+        self.can_switch()
+            && !self.runner_visible()
+            && self.repeat.is_none()
+            && self.panel.is_none()
+            && !self.contract.as_ref().is_some_and(|s| s.dirty || s.visible)
+            && self.local_mock.is_none()
+            && self.browser.is_none()
+    }
+
     fn restart(&mut self, w: &Window, cx: &mut Cx) {
-        if !self.can_restart() {
+        if !self.ready_to_restart() {
             return self.note(
                 "Finish requests and save or close drafts before restarting",
                 true,
@@ -152,7 +168,7 @@ impl InsomniaAppView {
         self.update_phase = UpdatePhase::Downloading {
             job: task.abort_handle(),
             progress: UpdateProgress::Connecting,
-            restart: self.can_restart(),
+            restart: self.ready_to_restart(),
         };
         self.message = None;
         cx.notify();
@@ -178,7 +194,7 @@ impl InsomniaAppView {
                 if job.id() != id {
                     return;
                 }
-                let restart = *restart && w.is_window_active() && v.can_restart();
+                let restart = *restart && w.is_window_active() && v.ready_to_restart();
                 match result {
                     Ok(apply) => {
                         v.update_phase = UpdatePhase::Ready(apply);
@@ -214,7 +230,7 @@ impl InsomniaAppView {
             UpdatePhase::Idle => {
                 let url =
                     format!("https://github.com/Anerson-Auf/Rustsomnia/releases/tag/v{version}");
-                let action = if self.can_restart() {
+                let action = if self.ready_to_restart() {
                     "Update & restart"
                 } else {
                     "Download"

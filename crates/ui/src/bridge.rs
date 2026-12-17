@@ -57,6 +57,12 @@ pub struct Login {
     pub issuer: String,
 }
 pub trait AppServices: Send + Sync + 'static {
+    fn edit_workspace(
+        &self,
+        workspace: Uuid,
+        edit: insomnia_application::ports::WorkspaceEdit,
+    ) -> BoxFuture<'_, Result<insomnia_application::ports::WorkspaceEdit, StorageError>>;
+    fn mcp_access(&self, grant: Uuid) -> BoxFuture<'_, Result<String, String>>;
     fn login(
         &self,
         config: Login,
@@ -65,6 +71,12 @@ pub trait AppServices: Send + Sync + 'static {
     fn fetch_spec(&self, url: String) -> BoxFuture<'_, Result<Vec<u8>, String>>;
     fn read_local(&self, key: &str) -> Result<Option<String>, String>;
     fn write_local(&self, key: &str, value: String) -> Result<(), String>;
+    /// Atomically replace the recovery index. None retains an existing encrypted part.
+    fn write_recovery(
+        &self,
+        index: String,
+        parts: Vec<(Uuid, Option<String>)>,
+    ) -> Result<(), String>;
     fn cookies(&self, scope: SessionScope) -> Vec<(String, Vec<String>)>;
     fn forget_cookies(&self, scope: SessionScope, origin: &str, name: Option<&str>);
     fn stream(
@@ -82,7 +94,17 @@ pub trait AppServices: Send + Sync + 'static {
         version: String,
         progress: tokio::sync::watch::Sender<UpdateProgress>,
     ) -> BoxFuture<'_, Result<ApplyUpdate, String>>;
-    fn load_workspaces(&self) -> BoxFuture<'_, Result<Vec<Workspace>, StorageError>>;
+    fn workspace_index(
+        &self,
+        id: Uuid,
+        open: Vec<Uuid>,
+    ) -> BoxFuture<'_, Result<Workspace, StorageError>>;
+    fn request_details(
+        &self,
+        id: Uuid,
+        requests: Vec<Uuid>,
+    ) -> BoxFuture<'_, Result<Vec<(Uuid, Request)>, StorageError>>;
+    fn load_workspace(&self, id: Uuid) -> BoxFuture<'_, Result<Workspace, StorageError>>;
     fn create_workspace(&self, name: String) -> BoxFuture<'_, Result<Workspace, StorageError>>;
     fn create_collection(
         &self,

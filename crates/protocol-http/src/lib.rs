@@ -4,6 +4,7 @@ use std::sync::Arc;
 use insomnia_application::{
     contracts::{ExecutionError, ExecutionResponse, PreparedRequest},
     ports::HttpExecutor,
+    request_validation::{RequestValidator, ValidatedRequest},
 };
 
 use insomnia_domain::{Auth as DomainAuth, Body as DomainBody, SomniaMethod};
@@ -14,10 +15,7 @@ use insomnia_request_engine::{
     Request as EngineRequest, RequestEngine,
 };
 
-use reqwest::{
-    Method, Url,
-    header::{HeaderMap, HeaderName, HeaderValue},
-};
+use reqwest::Method;
 
 #[derive(Clone)]
 pub struct HttpExecutorAdapter {
@@ -41,6 +39,19 @@ impl HttpExecutorAdapter {
 
 impl HttpExecutor for HttpExecutorAdapter {
     async fn execute(&self, request: PreparedRequest) -> Result<ExecutionResponse, ExecutionError> {
+        let request = RequestValidator::for_execution(request)
+            .map_err(|e| ExecutionError::InvalidRequest(e.to_string()))?;
+        self.execute_validated(request).await
+    }
+
+    async fn execute_validated(
+        &self,
+        validated: ValidatedRequest,
+    ) -> Result<ExecutionResponse, ExecutionError> {
+        let (request, parsed) = validated.into_parts();
+        let base_url = parsed.url;
+        let mut headers = parsed.headers;
+        drop((request.url, request.headers));
         let method = match request.method {
             SomniaMethod::Get => Method::GET,
             SomniaMethod::Post => Method::POST,
@@ -56,9 +67,6 @@ impl HttpExecutor for HttpExecutorAdapter {
             }
         };
 
-        let base_url =
-            Url::parse(&request.url).map_err(|e| ExecutionError::InvalidRequest(e.to_string()))?;
-
         if self
             .bound_origin
             .as_deref()
@@ -68,18 +76,6 @@ impl HttpExecutor for HttpExecutorAdapter {
                 "Server changed. Review OAuth and TLS settings for this request.".into(),
             ));
         }
-        let mut headers = HeaderMap::new();
-
-        for header in request.headers {
-            let name = HeaderName::from_bytes(header.name.as_bytes())
-                .map_err(|e| ExecutionError::InvalidRequest(e.to_string()))?;
-
-            let value = HeaderValue::from_str(&header.value)
-                .map_err(|e| ExecutionError::InvalidRequest(e.to_string()))?;
-
-            headers.append(name, value);
-        }
-
         let query = request
             .query
             .into_iter()
@@ -108,11 +104,9 @@ impl HttpExecutor for HttpExecutorAdapter {
         let body = match request.body {
             Some(DomainBody::Raw(value)) => Some(EngineBody::Raw(value)),
 
-            Some(DomainBody::Json(value)) => {
-                let json = serde_json::from_str(&value)
-                    .map_err(|e| ExecutionError::InvalidRequest(e.to_string()))?;
-
-                Some(EngineBody::Json(json))
+            Some(DomainBody::Json(raw)) => {
+                drop(raw);
+                parsed.json.map(EngineBody::Json)
             }
 
             Some(DomainBody::Form(fields)) => Some(EngineBody::Form(
@@ -180,16 +174,15 @@ impl HttpExecutor for HttpExecutorAdapter {
             timeout: None,
         };
 
-        let response =
-            self.engine.execute(engine_request).await.map_err(|e| {
-                match e.downcast_ref::<reqwest::Error>() {
-                    Some(err) if err.is_timeout() => ExecutionError::Timeout,
-                    Some(err) if err.is_connect() => ExecutionError::Connection,
-                    Some(err) if err.is_body() => ExecutionError::BodyRead,
-                    Some(_) => ExecutionError::Other("Network error".into()),
-                    None => ExecutionError::Other(e.to_string()),
-                }
-            })?;
+        let mut response = self.engine.execute(engine_request).await.map_err(|e| {
+            match e.downcast_ref::<reqwest::Error>() {
+                Some(err) if err.is_timeout() => ExecutionError::Timeout,
+                Some(err) if err.is_connect() => ExecutionError::Connection,
+                Some(err) if err.is_body() => ExecutionError::BodyRead,
+                Some(_) => ExecutionError::Other("Network error".into()),
+                None => ExecutionError::Other(e.to_string()),
+            }
+        })?;
 
         let response_headers = response
             .headers()
@@ -205,7 +198,7 @@ impl HttpExecutor for HttpExecutorAdapter {
         Ok(ExecutionResponse {
             status: response.status(),
             headers: response_headers,
-            body: response.body().to_vec(),
+            body: response.take_body(),
             elapsed: response.elapsed(),
             body_size: response.body_size(),
             headers_elapsed: response.headers_elapsed,

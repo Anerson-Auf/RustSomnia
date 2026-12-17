@@ -1,0 +1,17 @@
+[package]
+name = "rustsomnia-sync"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+insomnia-domain = { workspace = true, features = ["serde"] }
+base64 = "0.23"
+ring = "0.17"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["rt", "time", "macros", "process", "io-util"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }

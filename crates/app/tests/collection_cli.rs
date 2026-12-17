@@ -63,6 +63,59 @@ fn command_checks_origin_and_writes_before_the_first_send() {
 }
 
 #[test]
+fn postman_scripts_require_consent_and_remain_visible_in_junit() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", socket.local_addr().unwrap());
+    socket.set_nonblocking(true).unwrap();
+    let request = serde_json::json!({"request":{"method":"GET","url":"{{base_url}}/status"}});
+    let mut collection = serde_json::json!({"info":{"name":"private"},"item":[{"item":[request]}]});
+    for path in ["", "/item/0", "/item/0/item/0"] {
+        collection.pointer_mut(path).unwrap()["event"] = serde_json::json!([
+            {"listen":"test","script":{"exec":["pm.response.to.have.status(418); /* private */"]}},
+            {"listen":"prerequest","script":{"exec":"private"}},
+            {"disabled":true,"script":{"exec":"private"}},
+            {"script":{"exec":[" "]}}
+        ]);
+        std::fs::write(dir.path().join("collection.json"), collection.to_string()).unwrap();
+        let out = run(&dir, &origin, &[]);
+        assert_eq!(out.status.code(), Some(2));
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(error.contains("--skip-postman-scripts") && !error.contains("private"));
+        assert_eq!(
+            socket.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        if path != "/item/0/item/0" {
+            collection.pointer_mut(path).unwrap()["event"] = serde_json::json!([]);
+        }
+    }
+    socket.set_nonblocking(false).unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut client, _) = socket.accept().unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        client.read(&mut [0; 4096]).unwrap();
+        client
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+            .unwrap();
+    });
+    let out = run(
+        &dir,
+        &origin,
+        &["--skip-postman-scripts", "--junit", "result.xml"],
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    server.join().unwrap();
+    let xml = std::fs::read_to_string(dir.path().join("result.xml")).unwrap();
+    assert!(xml.contains("tests=\"3\" failures=\"0\" skipped=\"2\""));
+    assert_eq!(xml.matches("<skipped ").count(), 2);
+    assert!(!xml.contains("private"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Skipped 2"));
+}
+
+#[test]
 fn actions_require_opt_in_and_only_publish_successful_responses() {
     let dir = tempfile::tempdir().unwrap();
     fixture(

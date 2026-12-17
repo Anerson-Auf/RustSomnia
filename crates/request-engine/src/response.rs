@@ -28,6 +28,10 @@ impl RequestResponse {
     pub fn body(&self) -> &bytes::Bytes {
         &self.body
     }
+    /// Transfer the preview buffer to the caller. The full response size is unchanged.
+    pub fn take_body(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.body).into()
+    }
     pub fn elapsed(&self) -> Duration {
         self.elapsed
     }
@@ -85,5 +89,26 @@ impl RequestResponse {
             full_body,
             elapsed: elapsed + started.elapsed(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn transfers_the_preview_without_copying_or_changing_the_size() {
+        let data = vec![0x5a; 512 * 1024 + 1];
+        let response = reqwest::Response::from(http::Response::new(data));
+        let mut response = RequestResponse::from_response(response, Duration::ZERO)
+            .await
+            .unwrap();
+        let ptr = response.body().as_ptr();
+        let preview = response.take_body();
+        assert_eq!(ptr, preview.as_ptr());
+        assert_eq!(preview.len(), 512 * 1024);
+        assert!(response.body().is_empty());
+        assert_eq!(response.body_size(), 512 * 1024 + 1);
+        assert!(response.full_body.is_some());
     }
 }

@@ -45,9 +45,10 @@ pub(super) struct Record {
 
 #[derive(Default)]
 pub(super) struct Outcome {
-    pub failure: Option<&'static str>,
+    pub failure: Option<insomnia_plugin_host::Failure>,
     pub record: Record,
     pub preview: Option<String>,
+    pub finished: Duration,
 }
 
 const PREVIEW_SIZE: usize = 32 * 1024;
@@ -105,7 +106,7 @@ async fn execute(
                 .iter()
                 .find(|h| h.name.eq_ignore_ascii_case("content-type"))
                 .map(|h| h.value.as_str());
-            let failure = plan.checks.failure(response.status, content_type);
+            let failure = plan.checks.evaluate(response.status, content_type);
             (
                 Some(response.status),
                 response.body_size,
@@ -143,6 +144,7 @@ async fn execute(
         },
         failure,
         preview: Some(body),
+        finished: Duration::ZERO,
     }
 }
 
@@ -165,6 +167,31 @@ pub(super) async fn run(
     .await
 }
 
+// Keep receiving while the UI is between frames. The plan caps the number of
+// outcomes and the scheduler accounts for all retained previews before sending.
+pub(super) async fn collect(mut rx: mpsc::Receiver<Outcome>, updates: mpsc::Sender<Vec<Outcome>>) {
+    let mut batch = Vec::new();
+    let mut next = Instant::now();
+    loop {
+        tokio::select! {
+            biased;
+            _=updates.closed()=>return,
+            _=sleep_until(next),if !batch.is_empty()=>{
+                if let Ok(permit)=updates.try_reserve(){
+                    permit.send(std::mem::take(&mut batch));
+                }
+                next=Instant::now()+Duration::from_millis(32);
+            }
+            count=rx.recv_many(&mut batch,256)=>{
+                if count==0{
+                    if !batch.is_empty(){let _=updates.send(batch).await;}
+                    return;
+                }
+            }
+        }
+    }
+}
+
 async fn schedule<F>(
     plan: &Plan,
     mut paused: watch::Receiver<bool>,
@@ -175,6 +202,7 @@ where
     F: std::future::Future<Output = Outcome> + Send + 'static,
 {
     let mut workers = JoinSet::<Outcome>::new();
+    let started = Instant::now();
     let mut next = 0;
     let mut last = None;
     let mut ready = None;
@@ -206,6 +234,7 @@ where
                         out.preview = None;
                     }
                 }
+                out.finished=started.elapsed();
                 if tx.send(out).await.is_err() { return Ok(()); }
             }
             _ = async {
@@ -317,6 +346,7 @@ mod tests {
                 success,
             },
             preview: None,
+            finished: Duration::ZERO,
         }
     }
 
@@ -384,5 +414,57 @@ mod tests {
             deadline(start, Some(start), Duration::ZERO, Duration::ZERO),
             start
         );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_blocked_view_cannot_stall_the_scheduler_or_lose_the_last_batch() {
+        let (_control, paused) = watch::channel(false);
+        let (tx, rx) = mpsc::channel(128);
+        let (updates, mut batches) = mpsc::channel(1);
+        let collector = tokio::spawn(collect(rx, updates));
+        let mut p = plan(32);
+        p.order = std::iter::repeat_n(0, 10_000).collect();
+        let mut rows = Vec::new();
+        timeout(
+            Duration::from_secs(5),
+            schedule(&p, paused, tx, |i| async move { result(i, true) }),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        while let Some(mut batch) = batches.recv().await {
+            assert!(!batch.is_empty());
+            rows.append(&mut batch);
+        }
+        collector.await.unwrap();
+        assert_eq!(rows.len(), 10_000);
+        assert!(
+            rows.windows(2)
+                .all(|pair| pair[0].finished <= pair[1].finished)
+        );
+        rows.sort_unstable_by_key(|row| row.record.number);
+        assert!(
+            rows.iter()
+                .enumerate()
+                .all(|(i, row)| row.record.number == i + 1)
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn pause_can_publish_partial_results_and_cancellation_flushes_the_tail() {
+        let (tx, rx) = mpsc::channel(128);
+        let (updates, mut batches) = mpsc::channel(1);
+        let collector = tokio::spawn(collect(rx, updates));
+        tx.send(result(0, true)).await.unwrap();
+        let first = timeout(Duration::from_secs(2), batches.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.len(), 1);
+        tx.send(result(1, false)).await.unwrap();
+        drop(tx);
+        assert!(!batches.recv().await.unwrap()[0].record.success);
+        assert!(batches.recv().await.is_none());
+        collector.await.unwrap();
     }
 }

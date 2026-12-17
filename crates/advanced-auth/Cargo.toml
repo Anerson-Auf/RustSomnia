@@ -1,0 +1,21 @@
+[package]
+name = "insomnia-advanced-auth"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+insomnia-application = { workspace = true }
+insomnia-domain = { workspace = true }
+curl = { version = "0.4.51", features = ["static-curl"] }
+http-auth = { version = "0.1.10", default-features = false, features = ["digest-scheme"] }
+oauth1-request = { version = "0.6.1", default-features = false, features = ["std", "hmac-sha1"] }
+serde_json = "1"
+url = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Networking_WinHttp"] }
+
+[dev-dependencies]
+sha2 = "0.10"

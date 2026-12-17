@@ -2,9 +2,12 @@
 resolver = "3"
 members = [
     "crates/domain",
+    "crates/advanced-auth",
     "crates/application",
     "crates/request-engine",
+    "crates/sync",
     "crates/storage",
+    "crates/mcp",
     "crates/plugin-api",
     "crates/plugin-host",
     "crates/protocol-http",
@@ -14,7 +17,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.5"
+version = "0.2.6"
 edition = "2024"
 license = "MIT"
 rust-version = "1.89"

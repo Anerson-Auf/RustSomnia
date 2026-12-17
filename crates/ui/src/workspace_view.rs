@@ -1,18 +1,27 @@
 mod automation;
 mod commands;
+mod environment;
 mod generate;
+mod graphql;
 pub(crate) mod session;
+mod spec_editor;
 use session::Desktop;
 mod duration;
 mod editor;
+mod edits;
+use insomnia_application::ports::WorkspaceEdit;
+mod details;
 mod execution;
 mod inspector;
 mod language;
 mod layout;
+mod local_mock;
 mod media;
 use language::tr;
+mod git_sync;
 mod migration;
 mod panels;
+mod portable;
 mod responses;
 mod runner;
 use responses::Response;
@@ -26,6 +35,7 @@ use crate::{
     transfer::{self, METHODS, method},
 };
 use commands::*;
+mod single;
 use gpui::{
     App, ClipboardItem, Context, Entity, FocusHandle, Focusable, Hsla, KeystrokeEvent, MouseButton,
     MouseMoveEvent, PromptLevel, SharedString, Window, div, prelude::*, px, relative,
@@ -41,6 +51,7 @@ use insomnia_application::{
 };
 use insomnia_domain::*;
 use panels::*;
+mod mcp;
 use std::{collections::HashSet, time::Duration};
 use tab::*;
 use updates::UpdatePhase;
@@ -105,6 +116,7 @@ fn apply_move(nodes: &mut [Collection], placement: RequestPlacement) -> Option<(
 pub struct InsomniaAppView {
     services: SharedServices,
     workspaces: Vec<Workspace>,
+    directory: Vec<WorkspaceSummary>,
     workspace: usize,
     tabs: Vec<Tab>,
     tab_scroll: gpui::ScrollHandle,
@@ -112,18 +124,23 @@ pub struct InsomniaAppView {
     expanded: HashSet<Uuid>,
     root: FocusHandle,
     panel: Option<Panel>,
-    login_pending: bool,
+    login_pending: Option<automation::PendingLogin>,
     notice_id: u64,
     message: Option<(String, bool)>,
+    single: Option<single::Single>,
     writing: bool,
+    saved_revision: u64,
+    git_sync: Option<git_sync::Client>,
     sidebar: bool,
+    inherited: std::cell::OnceCell<Environment>,
     stack: bool,
     left: f32,
     right: f32,
     resize: Option<bool>,
+    local_mock: Option<local_mock::LocalMock>,
     desktop: Desktop,
     closed: Vec<session::Opened>,
-    state_lock: std::sync::Arc<std::sync::Mutex<u64>>,
+    state_lock: std::sync::Arc<std::sync::Mutex<session::Writer>>,
     checkpoint: u64,
     last_stamp: Option<u64>,
     recovery_error: bool,
@@ -131,27 +148,26 @@ pub struct InsomniaAppView {
     zen: bool,
     full_response: bool,
     timeout: u64,
+    mcp: Option<mcp::Tools>,
     update: Option<String>,
     checking: bool,
     update_phase: UpdatePhase,
     held: Option<String>,
     grpc: Option<grpc::Client>,
     runner: Option<runner::Runner>,
+    contract: Option<spec_editor::Draft>,
     browser: Option<migration::Browser>,
     repeat: Option<(Uuid, Uuid, Duration)>,
 }
 impl InsomniaAppView {
     pub(crate) fn new(
         services: SharedServices,
-        mut workspaces: Vec<Workspace>,
+        initial: WorkspaceStartup,
         desktop: Result<Desktop, String>,
         w: &mut Window,
         cx: &mut Cx,
     ) -> Self {
-        if workspaces.is_empty() {
-            workspaces.push(Workspace::new("My Workspace"))
-        }
-        let expanded = workspaces[0].collections.iter().map(|c| c.id).collect();
+        let expanded = initial.active.collections.iter().map(|c| c.id).collect();
         let root = cx.focus_handle();
         w.focus(&root, cx);
         // GPUI dispatches editor keybindings before key-down listeners. Reserve
@@ -163,29 +179,31 @@ impl InsomniaAppView {
         .detach();
         let recovery_error = desktop.is_err();
         let desktop = desktop.unwrap_or_default();
-        let workspace = workspaces
-            .iter()
-            .position(|s| Some(s.id) == desktop.workspace)
-            .unwrap_or(0);
         let mut view = Self {
             services,
-            workspaces,
-            workspace,
+            workspaces: vec![initial.active],
+            directory: initial.directory,
+            workspace: 0,
             tabs: vec![],
             tab_scroll: gpui::ScrollHandle::new(),
             active: None,
             expanded,
             root,
             panel: None,
-            login_pending: false,
+            login_pending: None,
             notice_id: 0,
             message: None,
+            single: None,
             writing: false,
+            saved_revision: 0,
+            git_sync: None,
             sidebar: true,
+            inherited: Default::default(),
             stack: false,
             left: 250.,
             right: 470.,
             resize: None,
+            local_mock: None,
             desktop,
             closed: Vec::new(),
             state_lock: Default::default(),
@@ -196,12 +214,14 @@ impl InsomniaAppView {
             zen: false,
             full_response: false,
             timeout: 30,
+            mcp: None,
             update: None,
             checking: false,
             update_phase: UpdatePhase::Idle,
             held: None,
             grpc: None,
             runner: None,
+            contract: None,
             browser: None,
             repeat: None,
         };
@@ -241,12 +261,6 @@ impl InsomniaAppView {
     }
     fn ws(&self) -> &Workspace {
         &self.workspaces[self.workspace]
-    }
-    fn environment(&self) -> Option<&Environment> {
-        self.ws()
-            .environments
-            .iter()
-            .find(|env| Some(env.id) == self.ws().active_environment)
     }
     fn scope(&self) -> crate::bridge::SessionScope {
         crate::bridge::SessionScope(self.ws().id, self.environment().map(|e| e.id))
@@ -295,6 +309,23 @@ impl InsomniaAppView {
             self.repeat = None;
         }
         if self.tab(id).is_none() {
+            if self.ws().unloaded.contains(&id) {
+                let active = self.active;
+                return self.fetch_details(
+                    vec![id],
+                    move |v, w, cx| {
+                        if v.active == active
+                            && v.panel.is_none()
+                            && !v.runner_visible()
+                            && v.browser.is_none()
+                        {
+                            v.select(id, w, cx);
+                        }
+                    },
+                    w,
+                    cx,
+                );
+            }
             let Some((folder, r)) = locate(&self.ws().collections, id) else {
                 return;
             };
@@ -378,6 +409,7 @@ impl InsomniaAppView {
             return false;
         }
         if self.editing_panel()
+            || self.contract.as_ref().is_some_and(|s| s.dirty)
             || (self.tabs.iter().any(|t| t.dirty)
                 && (self.desktop.no_restore || self.recovery_error || self.desktop.no_drafts))
         {
@@ -422,6 +454,8 @@ impl InsomniaAppView {
                 v.writing = false;
                 match result {
                     Ok(value) => {
+                        v.saved_revision = v.saved_revision.wrapping_add(1);
+                        v.inherited.take();
                         v.note("Saved", false, cx);
                         after(v, value, w, cx);
                     }
@@ -451,12 +485,24 @@ impl InsomniaAppView {
                 Ok(ws)
             },
             move |v, ws, w, cx| {
+                if let Some(summary) = v.directory.iter_mut().find(|row| row.id == ws.id) {
+                    summary.name.clone_from(&ws.name);
+                } else {
+                    v.directory.push((&ws).into());
+                }
                 if let Some(index) = v.workspaces.iter().position(|x| x.id == ws.id) {
                     v.workspaces[index] = ws
                 } else {
                     v.workspaces.push(ws)
                 }
                 after(v, w, cx);
+                // An import may finish while another tab is being edited. The directory
+                // retains its entry even when we cannot activate it immediately.
+                if v.workspaces.len() > 2 {
+                    let active = v.ws().id;
+                    v.workspaces.retain(|ws| ws.id == active);
+                    v.workspace = 0;
+                }
             },
             w,
             cx,
@@ -492,22 +538,16 @@ impl InsomniaAppView {
             return self.note("Enter a request name", true, cx);
         }
         if !saved {
-            let mut ws = self.ws().clone();
-            if folder.is_none() && !ws.collections.is_empty() {
+            if folder.is_none() && !self.ws().collections.is_empty() {
                 return self.show(Menu::Destination(id, close), w, cx);
             }
-            let dest = folder.unwrap_or_else(|| {
-                let folder = Collection::new("Requests");
-                let id = folder.id;
-                ws.collections.push(folder);
-                id
-            });
-            let Some(parent) = folder_mut(&mut ws.collections, dest) else {
-                return self.note("Select another folder", true, cx);
-            };
-            parent.requests.push(r);
-            return self.persist(
-                ws,
+            let dest = folder.unwrap_or_else(Uuid::new_v4);
+            return self.edit(
+                WorkspaceEdit::AddRequest {
+                    folder: dest,
+                    create_folder: folder.is_none(),
+                    request: Box::new(r),
+                },
                 move |v, w, cx| v.saved(id, dest, rev, close, w, cx),
                 w,
                 cx,
@@ -528,6 +568,7 @@ impl InsomniaAppView {
                 if let Some(parent) = folder_mut(&mut v.workspaces[v.workspace].collections, folder)
                     && let Some(old) = parent.requests.iter_mut().find(|x| x.id == id)
                 {
+                    v.saved_revision = v.saved_revision.wrapping_add(1);
                     *old = r
                 }
                 v.saved(id, folder, rev, close, w, cx);
@@ -549,26 +590,14 @@ impl InsomniaAppView {
         if parent == Some(id) {
             return;
         }
-        fn take(nodes: &mut Vec<Collection>, id: Uuid) -> Option<Collection> {
-            if let Some(i) = nodes.iter().position(|f| f.id == id) {
-                return Some(nodes.remove(i));
-            }
-            nodes.iter_mut().find_map(|f| take(&mut f.collections, id))
+        if let Some(parent) = parent
+            && edits::folder(&self.ws().collections, id)
+                .is_some_and(|node| edits::folder(&node.collections, parent).is_some())
+        {
+            return self.note("A folder cannot contain itself", true, cx);
         }
-        let mut ws = self.ws().clone();
-        let Some(node) = take(&mut ws.collections, id) else {
-            return;
-        };
-        if let Some(dest) = parent {
-            let Some(target) = folder_mut(&mut ws.collections, dest) else {
-                return self.note("A folder cannot contain itself", true, cx);
-            };
-            target.collections.push(node);
-        } else {
-            ws.collections.push(node)
-        }
-        self.persist(
-            ws,
+        self.edit(
+            WorkspaceEdit::MoveFolder(id, parent),
             move |v, _, _| {
                 if let Some(parent) = parent {
                     v.expanded.insert(parent);
@@ -625,9 +654,16 @@ impl InsomniaAppView {
         cx.spawn_in(w, async move |this, cx| {
             if matches!(prompt.await, Ok(1)) {
                 let _ = this.update_in(cx, |v, w, cx| {
-                    let mut ws = v.ws().clone();
-                    if remove_request(&mut ws.collections, id).is_some() {
-                        v.persist(ws, move |v, w, cx| v.remove_tab(id, w, cx), w, cx)
+                    if let Some((folder, _)) = locate(&v.ws().collections, id) {
+                        v.edit(
+                            WorkspaceEdit::DeleteRequest {
+                                folder,
+                                request: id,
+                            },
+                            move |v, w, cx| v.remove_tab(id, w, cx),
+                            w,
+                            cx,
+                        )
                     }
                 });
             }

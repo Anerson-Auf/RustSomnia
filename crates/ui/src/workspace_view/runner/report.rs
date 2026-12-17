@@ -13,13 +13,13 @@ fn percentiles(times: &mut [u64]) -> Option<(u64, u64, u64, u64)> {
 }
 
 impl Report {
-    pub(super) fn stats(&self) -> String {
-        let mut times: Vec<_> = self.rows.iter().map(|o| o.record.elapsed_ms).collect();
-        let Some((min, avg, p95, max)) = percentiles(&mut times) else {
+    pub(super) fn stats(&mut self) -> String {
+        let times = &mut self.timings;
+        let Some((min, avg, p95, max)) = percentiles(times) else {
             return String::new();
         };
         let rps = times.len() as f64 / self.elapsed.as_secs_f64().max(0.001);
-        format!("min {min} · avg {avg} · P95 {p95} · max {max} ms  /  {rps:.1} req/s")
+        format!("min {min}, avg {avg}, P95 {p95}, max {max} ms  /  {rps:.1} req/s")
     }
 }
 

@@ -298,6 +298,9 @@ impl InsomniaAppView {
     }
 
     pub(super) fn scenario_action(&mut self, save: bool, w: &mut Window, cx: &mut Cx) {
+        if save && !self.ensure_runner_selection(|v, w, cx| v.scenario_action(true, w, cx), w, cx) {
+            return;
+        }
         let Some(r) = &self.runner else { return };
         let key = r.preset;
         let raw = read(&r.scenario_name, cx);
@@ -322,7 +325,7 @@ impl InsomniaAppView {
                 .map(|preset| {
                     self.desktop.save_scenario(key, name, preset);
                     self.revision += 1;
-                    "Saved locally"
+                    "Scenario saved locally"
                 })
         } else if let Some(preset) = self.desktop.scenario(key, name) {
             self.runner

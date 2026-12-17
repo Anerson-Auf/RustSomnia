@@ -254,10 +254,13 @@ fn save(path: &std::path::Path, bytes: &[u8]) -> Result<Action> {
 }
 impl InsomniaAppView {
     pub(super) fn scenario_file(&mut self, export: bool, w: &mut Window, cx: &mut Cx) {
-        let Some(r) = &self.runner else { return };
         if self.runner_busy() {
             return;
         }
+        if export && !self.ensure_runner_selection(|v, w, cx| v.scenario_file(true, w, cx), w, cx) {
+            return;
+        }
+        let Some(r) = &self.runner else { return };
         let source = if export {
             match self
                 .plan(r, cx)
@@ -277,9 +280,7 @@ impl InsomniaAppView {
             w.prompt(
                 PromptLevel::Warning,
                 tr("Export scenario as plain JSON?"),
-                Some(tr(
-                    "Includes names, checks and all input rows. Remove sensitive data first.",
-                )),
+                Some(tr("Includes names, built-in checks and all input rows. WebAssembly plugins stay local. Remove sensitive data first.")),
                 &[tr("Cancel"), tr("Export")],
                 cx,
             )

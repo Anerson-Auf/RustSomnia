@@ -22,10 +22,13 @@ use insomnia_protocol_http::HttpExecutorAdapter;
 use insomnia_request_engine::RequestEngine;
 use insomnia_storage::{SqliteStorageError, SqliteWorkspaceRepository};
 
+mod profiles;
+
 pub struct AppContainer {
     pub storage: SqliteWorkspaceRepository,
     pub http_executor: HttpExecutorAdapter,
     sessions: Mutex<HashMap<SessionScope, Arc<RequestEngine>>>,
+    profiles: profiles::Clients,
 }
 
 impl AppContainer {
@@ -65,6 +68,7 @@ impl AppContainer {
             storage,
             http_executor,
             sessions: Mutex::default(),
+            profiles: Default::default(),
         })
     }
 
@@ -77,19 +81,44 @@ impl AppContainer {
             storage,
             http_executor,
             sessions: Mutex::default(),
+            profiles: Default::default(),
         })
     }
 
-    pub async fn ensure_default_workspace(&self) -> Result<Vec<Workspace>, StorageError> {
-        let workspaces = self.storage.find_all().await?;
-        if !workspaces.is_empty() {
-            return Ok(workspaces);
-        }
+    pub async fn startup(
+        &self,
+        preferred: Option<Uuid>,
+    ) -> Result<insomnia_domain::WorkspaceStartup, StorageError> {
+        self.resume(preferred, Vec::new()).await
+    }
 
-        let default_ws = CreateWorkspace::new(self.storage.clone())
-            .execute("Default Workspace")
-            .await?;
-        Ok(vec![default_ws])
+    pub async fn resume(
+        &self,
+        preferred: Option<Uuid>,
+        open: Vec<Uuid>,
+    ) -> Result<insomnia_domain::WorkspaceStartup, StorageError> {
+        let mut directory = self.storage.workspace_directory().await?;
+        let active = if let Some(row) = directory
+            .iter()
+            .find(|row| Some(row.id) == preferred)
+            .or_else(|| directory.first())
+        {
+            self.storage
+                .workspace_index(
+                    row.id,
+                    if preferred == Some(row.id) {
+                        open
+                    } else {
+                        Vec::new()
+                    },
+                )
+                .await?
+        } else {
+            let ws = self.create_workspace().execute("Default Workspace").await?;
+            directory.push((&ws).into());
+            ws
+        };
+        Ok(insomnia_domain::WorkspaceStartup { directory, active })
     }
 
     pub fn execute_request(&self) -> ExecuteRequest<HttpExecutorAdapter> {
@@ -170,6 +199,17 @@ pub fn default_database_path() -> PathBuf {
 }
 
 impl AppServices for AppContainer {
+    fn edit_workspace(
+        &self,
+        workspace: Uuid,
+        edit: insomnia_application::ports::WorkspaceEdit,
+    ) -> BoxFuture<'_, Result<insomnia_application::ports::WorkspaceEdit, StorageError>> {
+        Box::pin(self.storage.edit_workspace(workspace, edit))
+    }
+
+    fn mcp_access(&self, grant: Uuid) -> BoxFuture<'_, Result<String, String>> {
+        Box::pin(crate::oauth::access(&self.storage, grant))
+    }
     fn login(
         &self,
         config: insomnia_ui::bridge::Login,
@@ -218,6 +258,13 @@ impl AppServices for AppContainer {
     fn write_local(&self, key: &str, value: String) -> Result<(), String> {
         self.storage.write_local(key, value)
     }
+    fn write_recovery(
+        &self,
+        index: String,
+        parts: Vec<(Uuid, Option<String>)>,
+    ) -> Result<(), String> {
+        self.storage.write_recovery(index, parts)
+    }
     fn cookies(&self, scope: SessionScope) -> Vec<(String, Vec<String>)> {
         self.session(scope).cookies().entries()
     }
@@ -263,9 +310,27 @@ impl AppServices for AppContainer {
     ) -> BoxFuture<'_, Result<ApplyUpdate, String>> {
         Box::pin(crate::updates::prepare(version, progress))
     }
-    fn load_workspaces(&self) -> BoxFuture<'_, Result<Vec<Workspace>, StorageError>> {
-        let storage = self.storage.clone();
-        Box::pin(async move { GetWorkspaces::new(storage).execute().await })
+    fn workspace_index(
+        &self,
+        id: Uuid,
+        open: Vec<Uuid>,
+    ) -> BoxFuture<'_, Result<Workspace, StorageError>> {
+        Box::pin(self.storage.workspace_index(id, open))
+    }
+    fn request_details(
+        &self,
+        id: Uuid,
+        requests: Vec<Uuid>,
+    ) -> BoxFuture<'_, Result<Vec<(Uuid, Request)>, StorageError>> {
+        Box::pin(self.storage.request_details(id, requests))
+    }
+    fn load_workspace(&self, id: Uuid) -> BoxFuture<'_, Result<Workspace, StorageError>> {
+        Box::pin(async move {
+            self.storage
+                .find_by_id(id)
+                .await?
+                .ok_or_else(|| StorageError::Other("Workspace no longer exists".into()))
+        })
     }
 
     fn create_workspace(&self, name: String) -> BoxFuture<'_, Result<Workspace, StorageError>> {
@@ -373,8 +438,8 @@ impl AppServices for AppContainer {
         capture: insomnia_ui::bridge::ResponseCapture,
     ) -> BoxFuture<'_, Result<ExecutionResponse, ExecuteRequestError>> {
         Box::pin(async move {
-            let mut engine =
-                self.session(SessionScope(workspace, environment.as_ref().map(|e| e.id)));
+            let scope = SessionScope(workspace, environment.as_ref().map(|e| e.id));
+            let mut engine = self.session(scope);
             let mut bound = None;
             if let Some(profile) = options {
                 let invalid = |e: String| {
@@ -407,15 +472,18 @@ impl AppServices for AppContainer {
                     };
                     let identity = read(profile.identity).await.map_err(invalid)?;
                     let ca = read(profile.ca).await.map_err(invalid)?;
-                    engine = Arc::new(
-                        engine
-                            .with_transport(
-                                (!profile.proxy.is_empty()).then_some(profile.proxy.as_str()),
-                                identity.as_deref(),
-                                ca.as_deref(),
-                            )
-                            .map_err(|_| invalid("Check proxy, CA and client PEM files".into()))?,
-                    );
+                    engine = self
+                        .profiles
+                        .get(
+                            scope,
+                            &engine,
+                            bound.as_deref().unwrap_or_default(),
+                            &profile.proxy,
+                            identity.as_deref(),
+                            ca.as_deref(),
+                        )
+                        .await
+                        .map_err(|_| invalid("Check proxy, CA and client PEM files".into()))?;
                 }
                 if let Some(id) = profile.oauth {
                     if request

@@ -5,7 +5,7 @@ mod transfer;
 pub mod workspace_view;
 use gpui::{App, Application, Bounds, Platform, WindowBounds, WindowOptions, prelude::*, px, size};
 use gpui_component::{Root, ThemeMode};
-use insomnia_domain::Workspace;
+use insomnia_domain::WorkspaceStartup;
 use std::rc::Rc;
 use workspace_view::InsomniaAppView;
 
@@ -43,12 +43,31 @@ impl gpui::AssetSource for AppAssets {
     }
 }
 
+pub struct StartupSession(Result<workspace_view::session::Desktop, String>);
+
+impl StartupSession {
+    pub fn load(services: &bridge::SharedServices) -> Self {
+        Self(workspace_view::session::Desktop::load(services))
+    }
+    pub fn open_requests(&self) -> Vec<uuid::Uuid> {
+        self.0
+            .as_ref()
+            .ok()
+            .and_then(|d| d.workspace.map(|id| d.open_requests(id)))
+            .unwrap_or_default()
+    }
+    pub fn preferred_workspace(&self) -> Option<uuid::Uuid> {
+        self.0.as_ref().ok()?.workspace
+    }
+}
+
 pub fn run_ui_with_platform(
     platform: Rc<dyn Platform>,
     services: bridge::SharedServices,
-    initial_workspaces: Vec<Workspace>,
+    initial: WorkspaceStartup,
+    session: StartupSession,
 ) {
-    let desktop = workspace_view::session::Desktop::load(&services);
+    let desktop = session.0;
     Application::with_platform(platform)
         .with_assets(AppAssets)
         .run(move |cx: &mut App| {
@@ -74,9 +93,8 @@ pub fn run_ui_with_platform(
                 },
                 move |window, cx| {
                     window.set_window_title("Rustsomnia");
-                    let view = cx.new(|cx| {
-                        InsomniaAppView::new(services, initial_workspaces, desktop, window, cx)
-                    });
+                    let view =
+                        cx.new(|cx| InsomniaAppView::new(services, initial, desktop, window, cx));
                     let weak = view.downgrade();
                     window.on_window_should_close(cx, move |w, cx| {
                         weak.update(cx, |view, cx| view.should_close(w, cx))
