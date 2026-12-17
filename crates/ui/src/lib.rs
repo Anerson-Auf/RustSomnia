@@ -1,4 +1,5 @@
 pub mod bridge;
+pub mod contracts;
 pub mod theme;
 mod transfer;
 pub mod workspace_view;
