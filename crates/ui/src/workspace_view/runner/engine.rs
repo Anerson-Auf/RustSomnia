@@ -318,7 +318,7 @@ mod tests {
         let (updates, mut batches) = mpsc::channel(1);
         let collector = tokio::spawn(collect(rx, updates));
         let mut p = plan(32);
-        p.order = vec![0; 10_000];
+        p.order = std::iter::repeat_n(0, 10_000).collect();
         let mut rows = Vec::new();
         timeout(
             Duration::from_secs(5),
