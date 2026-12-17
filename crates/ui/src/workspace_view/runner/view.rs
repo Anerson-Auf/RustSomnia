@@ -460,10 +460,9 @@ impl Report {
                         let out = report.rows.get(i)?;
                         let rec = &out.record;
                         let req = &report.plan.targets[rec.target].request;
-                        let status = rec.status.map_or_else(
-                            || tr(if rec.skipped() { "Skipped" } else { "Error" }).to_owned(),
-                            |s| s.to_string(),
-                        );
+                        let status = rec
+                            .status
+                            .map_or_else(|| tr("Error").to_owned(), |s| s.to_string());
                         let select = report.selected == Some(i);
                         let mut line = row()
                             .px_1()
@@ -502,7 +501,11 @@ impl Report {
                                     } else {
                                         t.danger
                                     })
-                                    .child(status),
+                                    .child(if rec.skipped() {
+                                        tr("Skipped").to_owned()
+                                    } else {
+                                        status
+                                    }),
                             )
                             .when_some(out.failure.as_ref(), |line, failure| {
                                 let reason = tr(failure.reason);
