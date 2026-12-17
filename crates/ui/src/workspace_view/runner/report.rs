@@ -24,9 +24,32 @@ impl Report {
 }
 
 // Intentionally omit request names, URLs, credentials, response bodies and raw errors.
-fn export(rows: &[Record], json: bool) -> std::io::Result<Vec<u8>> {
+#[derive(serde::Serialize)]
+struct CheckedRow<'a> {
+    #[serde(flatten)]
+    record: &'a Record,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expected_status: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    step_failure: Option<&'static str>,
+}
+
+fn export(rows: &[Record], json: bool, targets: &[engine::Target]) -> std::io::Result<Vec<u8>> {
     if json {
-        return Ok(serde_json::to_vec_pretty(rows)?);
+        let results = rows.iter().map(|record| {
+            let step = targets.get(record.target).map(|t| &t.step);
+            CheckedRow {
+                record,
+                expected_status: step.and_then(|s| s.status),
+                max_ms: step.and_then(|s| s.max_ms),
+                step_failure: record.issue,
+            }
+        });
+        let mut bytes = Vec::new();
+        serde::Serializer::collect_seq(&mut serde_json::Serializer::pretty(&mut bytes), results)?;
+        return Ok(bytes);
     }
     let mut csv = String::from("number,target,status,elapsed_ms,bytes,success\r\n");
     for r in rows {
@@ -92,9 +115,11 @@ impl InsomniaAppView {
             let Ok(Ok(Some(path))) = path.await else {
                 return;
             };
-            let result =
-                tokio::task::spawn_blocking(move || std::fs::write(path, export(&rows, json)?))
-                    .await;
+            let targets = identity.targets.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                std::fs::write(path, export(&rows, json, &targets)?)
+            })
+            .await;
             let _ = this.update(cx, |v, cx| {
                 let failed = !matches!(result, Ok(Ok(())));
                 let msg = tr(if failed {
@@ -131,6 +156,39 @@ mod tests {
         );
     }
     #[test]
+    fn exports_only_numeric_expectations_and_fixed_failure_reasons() {
+        let target = engine::Target {
+            step: scenario::Step {
+                status: Some(201),
+                max_ms: Some(400),
+                header: "private header".into(),
+                expected: "private value".into(),
+                pointer: "/private".into(),
+                ..Default::default()
+            },
+            request: transfer::blank(),
+            options: None,
+            delay: Duration::ZERO,
+        };
+        let record = Record {
+            number: 1,
+            target: 0,
+            status: Some(403),
+            elapsed_ms: 47,
+            bytes: 18,
+            issue: Some("Step status mismatch"),
+            success: false,
+        };
+        let bytes = export(&[record], true, &[target]).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json[0]["expected_status"], 201);
+        assert_eq!(json[0]["status"], 403);
+        assert_eq!(json[0]["max_ms"], 400);
+        assert_eq!(json[0]["step_failure"], "Step status mismatch");
+        assert!(!String::from_utf8(bytes).unwrap().contains("private"));
+    }
+
+    #[test]
     fn missing_status_is_distinct_from_http_failure() {
         let rows = [Record {
             number: 1,
@@ -138,15 +196,16 @@ mod tests {
             status: None,
             elapsed_ms: 50,
             bytes: 0,
+            issue: None,
             success: false,
         }];
         assert!(
-            export(&rows, false)
+            export(&rows, false, &[])
                 .unwrap()
                 .ends_with(b"1,0,,50,0,false\r\n")
         );
         let json: serde_json::Value =
-            serde_json::from_slice(&export(&rows, true).unwrap()).unwrap();
+            serde_json::from_slice(&export(&rows, true, &[]).unwrap()).unwrap();
         assert!(json[0]["status"].is_null());
     }
 }

@@ -1,0 +1,18 @@
+# Create an order and check it
+
+Save a POST request to create an order and a GET request to read `{{base_url}}/orders/{{order_id}}`. Check the destination and choose a test environment.
+
+1. Open Runner with `Ctrl+Shift+R`, select both requests and put POST first. Set concurrency to 1.
+2. On POST, select Checks. Enter status `201`, JSON pointer `/id` and Pass as `order_id`. Apply the rule. If you already have a response open, the Check button in its JSON tree opens the step with the pointer filled in.
+3. On GET, set status `200`, pointer `/id` and Equals `{{order_id}}`. Leave Equals empty to check only that the field exists. The optional time limit covers the full request. Header names are case insensitive.
+4. Save the scenario, review the selected requests and run it. The confirmation counts requests that may write data. If a step misses its status or time limit, the result shows the expected and measured numbers. JSON comparisons hide both values. Response previews can still contain sensitive data.
+
+The JSON report includes `expected_status` and `max_ms` when configured. A failed step check adds `step_failure` with the reason. Header names, JSON pointers and compared values stay out of the report. CSV keeps its original six columns.
+
+Step checks apply alongside the common status and media type checks. A partial response cannot pass a JSON check. Only successful 2xx responses can supply a nonempty string, number or boolean. Values are substituted literally. Use them only in trusted templates.
+
+Each iteration starts without the output names, even if they exist in the active environment. A failure stops the sequence before further requests start. Review the sequence in New run before repeating it. Individual retries are disabled for chains.
+
+Save scenario replaces the local preset for the current folder or workspace. It stores request IDs, order, delays, settings and rules in desktop state. Use variable references for sensitive expectations. The active environment, output values and response bodies are excluded. Load scenario resolves the current requests and refuses to load if a step is missing.
+
+Choose `Copy checks` to copy a JSON array in the order of the selected steps. Each entry describes one request. The array excludes request content, environment values and results. Replace literal expectations with variable references before copying. The file is limited to 1 MiB. Keep requests in the same order in the target collection.

@@ -670,6 +670,7 @@ impl Tree {
 impl Node {
     fn render(&self, id: Uuid, index: usize, cx: &Cx) -> gpui::Div {
         let path = self.path.clone();
+        let pointer = path.clone();
         let branch = self.branch;
         let theme = Theme::default();
         row()
@@ -703,6 +704,13 @@ impl Node {
                         }
                     })),
             )
+            .when(!pointer.is_empty(), |el| {
+                el.child(
+                    btn(("json-rule", index), tr("Check"), "Step checks and outputs").on_click(
+                        cx.listener(move |v, _, w, cx| v.step_from_tree(id, &pointer, w, cx)),
+                    ),
+                )
+            })
             .child(
                 btn(
                     ("json-copy", index),

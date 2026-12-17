@@ -12,6 +12,78 @@ pub(super) fn tr(text: &str) -> &str {
         "Request Runner" => "Серийный запуск HTTP",
         "Run folder…" => "Запустить папку…",
         "Iterations" => "Повторы",
+        "Check" => "Проверить",
+        "Checks" => "Правила",
+        "Step checks and outputs" => "Проверки шага и передача значения",
+        "Copy checks" => "Копировать проверки",
+        "Copied step checks in selection order" => "Проверки скопированы в порядке выбранных шагов",
+        "Replace literal expectations with variables before copying" => {
+            "Замените ожидаемые значения переменными перед копированием"
+        }
+        "Check list is empty or too large" => "Список проверок пуст или слишком велик",
+        "Move up  Ctrl+↑" => "Выше  Ctrl+↑",
+        "Move down  Ctrl+↓" => "Ниже  Ctrl+↓",
+        "Save scenario" => "Сохранить сценарий",
+        "Load scenario" => "Открыть сценарий",
+        "Saved locally" => "Сценарий сохранён локально",
+        "Scenario loaded" => "Сценарий загружен",
+        "No saved scenario here" => "Здесь пока нет сохранённого сценария",
+        "Save the requests before saving a scenario" => "Сначала сохраните выбранные запросы",
+        "Saved scenario has unavailable steps" => "Часть шагов сценария недоступна",
+        "Review the full scenario before running it again" => {
+            "Проверьте сценарий перед повторным запуском"
+        }
+        "Status" => "Статус",
+        "Max time, ms" => "Лимит, мс",
+        "Required header" => "Обязательный заголовок",
+        "JSON pointer" => "Путь JSON Pointer",
+        "Equals" => "Равно",
+        "Pass as" => "Передать как",
+        "Apply" => "Применить",
+        "Clear rules" => "Сбросить правила",
+        "Step checks run in addition to the checks for all requests." => {
+            "Проверки шага действуют вместе с общими проверками."
+        }
+        "A pointer checks existence. Pass as creates a temporary variable for later steps. Use concurrency 1." => {
+            "Путь проверяет наличие поля. Чтобы передать значение следующим шагам, укажите имя переменной и задайте один поток."
+        }
+        "Values reset on each iteration. A failed step stops the scenario." => {
+            "Каждый повтор начинает с пустых переменных сценария. Ошибка останавливает запуск."
+        }
+        "Use a status from 100 to 599" => "Укажите статус от 100 до 599",
+        "Use a positive time limit" => "Укажите положительный лимит времени",
+        "Use a JSON pointer like /data/id" => "Укажите путь в формате /data/id",
+        "Select a JSON field first" => "Сначала выберите поле JSON",
+        "Use letters, digits or underscores for the output name" => {
+            "В имени допустимы латинские буквы, цифры и подчёркивания"
+        }
+        "Use a variable like {{order_id}}" => "Укажите переменную в формате {{order_id}}",
+        "Step rule is too long" => "Слишком длинное правило",
+        "Expected" => "Ожидалось",
+        "received" => "получено",
+        "Time limit" => "Лимит времени",
+        "elapsed" => "прошло",
+        "values hidden" => "значения скрыты",
+        "Step status mismatch" => "Неожиданный статус шага",
+        "Step too slow" => "Шаг превысил лимит времени",
+        "A step failed. Remaining requests were skipped." => {
+            "Шаг завершился с ошибкой. Оставшиеся запросы пропущены."
+        }
+        "Header missing" => "Нет заголовка",
+        "Incomplete JSON body" => "Неполный ответ JSON",
+        "Invalid JSON body" => "Ошибка формата JSON",
+        "JSON field missing" => "Нет поля JSON",
+        "Expected a JSON scalar" => "Нужно число, строка или логическое значение",
+        "Expected variable unavailable" => "Переменная для сравнения недоступна",
+        "JSON value mismatch" => "Другое значение поля JSON",
+        "Cannot pass this value" => "Значение нельзя передать",
+        "Select all steps that pass values or clear their outputs" => {
+            "Выберите шаги, передающие значения, или уберите передачу"
+        }
+        "Use a different output name for each step" => {
+            "Укажите разные имена переменных для каждого шага"
+        }
+        "Set concurrency to 1 to pass values" => "Для передачи значений задайте один поток",
         "Expected status" => "Ожидаемый статус",
         "Content-Type (optional)" => "Content-Type (необязательно)",
         "Use a status like 201, 2xx or 200-399" => "Укажите статус, например 201, 2xx или 200-399",

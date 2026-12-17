@@ -8,6 +8,7 @@ use tokio::{
 };
 
 pub(super) struct Target {
+    pub step: scenario::Step,
     pub request: Request,
     pub options: Option<Transport>,
     pub delay: Duration,
@@ -18,6 +19,7 @@ pub(super) struct Plan {
     pub checks: Arc<insomnia_plugin_host::Checks>,
     pub workspace: Uuid,
     pub env: Option<Environment>,
+    pub chained: bool,
     pub targets: Arc<Vec<Target>>,
     pub order: Vec<usize>,
     pub parallel: usize,
@@ -33,6 +35,8 @@ pub(super) struct Record {
     pub status: Option<u16>,
     pub elapsed_ms: u64,
     pub bytes: u64,
+    #[serde(skip)]
+    pub issue: Option<&'static str>,
     pub success: bool,
 }
 
@@ -54,22 +58,33 @@ fn preview(response: &ExecutionResponse) -> String {
     body
 }
 
-async fn execute(services: SharedServices, plan: Arc<Plan>, index: usize) -> Outcome {
+async fn execute(
+    services: SharedServices,
+    plan: Arc<Plan>,
+    index: usize,
+    outputs: Arc<scenario::Outputs>,
+) -> Outcome {
     let target = plan.order[index];
     let item = &plan.targets[target];
+    let env = outputs.environment(&plan, index);
+    let expected = item.step.expected_variable(env.as_ref());
     let start = Instant::now();
     let result = timeout(
         plan.timeout,
         services.execute_request(
             plan.workspace,
             item.request.clone(),
-            plan.env.clone(),
+            env,
             item.options.clone(),
             crate::bridge::ResponseCapture::Preview(PREVIEW_SIZE),
         ),
     )
     .await;
     let elapsed_ms = start.elapsed().as_millis() as u64;
+    let rule = match &result {
+        Ok(Ok(response)) => item.step.check(response, elapsed_ms, expected.as_deref()),
+        _ => Ok(None),
+    };
     let (status, bytes, body, failure) = match result {
         Ok(Ok(response)) => {
             let content_type = response
@@ -93,6 +108,14 @@ async fn execute(services: SharedServices, plan: Arc<Plan>, index: usize) -> Out
             None,
         ),
     };
+    let issue = match rule {
+        Ok(Some(value)) if failure.is_none() => {
+            outputs.put(&item.step.capture, value);
+            None
+        }
+        Err(msg) => Some(msg),
+        _ => None,
+    };
     Outcome {
         record: Record {
             number: index + 1,
@@ -100,7 +123,8 @@ async fn execute(services: SharedServices, plan: Arc<Plan>, index: usize) -> Out
             status,
             elapsed_ms,
             bytes,
-            success: status.is_some() && failure.is_none(),
+            issue,
+            success: status.is_some() && failure.is_none() && issue.is_none(),
         },
         failure,
         preview: Some(body),
@@ -119,8 +143,9 @@ pub(super) async fn run(
     paused: watch::Receiver<bool>,
     tx: mpsc::Sender<Outcome>,
 ) -> Result<(), &'static str> {
+    let outputs = Arc::new(scenario::Outputs::new());
     schedule(&plan, paused, tx, |index| {
-        execute(services.clone(), plan.clone(), index)
+        execute(services.clone(), plan.clone(), index, outputs.clone())
     })
     .await
 }
@@ -188,7 +213,9 @@ mod tests {
             checks: Arc::new(insomnia_plugin_host::Checks::http("200-399", "").unwrap()),
             workspace: Uuid::nil(),
             env: None,
+            chained: false,
             targets: Arc::new(vec![Target {
+                step: scenario::Step::default(),
                 request: transfer::blank(),
                 options: None,
                 delay: Duration::ZERO,
@@ -201,6 +228,36 @@ mod tests {
         }
     }
 
+    #[test]
+    fn outputs_are_private_to_one_round_and_retry() {
+        let mut p = plan(1);
+        p.chained = true;
+        let ts = Arc::get_mut(&mut p.targets).unwrap();
+        ts.push(Target {
+            step: scenario::Step::default(),
+            request: transfer::blank(),
+            options: None,
+            delay: Duration::ZERO,
+        });
+        let vars = scenario::Outputs::new();
+        let first = vars.environment(&p, 0).unwrap();
+        assert!(first.variables.is_empty());
+        vars.put("id", "42".into());
+        let second = vars.environment(&p, 1).unwrap();
+        assert_eq!(second.id, first.id);
+        assert!(second.variables["id"].secret);
+        assert_eq!(second.variables["id"].value, "42");
+        assert!(
+            scenario::Outputs::new()
+                .environment(&p, 0)
+                .unwrap()
+                .variables
+                .is_empty()
+        );
+        assert!(vars.environment(&p, 2).unwrap().variables.is_empty());
+        assert!(p.env.is_none());
+    }
+
     fn result(index: usize, success: bool) -> Outcome {
         Outcome {
             failure: None,
@@ -210,6 +267,7 @@ mod tests {
                 status: None,
                 elapsed_ms: 1,
                 bytes: 0,
+                issue: None,
                 success,
             },
             preview: None,

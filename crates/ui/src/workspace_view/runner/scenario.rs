@@ -1,0 +1,340 @@
+use super::*;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(super) struct Step {
+    pub status: Option<u16>,
+    pub max_ms: Option<u64>,
+    pub header: String,
+    pub pointer: String,
+    pub expected: String,
+    pub capture: String,
+}
+
+fn name_ok(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 80 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+}
+
+impl Step {
+    // Both the desktop and JUnit expose only numeric measurements and fixed messages.
+    pub(super) fn failure_detail(
+        &self,
+        rec: &engine::Record,
+        translate: fn(&str) -> &str,
+    ) -> Option<String> {
+        let issue = rec.issue?;
+        Some(match (issue, self.status, rec.status, self.max_ms) {
+            ("Step status mismatch", Some(want), Some(got), _) => format!(
+                "{} HTTP {want}, {} HTTP {got}",
+                translate("Expected"),
+                translate("received")
+            ),
+            ("Step too slow", _, _, Some(limit)) => format!(
+                "{} {limit} ms, {} {} ms",
+                translate("Time limit"),
+                translate("elapsed"),
+                rec.elapsed_ms
+            ),
+            ("JSON value mismatch", ..) => {
+                format!("{} ({})", translate(issue), translate("values hidden"))
+            }
+            _ => translate(issue).to_owned(),
+        })
+    }
+
+    pub(super) fn validate(&self) -> Result<(), &'static str> {
+        if self.status.is_some_and(|s| !(100..600).contains(&s)) {
+            return Err("Use a status from 100 to 599");
+        }
+        if self.max_ms == Some(0) {
+            return Err("Use a positive time limit");
+        }
+        if !self.pointer.is_empty()
+            && (!self.pointer.starts_with('/')
+                || self
+                    .pointer
+                    .match_indices('~')
+                    .any(|(i, _)| !matches!(self.pointer.as_bytes().get(i + 1), Some(b'0' | b'1'))))
+        {
+            return Err("Use a JSON pointer like /data/id");
+        }
+        if self.pointer.is_empty() && (!self.expected.is_empty() || !self.capture.is_empty()) {
+            return Err("Select a JSON field first");
+        }
+        if !self.capture.is_empty() && !name_ok(&self.capture) {
+            return Err("Use letters, digits or underscores for the output name");
+        }
+        if self.expected.starts_with("{{") && self.reference().is_none_or(|n| !name_ok(n)) {
+            return Err("Use a variable like {{order_id}}");
+        }
+        if self.header.len() > 256 || self.expected.len() > 4096 || self.pointer.len() > 4096 {
+            return Err("Step rule is too long");
+        }
+        Ok(())
+    }
+
+    pub(super) fn reference(&self) -> Option<&str> {
+        self.expected
+            .strip_prefix("{{")?
+            .strip_suffix("}}")
+            .map(str::trim)
+    }
+
+    pub(super) fn expected_variable(&self, env: Option<&Environment>) -> Option<String> {
+        let name = self.reference()?;
+        env?.variables
+            .get(name)
+            .filter(|v| v.enabled)
+            .map(|v| v.value.clone())
+    }
+
+    pub(super) fn check(
+        &self,
+        response: &ExecutionResponse,
+        elapsed: u64,
+        variable: Option<&str>,
+    ) -> Result<Option<String>, &'static str> {
+        if self.status.is_some_and(|s| s != response.status) {
+            return Err("Step status mismatch");
+        }
+        if self.max_ms.is_some_and(|ms| elapsed > ms) {
+            return Err("Step too slow");
+        }
+        if !self.header.is_empty()
+            && !response
+                .headers
+                .iter()
+                .any(|h| h.name.eq_ignore_ascii_case(&self.header))
+        {
+            return Err("Header missing");
+        }
+        if self.pointer.is_empty() {
+            return Ok(None);
+        }
+        if response.body_size != response.body.len() as u64 || response.full_body.is_some() {
+            return Err("Incomplete JSON body");
+        }
+        let json =
+            serde_json::from_slice::<Value>(&response.body).map_err(|_| "Invalid JSON body")?;
+        let v = json.pointer(&self.pointer).ok_or("JSON field missing")?;
+        if self.expected.is_empty() && self.capture.is_empty() {
+            return Ok(None);
+        }
+        if !matches!(v, Value::String(_) | Value::Bool(_) | Value::Number(_)) {
+            return Err("Expected a JSON scalar");
+        }
+        let actual = v
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| v.to_string());
+        if !self.expected.is_empty() {
+            let want = if self.reference().is_some() {
+                variable.ok_or("Expected variable unavailable")?
+            } else {
+                self.expected.as_str()
+            };
+            if actual != want {
+                return Err("JSON value mismatch");
+            }
+        }
+        if self.capture.is_empty() {
+            return Ok(None);
+        }
+        if !(200..300).contains(&response.status)
+            || actual.is_empty()
+            || actual.len() > 4096
+            || actual.contains(['\n', '\r', '\0'])
+        {
+            return Err("Cannot pass this value");
+        }
+        Ok(Some(actual))
+    }
+}
+
+pub(super) fn validate_steps(entries: &[Entry], parallel: usize) -> Result<bool, &'static str> {
+    let mut names = HashSet::new();
+    for entry in entries {
+        let s = &entry.step;
+        if entry.selected {
+            s.validate()?;
+        }
+        if !s.capture.is_empty() {
+            if !entry.selected {
+                return Err("Select all steps that pass values or clear their outputs");
+            }
+            if !names.insert(&s.capture) {
+                return Err("Use a different output name for each step");
+            }
+        }
+    }
+    if !names.is_empty() && parallel != 1 {
+        return Err("Set concurrency to 1 to pass values");
+    }
+    Ok(!names.is_empty())
+}
+
+// Owned by a single invocation, never by the plan kept for retry or by the desktop.
+pub(super) struct Outputs {
+    id: Uuid,
+    values: std::sync::Mutex<HashMap<String, String>>,
+}
+
+impl Outputs {
+    pub(super) fn new() -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            values: Default::default(),
+        }
+    }
+    pub(super) fn environment(&self, plan: &Plan, index: usize) -> Option<Environment> {
+        let mut env = plan.env.clone();
+        if plan.chained {
+            let env = env.get_or_insert_with(|| Environment {
+                id: self.id,
+                name: "Runner".into(),
+                variables: HashMap::new(),
+            });
+            let mut vars = self.values.lock().unwrap_or_else(|e| e.into_inner());
+            if index % plan.targets.len() == 0 {
+                vars.clear();
+            }
+            for (name, value) in vars.iter() {
+                env.variables.insert(
+                    name.clone(),
+                    EnvironmentValue {
+                        value: value.clone(),
+                        enabled: true,
+                        secret: true,
+                    },
+                );
+            }
+        }
+        env
+    }
+    pub(super) fn put(&self, name: &str, value: String) {
+        self.values
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(name.to_string(), value);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use insomnia_application::contracts::ResponseHeader;
+
+    fn response() -> ExecutionResponse {
+        let body = br#"{"a/b~":[{"id":42}],"other":"private"}"#.to_vec();
+        ExecutionResponse {
+            status: 201,
+            body_size: body.len() as u64,
+            body,
+            headers: vec![ResponseHeader {
+                name: "X-Id".into(),
+                value: "hidden".into(),
+            }],
+            headers_elapsed: Duration::ZERO,
+            dns: Duration::ZERO,
+            connect: Duration::ZERO,
+            elapsed: Duration::from_millis(2),
+            details: String::new(),
+            full_body: None,
+        }
+    }
+
+    #[test]
+    fn failure_details_show_measurements_but_never_templates_or_values() {
+        let step = Step {
+            status: Some(201),
+            max_ms: Some(75),
+            header: "private header".into(),
+            expected: "private literal".into(),
+            pointer: "/private".into(),
+            ..Step::default()
+        };
+        let mut row = engine::Record {
+            number: 1,
+            target: 0,
+            status: Some(409),
+            elapsed_ms: 91,
+            bytes: 1024,
+            issue: Some("Step status mismatch"),
+            success: false,
+        };
+        let detail = |r: &engine::Record| step.failure_detail(r, |text| text).unwrap();
+        assert_eq!(detail(&row), "Expected HTTP 201, received HTTP 409");
+        row.issue = Some("Step too slow");
+        assert_eq!(detail(&row), "Time limit 75 ms, elapsed 91 ms");
+        row.issue = Some("JSON value mismatch");
+        assert_eq!(detail(&row), "JSON value mismatch (values hidden)");
+        row.issue = None;
+        assert!(step.failure_detail(&row, |text| text).is_none());
+    }
+
+    #[test]
+    fn escaped_fields_and_private_expectations() {
+        let r = response();
+        let mut step = Step {
+            pointer: "/a~1b~0/0/id".into(),
+            capture: "order_id".into(),
+            status: Some(201),
+            max_ms: Some(30),
+            header: "x-id".into(),
+            ..Step::default()
+        };
+        assert_eq!(step.check(&r, 30, None).unwrap().as_deref(), Some("42"));
+        assert_eq!(step.check(&r, 31, None), Err("Step too slow"));
+        step.expected = "{{order_id}}".into();
+        assert_eq!(
+            step.check(&r, 0, None),
+            Err("Expected variable unavailable")
+        );
+        assert_eq!(
+            step.check(&r, 0, Some("secret")),
+            Err("JSON value mismatch")
+        );
+        assert!(step.check(&r, 0, Some("42")).is_ok());
+        step.header = "missing".into();
+        assert_eq!(step.check(&r, 0, None), Err("Header missing"));
+    }
+
+    #[test]
+    fn missing_partial_and_failed_responses_never_publish_outputs() {
+        let mut r = response();
+        let mut s = Step {
+            pointer: "/missing".into(),
+            capture: "id".into(),
+            ..Step::default()
+        };
+        assert_eq!(s.check(&r, 0, None), Err("JSON field missing"));
+        s.pointer = "/other".into();
+        r.status = 401;
+        assert_eq!(s.check(&r, 0, None), Err("Cannot pass this value"));
+        r.status = 201;
+        r.body_size += 1;
+        assert_eq!(s.check(&r, 0, None), Err("Incomplete JSON body"));
+    }
+    #[test]
+    fn no_parallel_or_ambiguous_producers() {
+        let entry = || Entry {
+            id: Uuid::new_v4(),
+            label: String::new(),
+            selected: true,
+            delay: None,
+            step: Step {
+                capture: "id".into(),
+                pointer: "/id".into(),
+                ..Step::default()
+            },
+        };
+        assert_eq!(validate_steps(&[entry()], 1), Ok(true));
+        assert!(validate_steps(&[entry(), entry()], 1).is_err());
+        assert!(validate_steps(&[entry()], 2).is_err());
+        let mut old = entry();
+        old.selected = false;
+        assert!(validate_steps(&[old], 1).is_err());
+    }
+}

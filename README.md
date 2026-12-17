@@ -32,6 +32,8 @@ Use the arrow keys to navigate, `Ctrl+Space` to toggle a row and `Ctrl+Enter` to
 
 Open Request Runner with `Ctrl+Shift+R` or choose `Run folder` from a folder’s menu. Set concurrency to 1 to run requests in order. Use intervals such as `250 ms`, `1.5 s` or `2 min` to space out starts.
 
+To pass a value between requests, open [the two-step order example](docs/scenarios.md). Move steps with the arrows or `Ctrl+Up` and `Ctrl+Down`. Use `Checks` on a row to add requirements for that request.
+
 Set the expected status to a code (`404`), a family (`2xx`) or a range (`200-399`, the default). To check the response format too, enter a Content-Type such as `application/json`. Leave it blank to accept any type. A mismatch counts as a failure for Stop on error, Retry and exported results.
 
 The report shows response times, including p95, and requests per second. CSV and JSON exports omit URLs, credentials and response bodies.
