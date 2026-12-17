@@ -2,6 +2,21 @@ use super::super::parse;
 use super::*;
 
 #[test]
+fn export_preserves_names_that_look_like_yaml_values() {
+    use crate::workspace_view::portable::encode_v5;
+    let mut group = Collection::new("001");
+    let mut request = transfer::blank();
+    request.name = "true".into();
+    request.url = "https://example.test/items".into();
+    group.requests.push(request);
+    let bytes = encode_v5(Uuid::new_v4(), &[group], true, None).unwrap().0;
+    let imported = parse(&bytes).unwrap();
+    let folder = &imported.workspace.collections[0].collections[0];
+    assert_eq!(folder.name, "001");
+    assert_eq!(folder.requests[0].name, "true");
+}
+
+#[test]
 fn export_round_trip_redacts_literals_and_maintains_stable_ids() {
     use crate::workspace_view::portable::encode_v5;
     let id = Uuid::new_v4();
@@ -47,7 +62,7 @@ fn export_round_trip_redacts_literals_and_maintains_stable_ids() {
     ] {
         assert!(!text.to_lowercase().contains(word))
     }
-    let doc: Value = serde_yaml_ng::from_slice(&bytes).unwrap();
+    let doc: Value = serde_saphyr::from_slice(&bytes).unwrap();
     assert_eq!(
         doc["collection"][0]["children"][0]["children"][0]["meta"]["id"],
         format!("req_{}", key.simple())
@@ -76,7 +91,7 @@ fn export_round_trip_redacts_literals_and_maintains_stable_ids() {
         Some(std::sync::Arc::new(links)),
     )
     .unwrap();
-    let reloaded: Value = serde_yaml_ng::from_slice(&again).unwrap();
+    let reloaded: Value = serde_saphyr::from_slice(&again).unwrap();
     assert_eq!(doc["meta"], reloaded["meta"]);
     assert_eq!(
         doc["environments"]["meta"],

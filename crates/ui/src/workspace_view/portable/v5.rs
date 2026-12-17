@@ -98,7 +98,7 @@ pub(in crate::workspace_view) fn encode_v5(
         "collection":collection,
         "environments":{"name":"Base Environment","meta":{"id":format!("env_{}",environment.simple())},"data":vars}
     });
-    let text = serde_yaml_ng::to_string(&doc).map_err(|_| "Could not export collection")?;
+    let text = serde_saphyr::to_string(&doc).map_err(|_| "Could not export collection")?;
     if text.len() > 16 * 1024 * 1024 {
         return Err("Collection template is too large");
     }
