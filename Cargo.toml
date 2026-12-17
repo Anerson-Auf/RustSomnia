@@ -5,6 +5,7 @@ members = [
     "crates/application",
     "crates/request-engine",
     "crates/storage",
+    "crates/mcp",
     "crates/plugin-api",
     "crates/plugin-host",
     "crates/protocol-http",

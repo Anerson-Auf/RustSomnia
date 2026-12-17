@@ -121,6 +121,9 @@ impl InsomniaAppView {
         if !matches!(self.update_phase, UpdatePhase::Ready(_)) {
             return;
         }
+        if self.mcp.is_some() {
+            return self.note("Close MCP before restarting", false, cx);
+        }
         if !self.flush_session(w, cx, false) {
             return;
         }

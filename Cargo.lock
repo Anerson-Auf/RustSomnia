@@ -3113,6 +3113,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "insomnia-mcp"
+version = "0.2.5"
+dependencies = [
+ "reqwest",
+ "serde_json",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "insomnia-plugin-api"
 version = "0.2.5"
 
@@ -3181,6 +3191,7 @@ dependencies = [
  "image",
  "insomnia-application",
  "insomnia-domain",
+ "insomnia-mcp",
  "insomnia-plugin-host",
  "quick-xml",
  "serde",

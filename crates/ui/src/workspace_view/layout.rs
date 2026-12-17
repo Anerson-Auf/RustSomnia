@@ -885,6 +885,8 @@ impl Render for InsomniaAppView {
         );
         if self.browser.is_some() {
             root = root.child(self.browser_view(w, cx))
+        } else if let Some(mcp) = &self.mcp {
+            root = root.child(mcp.view(w, cx))
         } else if self.runner_visible() {
             root = root.child(self.runner_view(w, cx))
         } else if self.panel.is_some() {

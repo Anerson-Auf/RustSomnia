@@ -96,6 +96,30 @@ pub(super) fn tr(text: &str) -> &str {
         "Rename request" => "Переименовать запрос",
         "Close tab" => "Закрыть вкладку",
         "Next tab" => "Следующая вкладка",
+        "MCP tools…" => "Инструменты MCP…",
+        "Close MCP before restarting" => "Закройте MCP перед перезапуском",
+        "MCP endpoint" => "Адрес сервера MCP",
+        "Filter tools" => "Фильтр инструментов",
+        "Select a tool to view its input schema" => "Выберите инструмент для просмотра схемы",
+        "Tool definition" => "Описание инструмента",
+        "JSON arguments" => "Аргументы JSON",
+        "Call tool" => "Вызвать инструмент",
+        "Tool result" => "Результат вызова",
+        "Waiting for MCP…" => "Ожидание ответа MCP…",
+        "MCP timeout" => "Время ожидания MCP истекло",
+        "MCP connection failed" => "Ошибка подключения к MCP",
+        "MCP server refused the request" => "Сервер MCP отклонил запрос",
+        "Call this tool with the displayed arguments? It may change remote data." => {
+            "Вызвать инструмент с этими аргументами? Данные на сервере могут измениться."
+        }
+        "MCP session expired. Reconnect before calling again." => {
+            "Сессия истекла. Подключитесь заново."
+        }
+        "Enter a JSON object" => "Введите объект JSON",
+        "MCP server returned a JSON-RPC error" => "Сервер MCP вернул ошибку JSON-RPC",
+        "Use an HTTPS endpoint or loopback IP without credentials, query or fragment" => {
+            "Укажите HTTPS или локальный IP без данных входа, параметров и фрагмента"
+        }
         "Previous tab" => "Предыдущая вкладка",
         "Paste cURL" => "Вставить cURL",
         "Import OpenAPI, Swagger, Postman or Insomnia…" => {
