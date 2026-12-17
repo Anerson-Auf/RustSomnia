@@ -85,7 +85,7 @@ pub fn run_ui_with_platform(
                 }
             })
             .detach();
-            cx.open_window(
+            let opening = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     window_min_size: Some(size(px(680.), px(510.))),
@@ -102,9 +102,18 @@ pub fn run_ui_with_platform(
                     });
                     cx.new(|cx| Root::new(view, window, cx))
                 },
-            )
-            .expect("Open Rustsomnia");
-            cx.activate(true);
+            );
+            cx.spawn(async move |cx| {
+                let result = opening.await;
+                cx.update(|cx| match result {
+                    Ok(_) => cx.activate(true),
+                    Err(error) => {
+                        eprintln!("Cannot open RustSomnia window. {error}");
+                        cx.quit();
+                    }
+                });
+            })
+            .detach();
         });
 }
 

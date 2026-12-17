@@ -20,7 +20,7 @@ members = [
 version = "0.2.6"
 edition = "2024"
 license = "MIT"
-rust-version = "1.94.1"
+rust-version = "1.100"
 
 [workspace.dependencies]
 insomnia-domain = { path = "crates/domain" }
