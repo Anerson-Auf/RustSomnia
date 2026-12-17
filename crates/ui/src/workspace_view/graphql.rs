@@ -2,7 +2,9 @@ use super::*;
 use layout::{btn, column, row};
 use serde_json::{Map, Value};
 
-const INTROSPECTION: &str = "query RustSomniaSchema { __schema { queryType { fields { name } } mutationType { fields { name } } } }";
+mod schema;
+use schema::Schema;
+const INTROSPECTION: &str = "query RustSomniaSchema { __schema { queryType { name } mutationType { name } subscriptionType { name } types { name fields(includeDeprecated: true) { name description args { name defaultValue type { kind name ofType { kind name ofType { kind name ofType { kind name ofType { kind name ofType { kind name ofType { kind name } } } } } } } } type { kind name ofType { kind name ofType { kind name ofType { kind name ofType { kind name ofType { kind name ofType { kind name } } } } } } } } } } }";
 
 pub(super) fn schema_body() -> Body {
     Body::Json(serde_json::json!({"query":INTROSPECTION}).to_string())
@@ -55,27 +57,48 @@ fn encode(query: &str, variables: &str, extra: &Map<String, Value>) -> String {
     text
 }
 
-fn suggestions(data: &Value) -> Vec<String> {
-    let mut names = Vec::new();
-    for kind in ["queryType", "mutationType"] {
-        if let Some(fields) = data["data"]["__schema"][kind]["fields"].as_array() {
-            for field in fields {
-                let Some(name) = field["name"].as_str() else {
-                    continue;
-                };
-                if !name.is_empty()
-                    && name.len() <= 128
-                    && !name.as_bytes()[0].is_ascii_digit()
-                    && name.bytes().all(|c| c == b'_' || c.is_ascii_alphanumeric())
-                {
-                    names.push(name.to_owned());
-                }
+impl InsomniaAppView {
+    pub(super) fn graph_scope(&self, t: &Tab, cx: &App) -> u64 {
+        use std::hash::{BuildHasher, Hash, Hasher, RandomState};
+        static KEYS: std::sync::LazyLock<RandomState> = std::sync::LazyLock::new(RandomState::new);
+        let mut h = KEYS.build_hasher();
+        self.profile_key(t.id).hash(&mut h);
+        t.folder.hash(&mut h);
+        (t.auth as u8).hash(&mut h);
+        for f in [
+            &t.url,
+            &t.token,
+            &t.user,
+            &t.password,
+            &t.api_key,
+            &t.api_value,
+        ] {
+            read(f, cx).hash(&mut h);
+        }
+        for pairs in [&t.params, &t.headers] {
+            pairs.len().hash(&mut h);
+            for p in pairs.iter().filter(|p| p.enabled) {
+                read(&p.key, cx).hash(&mut h);
+                read(&p.value, cx).hash(&mut h);
             }
         }
+        let mut ids = Vec::new();
+        if let Some(id) = t.folder {
+            automation::chain(&self.ws().collections, id, &mut ids);
+        }
+        for id in ids.into_iter().chain([t.id]) {
+            let options = self.desktop.profiles.get(&self.profile_key(id));
+            if let Ok(bytes) = serde_json::to_vec(&(self.desktop.defaults.get(&id), options)) {
+                h.write(&bytes)
+            }
+        }
+        if let Some(env) = self.environment() {
+            for (k, v) in &env.variables {
+                (k, v.enabled, &v.value).hash(&mut h);
+            }
+        }
+        h.finish()
     }
-    names.sort_unstable();
-    names.dedup();
-    names
 }
 
 pub(super) fn errors(data: &Value) -> Option<String> {
@@ -96,9 +119,9 @@ pub(super) struct Graph {
     vars: Code,
     extra: Map<String, Value>,
     filter: Field,
-    names: Vec<String>,
+    schema: Schema,
     show_vars: bool,
-    loaded: Option<(String, Option<Uuid>)>,
+    loaded: Option<u64>,
 }
 
 impl Graph {
@@ -113,7 +136,7 @@ impl Graph {
             })
             .detach();
         }
-        let filter = field("", tr("Find a root field"), false, w, cx);
+        let filter = field("", tr("Field or path, e.g. user.na"), false, w, cx);
         cx.subscribe(&filter, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify()
@@ -125,23 +148,28 @@ impl Graph {
             vars,
             extra: doc.extra,
             filter,
-            names: Vec::new(),
+            schema: Schema::default(),
             show_vars: false,
             loaded: None,
         }
     }
 
-    pub(super) fn validate(&self, cx: &App) -> Result<(), &'static str> {
+    pub(super) fn validate(&self, scope: u64, cx: &App) -> Result<(), String> {
         let vars = self.vars.read(cx).value().to_string();
-        if self.query.read(cx).value().to_string().trim().is_empty() {
-            return Err("Enter a GraphQL query");
-        }
-        if !vars.trim().is_empty()
-            && !serde_json::from_str::<Value>(&vars).is_ok_and(|v| v.is_object())
-        {
-            return Err("Variables must be a JSON object");
-        }
-        Ok(())
+        let data = if vars.trim().is_empty() {
+            serde_json::json!({})
+        } else {
+            serde_json::from_str::<Value>(&vars)
+                .ok()
+                .filter(Value::is_object)
+                .ok_or("Variables must be a JSON object")?
+        };
+        schema::validate(
+            &self.query.read(cx).value().to_string(),
+            &data,
+            self.extra.get("operationName").and_then(Value::as_str),
+            (self.loaded == Some(scope)).then_some(&self.schema),
+        )
     }
     pub(super) fn body(&self, cx: &App) -> String {
         encode(
@@ -150,11 +178,14 @@ impl Graph {
             &self.extra,
         )
     }
-    pub(super) fn load(&mut self, context: (String, Option<Uuid>), data: Option<&Value>) {
-        self.names = data.map(suggestions).unwrap_or_default();
+    pub(super) fn load(&mut self, context: u64, data: Option<&Value>) {
+        self.schema = data
+            .filter(|d| errors(d).is_none())
+            .map(Schema::load)
+            .unwrap_or_default();
         self.loaded = Some(context);
     }
-    pub(super) fn view(&self, t: &Tab, env: Option<Uuid>, cx: &Cx) -> gpui::Div {
+    pub(super) fn view(&self, t: &Tab, scope: u64, cx: &Cx) -> gpui::Div {
         let id = t.id;
         let mut top = row().flex_shrink_0().flex_wrap().gap_1();
         for (key, label, vars) in [
@@ -188,43 +219,31 @@ impl Graph {
                     .on_click(cx.listener(move |v, _, w, cx| v.leave_graph(id, w, cx))),
             );
         let mut view = column().gap_2().flex_1().child(top);
-        if !self.show_vars
-            && self
-                .loaded
-                .as_ref()
-                .is_some_and(|(address, scope)| *scope == env && *address == read(&t.url, cx))
-        {
+        if !self.show_vars && self.loaded == Some(scope) {
             let term = read(&self.filter, cx);
-            let start = self.names.partition_point(|s| s.as_str() < term.as_str());
+            let matches = self.schema.hints(&term, 4);
             let mut found = row().gap_1().flex_shrink_0().overflow_hidden().child(
                 div().w(px(150.)).child(
                     Input::new(&self.filter)
                         .small()
-                        .aria_label(tr("Find a root field")),
+                        .aria_label(tr("Field or path, e.g. user.na")),
                 ),
             );
-            if self.names.is_empty() {
+            if matches.is_empty() {
                 found = found.child(tr("No schema fields found"));
             }
-            for (i, name) in self.names[start..]
-                .iter()
-                .take_while(|n| n.starts_with(&term))
-                .take(4)
-                .enumerate()
-            {
-                let field = name.clone();
-                found = found.child(
-                    btn(("gql-field", i), field.clone(), "Insert field").on_click(cx.listener(
-                        move |v, _, w, cx| {
-                            if let Some(g) = v.tab(id).and_then(|t| t.graphql.as_ref()) {
-                                g.query.update(cx, |editor, cx| {
-                                    editor.focus(w, cx);
-                                    editor.replace(field.clone(), w, cx)
-                                });
-                            }
-                        },
-                    )),
-                );
+            for (i, (name, tip)) in matches.into_iter().enumerate() {
+                let field = name.to_owned();
+                found = found.child(btn(("gql-field", i), field.clone(), tip).on_click(
+                    cx.listener(move |v, _, w, cx| {
+                        if let Some(g) = v.tab(id).and_then(|t| t.graphql.as_ref()) {
+                            g.query.update(cx, |editor, cx| {
+                                editor.focus(w, cx);
+                                editor.replace(field.clone(), w, cx)
+                            });
+                        }
+                    }),
+                ));
             }
             view = view.child(found);
         }
@@ -267,10 +286,10 @@ impl InsomniaAppView {
         let Some(graph) = t.graphql.as_ref() else {
             return;
         };
-        if let Err(e) = graph.validate(cx) {
-            return self.note(tr(e), true, cx);
-        }
         let body = graph.body(cx);
+        if !serde_json::from_str::<Value>(&body).is_ok_and(|v| v["variables"].is_object()) {
+            return self.note(tr("Variables must be a JSON object"), true, cx);
+        }
         t.graphql = None;
         t.body.update(cx, |editor, cx| {
             editor.set_highlighter("json", cx);
@@ -298,8 +317,15 @@ mod tests {
     }
     #[test]
     fn schema_fields_are_deduplicated_and_never_insert_arbitrary_syntax() {
+        graphql_parser::parse_query::<String>(INTROSPECTION).unwrap();
         let response = serde_json::json!({"data":{"__schema":{"queryType":{"fields":[{"name":"user"},{"name":"1bad"},{"name":"orders"},{"name":"} mutation {"}]},"mutationType":{"fields":[{"name":"user"},{"name":"create"}]}}}});
-        assert_eq!(suggestions(&response), ["create", "orders", "user"]);
+        assert_eq!(
+            Schema::load(&response)
+                .hints("", 4)
+                .into_keys()
+                .collect::<Vec<_>>(),
+            ["create", "orders", "user"]
+        );
         assert!(errors(&response).is_none());
     }
     #[test]
