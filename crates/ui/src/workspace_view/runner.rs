@@ -6,6 +6,8 @@ use engine::{Outcome, Plan, Target};
 use std::{collections::HashMap, sync::Arc, time::Instant};
 use tokio::sync::{mpsc, watch};
 
+pub mod batch;
+
 struct Entry {
     id: Uuid,
     label: String,
