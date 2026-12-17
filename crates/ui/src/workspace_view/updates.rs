@@ -121,6 +121,7 @@ impl InsomniaAppView {
             && !self.runner_visible()
             && self.repeat.is_none()
             && self.panel.is_none()
+            && !self.contract.as_ref().is_some_and(|s| s.dirty || s.visible)
             && self.local_mock.is_none()
             && self.browser.is_none()
     }

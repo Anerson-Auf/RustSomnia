@@ -4,6 +4,7 @@ mod environment;
 mod generate;
 mod graphql;
 pub(crate) mod session;
+mod spec_editor;
 use session::Desktop;
 mod duration;
 mod editor;
@@ -154,6 +155,7 @@ pub struct InsomniaAppView {
     held: Option<String>,
     grpc: Option<grpc::Client>,
     runner: Option<runner::Runner>,
+    contract: Option<spec_editor::Draft>,
     browser: Option<migration::Browser>,
     repeat: Option<(Uuid, Uuid, Duration)>,
 }
@@ -219,6 +221,7 @@ impl InsomniaAppView {
             held: None,
             grpc: None,
             runner: None,
+            contract: None,
             browser: None,
             repeat: None,
         };

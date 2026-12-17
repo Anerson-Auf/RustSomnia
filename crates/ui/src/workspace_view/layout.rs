@@ -903,7 +903,9 @@ impl Render for InsomniaAppView {
                     cx,
                 )),
         );
-        if let Some(rpc) = &self.grpc {
+        if self.contract.as_ref().is_some_and(|s| s.visible) {
+            root = root.child(self.spec_view(cx))
+        } else if let Some(rpc) = &self.grpc {
             root = root.child(rpc.view(w, cx))
         } else if self.browser.is_some() {
             root = root.child(self.browser_view(w, cx))
