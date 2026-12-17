@@ -33,8 +33,8 @@ impl<E: HttpExecutor> ExecuteRequest<E> {
         environment: Option<&Environment>,
     ) -> Result<ExecutionResponse, ExecuteRequestError> {
         let prepared = RequestPreparation::prepare(request, environment)?;
-        RequestValidator::validate(&prepared)?;
-        let response = self.executor.execute(prepared).await?;
+        let validated = RequestValidator::for_execution(prepared)?;
+        let response = self.executor.execute_validated(validated).await?;
 
         Ok(response)
     }
