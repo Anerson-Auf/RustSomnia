@@ -65,6 +65,10 @@ fn imports_require_explicit_file_selection() {
     std::fs::write(&file,r#"syntax = "proto3"; import "types.proto"; service Chat{rpc Send(stream Input) returns (stream Input);}"#).unwrap();
     assert!(local(vec![file.clone()]).is_err());
     let schema = local(vec![file, child]).unwrap();
+    let binary = dir.path().join("chat.binpb");
+    std::fs::write(&binary, schema.descriptor().unwrap()).unwrap();
+    let schema = local(vec![binary]).unwrap();
+    assert!(insomnia_protocol_grpc::Schema::from_descriptor(&[255, 0]).is_err());
     assert_eq!(
         schema.signature("Chat/Send").unwrap(),
         "stream Input → stream Input"

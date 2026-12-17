@@ -16,6 +16,12 @@ Enter text metadata as a JSON object such as `{"x-team":"qa"}`. Use lowercase ke
 
 Set an optional deadline of 1 to 3600 seconds. A batch call also respects the application timeout. With a blank deadline live streams stay open until cancellation, completion or a connection error. Each input is limited to 1 MiB and each response to 4 MiB. The view retains the latest 128 events within a 4 MiB JSON budget. Older entries expire. Closing the dialog cancels the call and clears its state.
 
+## Saved calls
+
+Enter a name and choose `Save call` to store the address, schema, method, request JSON, deadline and metadata together in protected local storage. Saving the same name replaces that entry. Each workspace and environment has its own set of up to 64 calls within 16 MiB. Enter a name and choose `Open saved` to restore without contacting the server. With an empty name the button lists saved names. Responses and stream history are excluded.
+
+The schema picker accepts selected .proto files or one compiled FileDescriptorSet (.binpb, .protoset or .fds), including local exports from Buf. A restored call uses its saved descriptor snapshot. Reload the schema to update it.
+
 ## Batch calls
 
 `Invoke` uses the application request timeout. Use a JSON array for a finite client stream. Server streams return a JSON array at completion. The limits are 128 messages each way, 1 MiB total input and 4 MiB total output.
