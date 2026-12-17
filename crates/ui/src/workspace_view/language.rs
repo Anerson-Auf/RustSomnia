@@ -5,6 +5,9 @@ pub(super) fn tr(text: &str) -> &str {
         return text;
     }
     match text {
+        "Searching JSON…" => "Поиск по JSON…",
+        "JSONPath cancelled" => "Поиск JSONPath отменён",
+        "JSONPath exceeds 4 KiB" => "Выражение JSONPath превышает 4 КиБ",
         "Use an interval of 1 ms to 24 h" => "Задайте интервал от 1 мс до 24 ч",
         "Repeat GET, HEAD or OPTIONS · 30s, 250ms, 1.5s, 2min" => {
             "Повтор GET, HEAD или OPTIONS · 30 с, 250 мс, 1,5 с, 2 мин"
