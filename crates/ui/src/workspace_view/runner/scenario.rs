@@ -1,6 +1,8 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+mod rules;
+pub(super) use rules::Rules;
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -13,6 +15,8 @@ pub(super) struct Step {
     pub json_limit_kib: Option<u16>,
     pub expected: String,
     pub capture: String,
+    #[serde(skip_serializing_if = "Rules::empty")]
+    pub rules: Rules,
 }
 
 fn name_ok(s: &str) -> bool {
@@ -20,8 +24,16 @@ fn name_ok(s: &str) -> bool {
 }
 
 impl Step {
+    pub(super) fn outputs(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.capture.as_str())
+            .filter(|s| !s.is_empty())
+            .chain(self.rules.captures.keys().map(String::as_str))
+    }
+    pub(super) fn chained(&self) -> bool {
+        self.outputs().next().is_some()
+    }
     pub(super) fn capture_bytes(&self, preview: usize) -> usize {
-        if self.pointer.is_empty() {
+        if self.pointer.is_empty() && self.rules.empty() {
             preview
         } else {
             preview.max(self.json_limit())
@@ -68,19 +80,21 @@ impl Step {
         if self.max_ms == Some(0) {
             return Err("Use a positive time limit");
         }
-        if !self.pointer.is_empty()
-            && (!self.pointer.starts_with('/')
-                || self
-                    .pointer
-                    .match_indices('~')
-                    .any(|(i, _)| !matches!(self.pointer.as_bytes().get(i + 1), Some(b'0' | b'1'))))
+        if !self.rules.empty() {
+            self.rules.validate()?;
+        }
+        if self.outputs().any(|key| key == "base_url")
+            || self.rules.captures.contains_key(&self.capture)
         {
+            return Err("Use unique output names other than base_url");
+        }
+        if !self.pointer.is_empty() && !rules::pointer_ok(&self.pointer) {
             return Err("Use a JSON pointer like /data/id");
         }
         if self.pointer.is_empty()
             && (!self.expected.is_empty()
                 || !self.capture.is_empty()
-                || self.json_limit_kib.is_some())
+                || (self.rules.empty() && self.json_limit_kib.is_some()))
         {
             return Err("Select a JSON field first");
         }
@@ -116,7 +130,7 @@ impl Step {
         response: &ExecutionResponse,
         elapsed: u64,
         variable: Option<&str>,
-    ) -> Result<Option<String>, &'static str> {
+    ) -> Result<Vec<(String, String)>, &'static str> {
         if self.status.is_some_and(|s| s != response.status) {
             return Err("Step status mismatch");
         }
@@ -131,8 +145,8 @@ impl Step {
         {
             return Err("Header missing");
         }
-        if self.pointer.is_empty() {
-            return Ok(None);
+        if self.pointer.is_empty() && self.rules.empty() {
+            return Ok(Vec::new());
         }
         if response.body_size > self.json_limit() as u64 {
             return Err("JSON check blocked by body limit");
@@ -142,17 +156,15 @@ impl Step {
         }
         let json =
             serde_json::from_slice::<Value>(&response.body).map_err(|_| "Invalid JSON body")?;
+        let mut values = self.rules.evaluate(&json, response.status)?;
+        if self.pointer.is_empty() {
+            return Ok(values);
+        }
         let v = json.pointer(&self.pointer).ok_or("JSON field missing")?;
         if self.expected.is_empty() && self.capture.is_empty() {
-            return Ok(None);
+            return Ok(values);
         }
-        if !matches!(v, Value::String(_) | Value::Bool(_) | Value::Number(_)) {
-            return Err("Expected a JSON scalar");
-        }
-        let actual = v
-            .as_str()
-            .map(str::to_owned)
-            .unwrap_or_else(|| v.to_string());
+        let actual = rules::scalar(v)?;
         if !self.expected.is_empty() {
             let want = if self.reference().is_some() {
                 variable.ok_or("Expected variable unavailable")?
@@ -163,17 +175,13 @@ impl Step {
                 return Err("JSON value mismatch");
             }
         }
-        if self.capture.is_empty() {
-            return Ok(None);
+        if !self.capture.is_empty() {
+            values.push((
+                self.capture.clone(),
+                rules::capture(actual, response.status)?,
+            ));
         }
-        if !(200..300).contains(&response.status)
-            || actual.is_empty()
-            || actual.len() > 4096
-            || actual.contains(['\n', '\r', '\0'])
-        {
-            return Err("Cannot pass this value");
-        }
-        Ok(Some(actual))
+        Ok(values)
     }
 }
 
@@ -184,11 +192,11 @@ pub(super) fn validate_steps(entries: &[Entry], parallel: usize) -> Result<bool,
         if entry.selected {
             s.validate()?;
         }
-        if !s.capture.is_empty() {
+        for key in s.outputs() {
             if !entry.selected {
                 return Err("Select all steps that pass values or clear their outputs");
             }
-            if !names.insert(&s.capture) {
+            if !names.insert(key) {
                 return Err("Use a different output name for each step");
             }
         }
@@ -302,6 +310,44 @@ mod tests {
     }
 
     #[test]
+    fn schema_ranges_and_multiple_outputs_are_atomic() {
+        let mut step:Step=serde_json::from_str(r#"{"rules":{"schema":{"type":"object","required":["other"]},"numbers":[{"pointer":"/a~1b~0/0/id","min":42,"max":42}],"captures":{"a":"/other","b":"/a~1b~0/0/id"}}}"#).unwrap();
+        step.validate().unwrap();
+        let r = response();
+        assert_eq!(
+            step.check(&r, 5, None).unwrap(),
+            [
+                ("a".to_owned(), "private".to_owned()),
+                ("b".to_owned(), "42".to_owned())
+            ]
+        );
+        step.rules.captures.insert("c".into(), "/missing".into());
+        assert_eq!(step.check(&r, 5, None), Err("JSON field missing"));
+        for (rule, msg) in [
+            (
+                r#"{"schema":{"required":["missing"]}}"#,
+                "JSON Schema mismatch",
+            ),
+            (
+                r#"{"numbers":[{"pointer":"/a~1b~0/0/id","max":41.9}]}"#,
+                "JSON number outside range",
+            ),
+        ] {
+            step.rules = serde_json::from_str(rule).unwrap();
+            step.validate().unwrap();
+            assert_eq!(step.check(&r, 5, None), Err(msg))
+        }
+        for rule in [
+            r#"{"numbers":[{"pointer":"/id","min":3,"max":1}]}"#,
+            r#"{"schema":{"$ref":"file:///x"}}"#,
+            r#"{"captures":{"base_url":"/id"}}"#,
+        ] {
+            step.rules = serde_json::from_str(rule).unwrap();
+            assert!(step.validate().is_err())
+        }
+    }
+
+    #[test]
     fn escaped_fields_and_private_expectations() {
         let r = response();
         let mut step = Step {
@@ -312,7 +358,7 @@ mod tests {
             header: "x-id".into(),
             ..Step::default()
         };
-        assert_eq!(step.check(&r, 30, None).unwrap().as_deref(), Some("42"));
+        assert_eq!(step.check(&r, 30, None).unwrap()[0].1, "42");
         assert_eq!(step.check(&r, 31, None), Err("Step too slow"));
         step.expected = "{{order_id}}".into();
         assert_eq!(
@@ -340,7 +386,7 @@ mod tests {
             r.body = br#"{"id":42}"#.to_vec();
             r.body.resize(size, b' ');
             r.body_size = size as u64;
-            assert_eq!(step.check(&r, 0, None).unwrap().as_deref(), Some("42"));
+            assert_eq!(step.check(&r, 0, None).unwrap()[0].1, "42");
             r.body[size - 1] = b'!';
             assert_eq!(step.check(&r, 0, None), Err("Invalid JSON body"));
         }

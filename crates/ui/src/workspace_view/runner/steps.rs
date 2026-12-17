@@ -24,6 +24,7 @@ const HINTS: [&str; 7] = [
 pub(super) struct Editor {
     i: usize,
     fields: [Field; 7],
+    advanced: Code,
 }
 impl Editor {
     fn new(i: usize, s: &Step, w: &mut Window, cx: &mut Cx) -> Self {
@@ -38,6 +39,16 @@ impl Editor {
         ];
         Self {
             i,
+            advanced: code(
+                if s.rules.empty() {
+                    String::new()
+                } else {
+                    serde_json::to_string_pretty(&s.rules).unwrap_or_default()
+                },
+                true,
+                w,
+                cx,
+            ),
             fields: std::array::from_fn(|j| field(&values[j], HINTS[j], false, w, cx)),
         }
     }
@@ -47,7 +58,14 @@ impl Editor {
             self.fields.each_ref().map(|f| read(f, cx));
         let status = status.trim();
         let time = time.trim();
+        let text = self.advanced.read(cx).value().to_string();
+        let rules = if text.trim().is_empty() {
+            scenario::Rules::default()
+        } else {
+            serde_json::from_str(&text).map_err(|_| "Invalid JSON rules")?
+        };
         let s = Step {
+            rules,
             status: (!status.is_empty())
                 .then(|| status.parse())
                 .transpose()
@@ -90,6 +108,19 @@ impl Editor {
                     )
             })));
         }
+        card = card
+            .child(
+                div()
+                    .text_xs()
+                    .child(tr("JSON rules (schema, numbers, captures)")),
+            )
+            .child(
+                column().h(px(106.)).child(
+                    gpui_component::input::Editor::new(&self.advanced)
+                        .h(relative(1.))
+                        .aria_label(tr("JSON rules (schema, numbers, captures)")),
+                ),
+            );
         card.child(div().text_xs().text_color(t.text_secondary).child(tr("A pointer checks existence. Pass as creates a temporary variable for later steps. Use concurrency 1.")))
           .child(row().gap_2()
             .child(btn("clear-step",tr("Clear rules"),"Clear rules").on_click(cx.listener(|v,_,w,cx|v.finish_step(true,w,cx))))
@@ -321,6 +352,9 @@ impl InsomniaAppView {
 fn portable(selected: &[&Step]) -> Result<String, &'static str> {
     for s in selected {
         s.validate()?;
+        if !s.rules.portable() {
+            return Err("Use a structural schema without literal values before copying");
+        }
         if !s.expected.is_empty() && s.reference().is_none() {
             return Err("Replace literal expectations with variables before copying");
         }
