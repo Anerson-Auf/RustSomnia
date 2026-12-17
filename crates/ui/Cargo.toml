@@ -26,5 +26,6 @@ gpui-component = { version = "=0.9.1", features = ["tree-sitter"] }
 tokio = { version = "1", features = ["rt", "time", "fs", "sync", "macros"] }
 shlex = "2"
 similar = "2.7"
+sha2 = "0.10"
 url = "2"
 gpui-kit-assets = "=0.9.1"

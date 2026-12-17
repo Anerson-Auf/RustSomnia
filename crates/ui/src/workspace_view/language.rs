@@ -132,6 +132,29 @@ pub(super) fn tr(text: &str) -> &str {
         "Open a saved request" => "Открыть сохранённый запрос",
         "Import file" => "Импорт",
         "Browse requests" => "Выбор запросов",
+        "Add" => "Добавить",
+        "Update" => "Обновить",
+        "Unchanged" => "Без изменений",
+        "Link only" => "Только связать",
+        "Method / URL" => "Метод / URL",
+        "Name" => "Имя",
+        "Query" => "Параметры",
+        "Repeated operation IDs" => "Число повторяющихся operationId",
+        "Check the method and path before importing" => "Проверьте метод и путь перед импортом",
+        "Choose match" => "Выбрать совпадение",
+        "Choose an existing request" => "Выберите существующий запрос",
+        "All matches are already linked" => "Все совпадения уже связаны с другими операциями",
+        "Keep local edits" => "Сохранить правки",
+        "Kept outside the spec" => "Сохранено вне схемы",
+        "Update current" => "Обновить текущее",
+        "Finish requests and save drafts before updating" => {
+            "Перед обновлением завершите запросы и сохраните черновики"
+        }
+        "Updated. Open edits were kept" => "Обновлено. Правки на вкладках сохранены",
+        "Existing environment and local edits stay in place" => {
+            "Окружение и локальные правки сохранятся"
+        }
+        "Apply selected" => "Применить выбранное",
         "Filter by method, path, name or folder" => "Поиск по методу, пути, названию или папке",
         "Only matches" => "Только найденные",
         "Add matches" => "Добавить найденные",

@@ -22,6 +22,12 @@ To try the same request against two servers, press `Ctrl+E` and define `base_url
 
 ## Pick endpoints to import
 
+For OpenAPI and Swagger, choose `Update current` to review changes to the active workspace. Start with an empty selection and pick the operations to apply. A unique `operationId` can follow a route change. Otherwise RustSomnia matches the method and path template.
+
+When more than one request matches, open `Choose match` and select the target by folder, name and short ID. Use the arrow keys and Enter or click a row. Esc returns without choosing. Deselect a linked row to release the target. Each existing request can receive at most one update. Bulk selection skips unresolved operations.
+
+The preview lists which request fields will change. Locally edited names, routes, headers, query parameters and bodies stay in place as separate groups. Older imports without a saved baseline can be linked without overwriting their fields. Missing endpoints, authentication and environments stay untouched. Check new path variables before running the updated requests.
+
 Open a file with `Ctrl+Shift+I` or import a specification by URL. All requests start selected. Filter by method, path, name or folder. For example, type `GET orders` and choose `Only matches`. Change the filter and choose `Add matches` to include another group.
 
 Use the arrow keys to navigate, `Ctrl+Space` to toggle a row and `Ctrl+Enter` to import. `Esc` cancels. The new workspace keeps the selected requests in their folders and includes the imported environments. Check variables and authentication before sending.
