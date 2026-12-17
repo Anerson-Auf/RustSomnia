@@ -1,4 +1,4 @@
-use http::{HeaderName, HeaderValue};
+use http::{HeaderMap, HeaderName, HeaderValue};
 use url::Url;
 
 use insomnia_domain::Body;
@@ -28,20 +28,52 @@ pub enum ValidationError {
 
 pub struct RequestValidator;
 
-impl RequestValidator {
-    pub fn validate(request: &PreparedRequest) -> Result<(), ValidationError> {
-        Self::validate_url(&request.url)?;
-        Self::validate_headers(&request.headers)?;
+/// Keep the parsed HTTP data tied to the exact input that passed validation.
+pub struct ValidatedRequest {
+    original: PreparedRequest,
+    parsed: ParsedHttp,
+}
 
-        if let Some(Body::Json(body)) = &request.body {
-            serde_json::from_str::<serde_json::Value>(body)
-                .map_err(|error| ValidationError::InvalidJsonBody(error.to_string()))?;
-        }
+pub struct ParsedHttp {
+    pub url: Url,
+    pub headers: HeaderMap,
+    pub json: Option<serde_json::Value>,
+}
 
-        Ok(())
+impl ValidatedRequest {
+    pub fn into_original(self) -> PreparedRequest {
+        self.original
     }
 
-    fn validate_url(value: &str) -> Result<(), ValidationError> {
+    pub fn into_parts(self) -> (PreparedRequest, ParsedHttp) {
+        (self.original, self.parsed)
+    }
+}
+
+impl RequestValidator {
+    pub fn validate(request: &PreparedRequest) -> Result<(), ValidationError> {
+        Self::parse(request).map(|_| ())
+    }
+
+    pub fn for_execution(original: PreparedRequest) -> Result<ValidatedRequest, ValidationError> {
+        let parsed = Self::parse(&original)?;
+        Ok(ValidatedRequest { original, parsed })
+    }
+
+    fn parse(request: &PreparedRequest) -> Result<ParsedHttp, ValidationError> {
+        let url = Self::validate_url(&request.url)?;
+        let headers = Self::validate_headers(&request.headers)?;
+        let json = match &request.body {
+            Some(Body::Json(body)) => Some(
+                serde_json::from_str(body)
+                    .map_err(|error| ValidationError::InvalidJsonBody(error.to_string()))?,
+            ),
+            _ => None,
+        };
+        Ok(ParsedHttp { url, headers, json })
+    }
+
+    fn validate_url(value: &str) -> Result<Url, ValidationError> {
         let url =
             Url::parse(value).map_err(|error| ValidationError::InvalidUrl(error.to_string()))?;
 
@@ -56,29 +88,36 @@ impl RequestValidator {
             return Err(ValidationError::MissingHost);
         }
 
-        Ok(())
+        Ok(url)
     }
 
     fn validate_headers(
         headers: &[crate::contracts::PreparedHeader],
-    ) -> Result<(), ValidationError> {
+    ) -> Result<HeaderMap, ValidationError> {
+        let mut parsed = HeaderMap::new();
         for (index, header) in headers.iter().enumerate() {
-            HeaderName::from_bytes(header.name.as_bytes()).map_err(|error| {
+            let name = HeaderName::from_bytes(header.name.as_bytes()).map_err(|error| {
                 ValidationError::InvalidHeaderName {
                     index,
                     reason: error.to_string(),
                 }
             })?;
 
-            HeaderValue::from_bytes(header.value.as_bytes()).map_err(|error| {
+            let value = HeaderValue::from_bytes(header.value.as_bytes()).map_err(|error| {
                 ValidationError::InvalidHeaderValue {
                     index,
                     reason: error.to_string(),
                 }
             })?;
+            parsed
+                .try_append(name, value)
+                .map_err(|e| ValidationError::InvalidHeaderValue {
+                    index,
+                    reason: e.to_string(),
+                })?;
         }
 
-        Ok(())
+        Ok(parsed)
     }
 }
 
@@ -103,6 +142,27 @@ mod tests {
             body,
             auth: None,
         }
+    }
+
+    #[test]
+    fn preserves_json_null_and_repeated_headers_for_execution() {
+        let headers = ["first", "second"].map(|value| PreparedHeader {
+            name: "X-Item".into(),
+            value: value.into(),
+        });
+        let req = create_request(
+            "https://example.test/items",
+            headers.into(),
+            Some(Body::Json(" null ".into())),
+        );
+        let (original, parsed) = RequestValidator::for_execution(req).unwrap().into_parts();
+        assert_eq!(parsed.url.path(), "/items");
+        assert_eq!(parsed.json, Some(serde_json::Value::Null));
+        assert_eq!(
+            parsed.headers.get_all("x-item").iter().collect::<Vec<_>>(),
+            ["first", "second"]
+        );
+        assert!(matches!(original.body,Some(Body::Json(s)) if s == " null "));
     }
 
     #[test]

@@ -3131,7 +3131,6 @@ dependencies = [
  "insomnia-domain",
  "insomnia-request-engine",
  "reqwest",
- "serde_json",
  "tempfile",
  "tokio",
 ]
@@ -3145,6 +3144,7 @@ dependencies = [
  "cookie",
  "cookie_store",
  "eyre",
+ "http",
  "reqwest",
  "serde_json",
  "smallvec",
