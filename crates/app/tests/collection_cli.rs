@@ -193,6 +193,49 @@ fn cli_passes_output_and_skips_failed_dependencies() {
 }
 
 #[test]
+fn checks_use_the_complete_document_beyond_the_runner_preview() {
+    let dir = tempfile::tempdir().unwrap();
+    fixture(
+        &dir,
+        r#"{"request":{"method":"GET","url":"{{base_url}}/data"}}"#,
+    );
+    std::fs::write(
+        dir.path().join("checks.json"),
+        r#"[{"pointer":"/id","expected":"ok"}]"#,
+    )
+    .unwrap();
+    for size in [32768, 32769, 131072, 524288, 524289] {
+        let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", socket.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut client, _) = socket.accept().unwrap();
+            client
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let n = client.read(&mut [0; 4096]).unwrap();
+            assert!(n > 0);
+            let mut body = br#"{"id":"ok"}"#.to_vec();
+            body.resize(size, b' ');
+            write!(client, "HTTP/1.1 200 OK\r\nContent-Length: {size}\r\n\r\n").unwrap();
+            client.write_all(&body).unwrap();
+        });
+        let file = format!("{size}.xml");
+        let out = run(
+            &dir,
+            &origin,
+            &["--checks", "checks.json", "--junit", &file],
+        );
+        assert_eq!(out.status.code(), Some(i32::from(size > 524288)), "{out:?}");
+        server.join().unwrap();
+        let xml = std::fs::read_to_string(dir.path().join(file)).unwrap();
+        assert_eq!(
+            xml.contains("JSON check blocked by body limit"),
+            size > 524288
+        );
+    }
+}
+
+#[test]
 fn cli_checks_are_validated_before_the_first_request() {
     let dir = tempfile::tempdir().unwrap();
     let socket = TcpListener::bind("127.0.0.1:0").unwrap();

@@ -9,6 +9,8 @@ pub(super) struct Step {
     pub max_ms: Option<u64>,
     pub header: String,
     pub pointer: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub json_limit_kib: Option<u16>,
     pub expected: String,
     pub capture: String,
 }
@@ -18,6 +20,18 @@ fn name_ok(s: &str) -> bool {
 }
 
 impl Step {
+    pub(super) fn capture_bytes(&self, preview: usize) -> usize {
+        if self.pointer.is_empty() {
+            preview
+        } else {
+            preview.max(self.json_limit())
+        }
+    }
+
+    fn json_limit(&self) -> usize {
+        usize::from(self.json_limit_kib.unwrap_or(512).min(512)) * 1024
+    }
+
     // Both the desktop and JUnit expose only numeric measurements and fixed messages.
     pub(super) fn failure_detail(
         &self,
@@ -48,6 +62,9 @@ impl Step {
         if self.status.is_some_and(|s| !(100..600).contains(&s)) {
             return Err("Use a status from 100 to 599");
         }
+        if self.json_limit_kib.is_some_and(|v| !(1..=512).contains(&v)) {
+            return Err("Use a JSON limit from 1 to 512 KiB");
+        }
         if self.max_ms == Some(0) {
             return Err("Use a positive time limit");
         }
@@ -60,7 +77,11 @@ impl Step {
         {
             return Err("Use a JSON pointer like /data/id");
         }
-        if self.pointer.is_empty() && (!self.expected.is_empty() || !self.capture.is_empty()) {
+        if self.pointer.is_empty()
+            && (!self.expected.is_empty()
+                || !self.capture.is_empty()
+                || self.json_limit_kib.is_some())
+        {
             return Err("Select a JSON field first");
         }
         if !self.capture.is_empty() && !name_ok(&self.capture) {
@@ -112,6 +133,9 @@ impl Step {
         }
         if self.pointer.is_empty() {
             return Ok(None);
+        }
+        if response.body_size > self.json_limit() as u64 {
+            return Err("JSON check blocked by body limit");
         }
         if response.body_size != response.body.len() as u64 || response.full_body.is_some() {
             return Err("Incomplete JSON body");
@@ -301,6 +325,40 @@ mod tests {
         assert_eq!(step.check(&r, 0, None), Err("Header missing"));
     }
 
+    #[test]
+    fn json_limit_is_independent_of_the_preview_and_checks_the_end() {
+        let mut r = response();
+        let mut step = Step::default();
+        assert_eq!(step.capture_bytes(32768), 32768);
+        step.pointer = "/id".into();
+        step.capture = "id".into();
+        assert_eq!(step.capture_bytes(32768), 524288);
+        for size in [32768, 32769, 131072, 524288] {
+            r.body = br#"{"id":42}"#.to_vec();
+            r.body.resize(size, b' ');
+            r.body_size = size as u64;
+            assert_eq!(step.check(&r, 0, None).unwrap().as_deref(), Some("42"));
+            r.body[size - 1] = b'!';
+            assert_eq!(step.check(&r, 0, None), Err("Invalid JSON body"));
+        }
+        r.body_size += 1;
+        assert_eq!(
+            step.check(&r, 0, None),
+            Err("JSON check blocked by body limit")
+        );
+        for size in [0, 513] {
+            step.json_limit_kib = Some(size);
+            assert!(step.validate().is_err());
+        }
+        step.json_limit_kib = Some(1);
+        assert!(step.validate().is_ok());
+        assert_eq!(step.capture_bytes(32768), 32768);
+        r.body_size = 1025;
+        assert_eq!(
+            step.check(&r, 0, None),
+            Err("JSON check blocked by body limit")
+        );
+    }
     #[test]
     fn missing_partial_and_failed_responses_never_publish_outputs() {
         let mut r = response();
