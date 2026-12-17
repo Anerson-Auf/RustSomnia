@@ -1,9 +1,23 @@
 //! Build checks once per run and reuse them across workers and retries.
 pub use insomnia_plugin_api::{ResponseCheck, ResponseMeta};
 use std::ops::RangeInclusive;
+use std::sync::Arc;
+mod wasm;
+pub use wasm::{MAX_MODULE_BYTES, WasmCheck};
+
+struct Entry {
+    name: Option<Arc<str>>,
+    check: Box<dyn ResponseCheck>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Failure {
+    pub name: Option<Arc<str>>,
+    pub reason: &'static str,
+}
 
 #[derive(Default)]
-pub struct Checks(Vec<Box<dyn ResponseCheck>>);
+pub struct Checks(Vec<Entry>);
 
 impl Checks {
     pub fn http(status: &str, media_type: &str) -> Result<Self, &'static str> {
@@ -21,15 +35,35 @@ impl Checks {
     }
 
     pub fn add(&mut self, check: impl ResponseCheck + 'static) {
-        self.0.push(Box::new(check));
+        self.0.push(Entry {
+            name: None,
+            check: Box::new(check),
+        });
+    }
+
+    pub fn add_plugin(&mut self, name: &str, check: WasmCheck) {
+        self.0.push(Entry {
+            name: Some(name.into()),
+            check: Box::new(check),
+        });
     }
 
     pub fn failure(&self, status: u16, content_type: Option<&str>) -> Option<&'static str> {
+        self.evaluate(status, content_type)
+            .map(|failure| failure.reason)
+    }
+
+    pub fn evaluate(&self, status: u16, content_type: Option<&str>) -> Option<Failure> {
         let media_type = content_type
             .map(|s| s.split(';').next().unwrap_or_default().trim())
             .filter(|s| valid_type(s));
         let response = ResponseMeta { status, media_type };
-        self.0.iter().find_map(|check| check.failure(response))
+        self.0.iter().find_map(|entry| {
+            entry.check.failure(response).map(|reason| Failure {
+                name: entry.name.clone(),
+                reason,
+            })
+        })
     }
 }
 
