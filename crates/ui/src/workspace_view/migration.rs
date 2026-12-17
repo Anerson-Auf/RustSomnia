@@ -126,7 +126,7 @@ fn parse_linked(
     links: &mut HashMap<Uuid, refresh::Source>,
 ) -> Result<Preview, String> {
     let data: Value = serde_json::from_slice(bytes)
-        .or_else(|_| serde_yaml_ng::from_slice(bytes))
+        .or_else(|_| crate::yaml::parse(bytes))
         .map_err(|_| "Choose valid OpenAPI YAML/JSON, HAR, Postman or Insomnia YAML/JSON")?;
     if data["log"].is_object() && data["log"].get("entries").is_some() {
         return har::parse(&data["log"]["entries"]);
@@ -308,6 +308,27 @@ impl InsomniaAppView {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn imports_yaml_with_anchors_and_literal_urls() {
+        let data = br#"__export_format: 4
+workspace: &root ws_1
+resources:
+  - {_type: workspace, _id: *root, name: Shop}
+  - _type: request
+    parentId: *root
+    method: GET
+    name: List
+    url: >-
+      https://example.com/items?sort=001
+"#;
+        let result = super::parse(data).unwrap();
+        assert_eq!((result.requests, result.skipped), (1, 0));
+        assert_eq!(
+            result.workspace.collections[0].requests[0].url,
+            "https://example.com/items?sort=001"
+        );
+    }
+
     #[test]
     fn imports_nested_requests_skips_files() {
         let data=br#"{"__export_format":4,"resources":[
