@@ -243,7 +243,46 @@ fn populate(
     Ok(())
 }
 
+fn active_scripts(node: &Value) -> usize {
+    let events = match node.get("event") {
+        None | Some(Value::Null) => 0,
+        Some(Value::Array(events)) => events
+            .iter()
+            .filter(|e| {
+                if e["disabled"] == true {
+                    return false;
+                }
+                let script = &e["script"];
+                if !script["src"].is_null() {
+                    return true;
+                }
+                match &script["exec"] {
+                    Value::String(line) => !line.trim().is_empty(),
+                    Value::Array(lines) => lines
+                        .iter()
+                        .any(|line| line.as_str().is_none_or(|s| !s.trim().is_empty())),
+                    _ => true,
+                }
+            })
+            .count(),
+        Some(_) => 1,
+    };
+    events
+        + node["item"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(active_scripts)
+            .sum::<usize>()
+}
+
 pub(super) fn parse(data: &Value) -> Result<Preview, String> {
+    let (mut preview, scripts) = parse_with_scripts(data)?;
+    preview.skipped += scripts;
+    Ok(preview)
+}
+
+pub(super) fn parse_with_scripts(data: &Value) -> Result<(Preview, usize), String> {
     let name = data["info"]["name"].as_str().unwrap_or("Postman");
     let mut preview = Preview {
         workspace: Workspace::new(format!("{name} (imported)")),
@@ -289,7 +328,7 @@ pub(super) fn parse(data: &Value) -> Result<Preview, String> {
         preview.workspace.active_environment = Some(env.id);
         preview.workspace.environments.push(env);
     }
-    Ok(preview)
+    Ok((preview, active_scripts(data)))
 }
 
 #[cfg(test)]
@@ -307,5 +346,86 @@ mod tests {
         assert!(!req.query[0].enabled);
         assert!(req.auth.is_some());
         assert!(p.workspace.active_environment.is_some());
+    }
+}
+
+#[cfg(test)]
+mod portable_tests {
+    use super::*;
+    use crate::workspace_view::portable::{encode, save};
+
+    #[test]
+    fn stable_redacted_collection_round_trips_through_the_importer() {
+        let mut group = Collection::new("Private Folder");
+        let mut r = transfer::blank();
+        r.name = "Private Request".into();
+        r.url = "https://person:pass@example.test/private?token=hidden".into();
+        r.method = SomniaMethod::Post;
+        r.headers.entries.push(Header {
+            name: "Authorization".into(),
+            value: "Bearer hidden".into(),
+            enabled: true,
+        });
+        r.query.push(QueryParam {
+            name: "private".into(),
+            value: "hidden".into(),
+            enabled: false,
+        });
+        r.body = Some(Body::Json(r#"{"value":"hidden"}"#.into()));
+        r.auth = Some(Auth::Basic {
+            username: "person".into(),
+            password: "hidden".into(),
+        });
+        let mut other = r.clone();
+        other.id = Uuid::new_v4();
+        other.body = Some(Body::Binary("C:/private/upload.txt".into()));
+        group.requests.push(other);
+        group.requests.push(r);
+        let mut nested = Collection::new("Data");
+        let mut var = transfer::blank();
+        var.url = "{{service_url}}".into();
+        nested.requests.push(var);
+        group.collections.push(nested);
+        let groups = [group];
+        let (bytes, n, omitted) = encode(&groups, false).unwrap();
+        assert_eq!((n, omitted), (2, 1));
+        assert_eq!(bytes, encode(&groups, false).unwrap().0);
+        let text = std::str::from_utf8(&bytes).unwrap();
+        for word in [
+            "person",
+            "private",
+            "Private",
+            "hidden",
+            "upload.txt",
+            "example.test",
+            "pass@",
+        ] {
+            assert!(!text.contains(word));
+        }
+        assert!(text.contains("{{service_url}}"));
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("collection.json");
+        save(&path, &bytes).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        let p = super::super::parse(&bytes).unwrap();
+        assert_eq!(p.requests, 2);
+        let root = &p.workspace.collections[0].collections[0];
+        let r = &root.requests[0];
+        assert_eq!(r.method, SomniaMethod::Post);
+        assert!(matches!(r.auth, Some(Auth::Basic { .. })));
+        assert!(matches!(r.body, Some(Body::Json(_))));
+        assert!(!r.query[0].enabled);
+        assert_eq!(root.collections[0].requests[0].url, "{{service_url}}");
+        assert!(
+            p.workspace.environments[0]
+                .variables
+                .values()
+                .all(|v| !v.enabled && v.value.is_empty())
+        );
+        assert!(
+            String::from_utf8(encode(&groups, true).unwrap().0)
+                .unwrap()
+                .contains("Private Folder")
+        );
     }
 }

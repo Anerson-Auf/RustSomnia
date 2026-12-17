@@ -1,4 +1,15 @@
-//! Metadata passed to statically linked response checks in Request Runner.
+//! Metadata and ABI for response checks in Request Runner.
+
+/// Stable ABI for a WebAssembly response check. A guest may import only
+/// `rustsomnia.media_type_byte(index: i32) -> i32` and must export
+/// `rustsomnia_check_v1(status: i32, media_type_length: i32) -> i32`.
+pub mod wasm {
+    pub const ENTRY: &str = "rustsomnia_check_v1";
+    pub const MODULE: &str = "rustsomnia";
+    pub const READ_TYPE: &str = "media_type_byte";
+    pub const PASS: i32 = 0;
+    pub const FAIL: i32 = 1;
+}
 
 /// The host removes parameters from the Content-Type header before dispatch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

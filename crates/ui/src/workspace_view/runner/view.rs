@@ -22,26 +22,46 @@ impl InsomniaAppView {
             .map_or_else(|| self.environment(), |report| report.plan.env.as_ref());
         let title = row()
             .flex_shrink_0()
-            .child(tr("Request Runner"))
+            .gap_2()
+            .child(tr(if r.plugins.open {
+                "Plugins"
+            } else {
+                "Request Runner"
+            }))
             .child(
                 div()
                     .flex_1()
                     .truncate()
                     .text_color(t.text_secondary)
-                    .child(
+                    .child(if r.plugins.open {
+                        self.ws().name.clone()
+                    } else {
                         environment
-                            .map_or_else(|| tr("No environment").to_owned(), |e| e.name.clone()),
-                    ),
+                            .map_or_else(|| tr("No environment").to_owned(), |e| e.name.clone())
+                    }),
             )
+            .when(r.report.is_none() && !r.plugins.open, |title| {
+                title.child(
+                    btn(
+                        "runner-plugins",
+                        format!("{}  {}", tr("Plugins"), r.plugins.enabled()),
+                        "Plugins  Ctrl+P",
+                    )
+                    .selected(r.plugins.enabled() > 0)
+                    .on_click(cx.listener(|v, _, w, cx| v.manage_plugins(w, cx))),
+                )
+            })
             .child(
                 btn(
                     "runner-close",
                     if r.job.is_some() {
                         tr("Minimize")
+                    } else if r.plugins.open {
+                        tr("Done")
                     } else {
                         "×"
                     },
-                    "Close  Esc",
+                    if r.plugins.open { "Done" } else { "Close  Esc" },
                 )
                 .on_click(cx.listener(|v, _, w, cx| v.close_runner(w, cx))),
             );
@@ -58,7 +78,15 @@ impl InsomniaAppView {
             .text_color(t.text_primary)
             .on_mouse_down_out(cx.listener(|v, _, w, cx| v.close_runner(w, cx)))
             .child(title);
-        if let Some(report) = &r.report {
+        if r.plugins.open {
+            card = card
+                .w(px((width - 32.).min(646.)))
+                .h_auto()
+                .max_h(px(height - 48.))
+                .p_4()
+                .gap_3()
+                .child(r.plugins.view(r.confirming, cx));
+        } else if let Some(report) = &r.report {
             card = card.child(report.view(r.job.as_ref(), cx));
         } else {
             card = card.child(r.configure(cx));
@@ -79,6 +107,9 @@ impl InsomniaAppView {
 
 impl Runner {
     fn configure(&self, cx: &Cx) -> gpui::Div {
+        if let Some(editor) = &self.editor {
+            return editor.view(self, cx);
+        }
         let t = Theme::default();
         let controls = self
             .settings
@@ -100,7 +131,7 @@ impl Runner {
         let count = self.entries.iter().filter(|e| e.selected).count();
         let mut tools = row()
             .flex_wrap()
-            .child(format!("HTTP · {count}/{}", self.entries.len()));
+            .child(format!("HTTP  {count}/{}", self.entries.len()));
         for (id, label, selected) in [
             ("run-all", "Select all", true),
             ("run-clear", "Clear selection", false),
@@ -117,6 +148,40 @@ impl Runner {
                 },
             )));
         }
+        tools = tools
+            .child(
+                div().w(px(150.)).child(
+                    Input::new(&self.scenario_name)
+                        .small()
+                        .aria_label(tr("Scenario name")),
+                ),
+            )
+            .child(
+                btn("next-run", tr("Next name"), "Next saved scenario name")
+                    .on_click(cx.listener(|v, _, w, cx| v.next_scenario(w, cx))),
+            );
+        for (id, label, save) in [
+            ("save-run", "Save scenario", true),
+            ("load-run", "Load scenario", false),
+        ] {
+            tools = tools.child(
+                btn(id, tr(label), label)
+                    .on_click(cx.listener(move |v, _, w, cx| v.scenario_action(save, w, cx))),
+            );
+        }
+        tools = tools.child(
+            btn("copy-rules", tr("Copy checks"), "Copy checks")
+                .on_click(cx.listener(|v, _, _, cx| v.copy_rules(cx))),
+        );
+        for (id, label, export) in [
+            ("run-file-in", "Open scenario file", false),
+            ("run-file-out", "Export scenario", true),
+        ] {
+            tools = tools.child(
+                btn(id, tr(label), label)
+                    .on_click(cx.listener(move |v, _, w, cx| v.scenario_file(export, w, cx))),
+            )
+        }
         tools = tools.child(div().flex_1()).child(
             div()
                 .text_xs()
@@ -132,6 +197,7 @@ impl Runner {
                     .filter_map(|i| {
                         let e = r.entries.get(i)?;
                         let mut line = row()
+                            .w_full()
                             .px_1()
                             .h(px(36.))
                             .rounded_md()
@@ -154,11 +220,38 @@ impl Runner {
                                 div()
                                     .id(("target-name", i))
                                     .flex_1()
+                                    .min_w_0()
                                     .truncate()
                                     .cursor_pointer()
                                     .on_click(cx.listener(move |v, _, _, cx| toggle(v, i, cx)))
                                     .child(e.label.clone()),
                             );
+                        line = line.child(
+                            btn(
+                                ("step-edit", i),
+                                if !e.step.chained() {
+                                    tr("Checks").to_owned()
+                                } else {
+                                    format!("→ {}", e.step.outputs().collect::<Vec<_>>().join(", "))
+                                },
+                                "Step checks and outputs",
+                            )
+                            .selected(e.step != scenario::Step::default())
+                            .on_click(cx.listener(move |v, _, w, cx| v.edit_step(i, None, w, cx))),
+                        );
+                        for (id, label, hint, up) in [
+                            ("step-up", "↑", "Move up  Ctrl+↑", true),
+                            ("step-down", "↓", "Move down  Ctrl+↓", false),
+                        ] {
+                            line = line.child(btn((id, i), label, hint).on_click(cx.listener(
+                                move |v, _, _, cx| {
+                                    if let Some(r) = &mut v.runner {
+                                        r.reorder(i, up);
+                                        cx.notify();
+                                    }
+                                },
+                            )));
+                        }
                         if let Some(f) = &e.delay {
                             line = line
                                 .child(
@@ -200,14 +293,23 @@ impl Runner {
         )
         .track_scroll(&self.scroll)
         .size_full();
+        let chained = self.entries.iter().any(|e| e.step.chained());
         let stop = tr("Stop on error");
         column()
             .flex_1()
             .gap_2()
+            .child(self.dataset.view(cx))
             .children(controls)
-            .child(div().text_xs().text_color(t.text_secondary).child(tr(
-                "Concurrency 1 runs in order. Interval sets minimum spacing between starts.",
-            )))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(t.text_secondary)
+                    .child(tr(if chained {
+                        "Values reset on each iteration. A failed step stops the scenario."
+                    } else {
+                        "Concurrency 1 runs in order. Interval sets minimum spacing between starts."
+                    })),
+            )
             .child(tools)
             .child(column().flex_1().overflow_hidden().child(list))
             .child(
@@ -216,12 +318,19 @@ impl Runner {
                     .child(
                         btn(
                             "run-stop-error",
-                            format!("{} {stop}", if self.stop_on_error { "✓" } else { "○" }),
+                            format!(
+                                "{} {stop}",
+                                if chained || self.stop_on_error {
+                                    "✓"
+                                } else {
+                                    "○"
+                                }
+                            ),
                             stop,
                         )
-                        .selected(self.stop_on_error)
-                        .on_click(cx.listener(|v, _, _, cx| {
-                            if let Some(r) = &mut v.runner {
+                        .selected(chained || self.stop_on_error)
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            if !chained && let Some(r) = &mut v.runner {
                                 r.stop_on_error = !r.stop_on_error;
                                 cx.notify();
                             }
@@ -233,7 +342,7 @@ impl Runner {
                             .truncate()
                             .text_xs()
                             .text_color(t.text_secondary)
-                            .child("↑ ↓ · Ctrl+Space"),
+                            .child("↑ ↓  Ctrl+Space"),
                     )
                     .child(
                         btn("run-start", format!("{}  Ctrl+Enter", tr("Run")), "Run")
@@ -259,7 +368,7 @@ impl Report {
     fn view(&self, job: Option<&Job>, cx: &Cx) -> gpui::Div {
         let t = Theme::default();
         let count = self.rows.len();
-        let failed = self.rows.iter().filter(|o| !o.record.success).count();
+        let failed = self.failed;
         let total = self.plan.order.len();
         let paused = job.is_some_and(|job| *job.pause.borrow());
         let status = match job {
@@ -271,11 +380,19 @@ impl Report {
         let mut body = column()
             .flex_1()
             .gap_1()
+            .when(self.plan.chained && self.stopped && failed > 0, |c| {
+                c.child(
+                    div()
+                        .text_xs()
+                        .text_color(t.warning)
+                        .child(tr("A step failed. Remaining requests were skipped.")),
+                )
+            })
             .child(
                 row()
                     .flex_wrap()
                     .gap_2()
-                    .child(format!("{} · {count}/{total}", tr(status)))
+                    .child(format!("{}  {count}/{total}", tr(status)))
                     .child(
                         div()
                             .text_color(t.success)
@@ -286,7 +403,7 @@ impl Report {
                             .text_color(t.danger)
                             .child(format!("{} {failed}", tr("Errors"))),
                     )
-                    .child(div().text_xs().child(self.stats())),
+                    .child(div().text_xs().child(self.summary.clone())),
             )
             .child(
                 div().h(px(3.)).w_full().bg(t.border).child(
@@ -338,23 +455,55 @@ impl Report {
                         let select = report.selected == Some(i);
                         let mut line = row()
                             .px_1()
+                            .w_full()
                             .h(px(32.))
                             .rounded_md()
                             .when(select, |s| s.bg(t.bg_selected))
+                            .when_some(
+                                report.plan.targets[rec.target].step.failure_detail(rec, tr),
+                                |line, issue| {
+                                    line.child(div().text_xs().text_color(t.danger).child(issue))
+                                },
+                            )
                             .child(
-                                btn(("inspect", i), format!("#{}", rec.number), "View response")
-                                    .selected(select)
-                                    .on_click(cx.listener(move |v, _, w, cx| {
+                                btn(
+                                    ("inspect", i),
+                                    report.plan_row_label(rec.number),
+                                    "View response",
+                                )
+                                .selected(select)
+                                .on_click(
+                                    cx.listener(move |v, _, w, cx| {
                                         v.inspect_result(i, false, w, cx)
-                                    })),
+                                    }),
+                                ),
                             )
                             .child(
                                 div()
-                                    .text_color(if rec.success { t.success } else { t.danger })
+                                    .text_color(if rec.success {
+                                        t.success
+                                    } else if out.failure.as_ref().is_some_and(|f| f.name.is_some())
+                                    {
+                                        t.text_primary
+                                    } else {
+                                        t.danger
+                                    })
                                     .child(status),
                             )
-                            .when_some(out.failure, |line, label| {
-                                line.child(div().text_xs().text_color(t.danger).child(tr(label)))
+                            .when_some(out.failure.as_ref(), |line, failure| {
+                                let reason = tr(failure.reason);
+                                let label = match &failure.name {
+                                    Some(name) => format!("{reason}  {name}"),
+                                    None => reason.to_owned(),
+                                };
+                                line.child(
+                                    div()
+                                        .max_w(px(304.))
+                                        .truncate()
+                                        .text_xs()
+                                        .text_color(t.danger)
+                                        .child(label),
+                                )
                             })
                             .child(
                                 div()
@@ -367,7 +516,7 @@ impl Report {
                                     }))
                                     .child(format!("{}  {}", method(&req.method), req.name)),
                             )
-                            .child(format!("{} ms  ·  {} B", rec.elapsed_ms, rec.bytes));
+                            .child(format!("{} ms  {} B", rec.elapsed_ms, rec.bytes));
                         if report.selected.is_some() && !select && out.preview.is_some() {
                             line =
                                 line.child(
@@ -432,7 +581,7 @@ impl Report {
                         .on_click(cx.listener(move |v, _, _, cx| v.export_report(json, cx))),
                 );
             }
-            if failed > 0 {
+            if failed > 0 && !self.plan.chained {
                 actions = actions.child(
                     btn("retry", tr("Retry failed"), "Retry failed")
                         .secondary()
@@ -444,8 +593,12 @@ impl Report {
                     .primary()
                     .on_click(cx.listener(|v, _, w, cx| {
                         if !v.runner_busy() {
-                            v.runner = None;
-                            v.open_runner(None, w, cx);
+                            if let Some(r) = &mut v.runner {
+                                r.report = None;
+                                r.message = None;
+                                focus(&r.settings[0], w, cx);
+                                cx.notify();
+                            }
                         }
                     })),
             );

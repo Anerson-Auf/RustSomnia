@@ -5,29 +5,222 @@ pub(super) fn tr(text: &str) -> &str {
         return text;
     }
     match text {
+        "Inherit" => "Наследовать",
+        "Request only" => "Только запрос",
+        "Disable auth" => "Без авторизации",
+        "Share OAuth with folder" => "Общий OAuth для папки",
+        "Stop sharing OAuth" => "Отключить общий OAuth",
+        "No explicit request credentials" => "Отдельные данные входа не заданы",
+        "Folder login unavailable" => "Войдите заново для этой папки",
+        "Folder login belongs to another origin" => "Вход для папки привязан к другому адресу",
+        "Request and folder authorization disabled for this environment" => {
+            "Авторизация запроса и папки выключена для этого окружения"
+        }
         "Searching JSON…" => "Поиск по JSON…",
         "JSONPath cancelled" => "Поиск JSONPath отменён",
         "JSONPath exceeds 4 KiB" => "Выражение JSONPath превышает 4 КиБ",
+        "OpenAPI editor" => "Редактор OpenAPI",
+        "Check active response" => "Проверить текущий ответ",
+        "Operation ID or METHOD /path" => "ID операции или МЕТОД /путь",
+        "Open file" => "Открыть файл",
+        "Validate and compare" => "Проверить и сравнить",
+        "Save a copy" => "Сохранить копию",
+        "Open a file or paste YAML or JSON" => "Откройте файл или вставьте YAML или JSON",
+        "Save a copy or clear the editor before opening another file" => {
+            "Сохраните копию или очистите редактор перед открытием другого файла"
+        }
+        "Send a request first. A complete response up to 4 MiB is required." => {
+            "Отправьте запрос. Нужен полный ответ до 4 МиБ."
+        }
+        "Copy saved" => "Копия сохранена",
+        "Checking…" => "Проверка…",
+        "Edit local mock routes…" => "Маршруты локального мока…",
+        "Use OpenAPI examples" => "Взять примеры OpenAPI",
+        "Routes" => "Маршруты",
+        "Reset data" => "Сбросить данные",
+        "Mock data cleared" => "Данные мока удалены",
+
+        "Open scenario file" => "Открыть файл сценария",
+        "Export scenario" => "Экспорт сценария",
+        "Export scenario as plain JSON?" => "Экспортировать сценарий в открытом виде?",
+        "Includes names, built-in checks and all input rows. WebAssembly plugins stay local. Remove sensitive data first." => {
+            "В файл попадут имена, встроенные проверки и все строки данных. Плагины WebAssembly останутся на этом компьютере. Удалите конфиденциальные данные перед экспортом."
+        }
+        "Scenario exported" => "Сценарий экспортирован",
+        "Scenario request missing" => "Запрос сценария не найден",
+        "Ambiguous scenario request path" => "Путь к запросу неоднозначен",
+        "Duplicate scenario request" => "Повтор запроса в сценарии",
+        "Scenario name" => "Название сценария",
+        "Next name" => "Следующее имя",
+        "Next saved scenario name" => "Следующее название сценария",
+        "Choose Load scenario to apply" => "Для применения нажмите «Загрузить сценарий»",
+        "Use a scenario name of up to 80 characters" => {
+            "Название сценария не должно превышать 80 символов"
+        }
+        "Allow step actions for this run?" => "Разрешить действия шагов для этого запуска?",
+        "steps with temporary variable actions" => "шагов с временными переменными",
+        "Action response header missing" => "В ответе нет заголовка для действия",
+        "JSON rules (schema, numbers, captures)" => "Правила JSON (schema, numbers, captures)",
+        "JSON Schema mismatch" => "Ответ не соответствует JSON Schema",
+        "JSON number outside range" => "Число в JSON вне диапазона",
+        "Expected a JSON number in range" => "Нужно число в допустимом диапазоне",
+        "Invalid JSON rules" => "Некорректные правила JSON",
+        "Invalid or external JSON Schema" => "Схема некорректна или содержит внешние ссылки",
         "Use an interval of 1 ms to 24 h" => "Задайте интервал от 1 мс до 24 ч",
         "Repeat GET, HEAD or OPTIONS · 30s, 250ms, 1.5s, 2min" => {
             "Повтор GET, HEAD или OPTIONS · 30 с, 250 мс, 1,5 с, 2 мин"
         }
         "Request Runner" => "Серийный запуск HTTP",
         "Run folder…" => "Запустить папку…",
+        "Load iteration data" => "Загрузить данные для повторов",
+        "Row" => "Строка",
+        "Reading data file" => "Чтение файла",
+        "Run once per input row with {{row.name}}" => {
+            "Запуск для каждой строки файла с переменными {{row.name}}"
+        }
+        "Previous column" => "Предыдущий столбец",
+        "Next column" => "Следующий столбец",
+        "Previous row" => "Предыдущая строка",
+        "Next row" => "Следующая строка",
+        "Column variable" => "Имя переменной",
+        "Reveal" => "Показать",
+        "Show or hide this value" => "Показать или скрыть значение",
+        "Remove data" => "Убрать данные",
+        "Keep input variables out of the server address" => {
+            "Не подставляйте данные из файла в адрес сервера"
+        }
+        "Use CSV with headers or a JSON array of flat objects" => {
+            "Нужен CSV с заголовками или массив JSON с плоскими объектами"
+        }
+        "Use 1–10000 rows, up to 64 columns and 100000 cells" => {
+            "Допустимо от 1 до 10 000 строк, до 64 столбцов и 100 000 ячеек"
+        }
+        "Choose a data file up to 4 MiB" => "Выберите файл до 4 МиБ",
+        "Use unique, nonempty column names" => "Укажите непустые имена столбцов без повторов",
+        "Cannot read data file" => "Не удалось прочитать файл",
+        "Assign a unique name to each column using letters, digits or underscores" => {
+            "Для каждого столбца нужно своё имя из латинских букв, цифр и подчёркиваний"
+        }
         "Iterations" => "Повторы",
+        "Check" => "Проверить",
+        "Checks" => "Правила",
+        "Step checks and outputs" => "Проверки шага и передача значения",
+        "Copy checks" => "Копировать проверки",
+        "Copied step checks in selection order" => "Проверки скопированы в порядке выбранных шагов",
+        "Replace literal expectations with variables before copying" => {
+            "Замените ожидаемые значения переменными перед копированием"
+        }
+        "Check list is empty or too large" => "Список проверок пуст или слишком велик",
+        "Move up  Ctrl+↑" => "Выше  Ctrl+↑",
+        "Move down  Ctrl+↓" => "Ниже  Ctrl+↓",
+        "Save scenario" => "Сохранить сценарий",
+        "Load scenario" => "Открыть сценарий",
+        "Scenario saved locally" => "Сценарий сохранён локально",
+        "Scenario loaded" => "Сценарий загружен",
+        "No saved scenario here" => "Здесь пока нет сохранённого сценария",
+        "Save the requests before saving a scenario" => "Сначала сохраните выбранные запросы",
+        "Saved scenario has unavailable steps" => "Часть шагов сценария недоступна",
+        "Review the full scenario before running it again" => {
+            "Проверьте сценарий перед повторным запуском"
+        }
+        "Status" => "Статус",
+        "Max time, ms" => "Лимит, мс",
+        "Required header" => "Обязательный заголовок",
+        "JSON pointer" => "Путь JSON Pointer",
+        "Equals" => "Равно",
+        "Pass as" => "Передать как",
+        "Apply" => "Применить",
+        "Clear rules" => "Сбросить правила",
+        "Step checks run in addition to the checks for all requests." => {
+            "Проверки шага действуют вместе с общими проверками."
+        }
+        "A pointer checks existence. Pass as creates a temporary variable for later steps. Use concurrency 1." => {
+            "Путь проверяет наличие поля. Чтобы передать значение следующим шагам, укажите имя переменной и задайте один поток."
+        }
+        "Values reset on each iteration. A failed step stops the scenario." => {
+            "Каждый повтор начинает с пустых переменных сценария. Ошибка останавливает запуск."
+        }
+        "Use a status from 100 to 599" => "Укажите статус от 100 до 599",
+        "Use a positive time limit" => "Укажите положительный лимит времени",
+        "Use a JSON pointer like /data/id" => "Укажите путь в формате /data/id",
+        "Select a JSON field first" => "Сначала выберите поле JSON",
+        "Use letters, digits or underscores for the output name" => {
+            "В имени допустимы латинские буквы, цифры и подчёркивания"
+        }
+        "Use a variable like {{order_id}}" => "Укажите переменную в формате {{order_id}}",
+        "Step rule is too long" => "Слишком длинное правило",
+        "Expected" => "Ожидалось",
+        "received" => "получено",
+        "Time limit" => "Лимит времени",
+        "elapsed" => "прошло",
+        "values hidden" => "значения скрыты",
+        "Step status mismatch" => "Неожиданный статус шага",
+        "Step too slow" => "Шаг превысил лимит времени",
+        "A step failed. Remaining requests were skipped." => {
+            "Шаг завершился с ошибкой. Оставшиеся запросы пропущены."
+        }
+        "Header missing" => "Нет заголовка",
+        "JSON limit, KiB" => "Лимит JSON, КиБ",
+        "Use a JSON limit from 1 to 512 KiB" => "Укажите лимит JSON от 1 до 512 КиБ",
+        "JSON check blocked by body limit" => "Проверка JSON не выполнена из-за размера ответа",
+        "Incomplete JSON body" => "Неполный ответ JSON",
+        "Invalid JSON body" => "Ошибка формата JSON",
+        "JSON field missing" => "Нет поля JSON",
+        "Expected a JSON scalar" => "Нужно число, строка или логическое значение",
+        "Expected variable unavailable" => "Переменная для сравнения недоступна",
+        "JSON value mismatch" => "Другое значение поля JSON",
+        "Cannot pass this value" => "Значение нельзя передать",
+        "Select all steps that pass values or clear their outputs" => {
+            "Выберите шаги, передающие значения, или уберите передачу"
+        }
+        "Use a different output name for each step" => {
+            "Укажите разные имена переменных для каждого шага"
+        }
+        "Set concurrency to 1 to pass values" => "Для передачи значений задайте один поток",
         "Expected status" => "Ожидаемый статус",
         "Content-Type (optional)" => "Content-Type (необязательно)",
         "Use a status like 201, 2xx or 200-399" => "Укажите статус, например 201, 2xx или 200-399",
         "Use a media type like application/json" => "Укажите тип данных, например application/json",
         "Unexpected status" => "Другой статус",
         "Unexpected Content-Type" => "Другой Content-Type",
+        "Plugins" => "Плагины",
+        "Plugins  Ctrl+P" => "Плагины  Ctrl+P",
+        "Done" => "Готово",
+        "Response checks" => "Проверки ответа",
+        "Add .wasm" => "Добавить .wasm",
+        "Enable" => "Включить",
+        "HTTP status" => "Код ответа",
+        "Disable" => "Выключить",
+        "Enabled" => "Включён",
+        "Disabled" => "Выключен",
+        "No plugins installed" => "Плагины не установлены",
+        "Select the fields each check can read, then enable it." => {
+            "Выберите доступные поля для каждого плагина и включите его."
+        }
+        "Share status" => "Передавать код ответа",
+        "Share media type" => "Передавать тип данных",
+        "Closing Runner resets permissions and disables saved checks." => {
+            "При закрытии серии плагины отключаются, права сбрасываются."
+        }
+        "Plugins are removed when you close Runner." => "Плагины действуют до закрытия серии.",
+        "Plugin check failed" => "Проверка не пройдена",
+        "Plugin execution failed" => "Ошибка плагина",
+        "Plugin exceeds 128 KiB" => "Плагин больше 128 КиБ",
+        "Invalid WebAssembly check" => "Некорректный модуль проверки WebAssembly",
+        "Unsupported plugin imports" => "Модуль запрашивает недоступные функции",
+        "Cannot load plugins" => "Не удалось загрузить плагины",
+        "Cannot save plugins" => "Не удалось сохранить плагины",
+        "Choose a local .wasm file" => "Выберите локальный файл .wasm",
+        "Plugin already installed" => "Плагин уже установлен",
+        "Up to four plugins per workspace" => "До четырёх плагинов в каждом пространстве",
+        "Loading plugins…" => "Загрузка плагинов…",
         "Concurrency" => "Параллельно",
         "Interval, ms" => "Интервал, мс",
         "Timeout, s" => "Тайм-аут, с",
         "Delay, ms" => "Задержка, мс",
         "Clear delay" => "Убрать задержку",
         "+ Delay" => "+ Задержка",
-        "Wait before each start, ms" => "Задержка перед стартом · 250 мс, 1,5 с, 2 мин",
+        "Wait before each start, ms" => "Задержка перед стартом, например 250 мс, 1,5 с, 2 мин",
         "Concurrency 1 runs in order. Interval sets minimum spacing between starts." => {
             "При параллельности 1 запросы идут по очереди. Интервал задаёт минимальную паузу между стартами."
         }
@@ -91,6 +284,50 @@ pub(super) fn tr(text: &str) -> &str {
         "Maximize / restore response" => "Развернуть или свернуть ответ",
         "New request" => "Новый запрос",
         "Open request" => "Открыть запрос",
+        "gRPC client…" => "Клиент gRPC…",
+        "Select a method" => "Выберите метод",
+        "Server origin" => "Адрес сервера",
+        "Send" => "Отправить",
+        "Messages" => "Сообщения",
+        "Follow latest" => "К последнему",
+        "Outgoing" => "Исходящее",
+        "Incoming" => "Входящее",
+        "Schema file" => "Файл схемы",
+        "Saved locally" => "Сохранено локально",
+        "Call restored" => "Вызов загружен",
+        "Saved call name" => "Название вызова",
+        "Open saved" => "Открыть",
+        "Save call" => "Сохранить вызов",
+        "Enter a call name" => "Введите название вызова",
+        "No saved calls" => "Нет сохранённых вызовов",
+        "Headers and trailers" => "Заголовки и трейлеры",
+        "Deadline, seconds" => "Лимит, секунды",
+        "Start stream" => "Открыть поток",
+        "Finish sending" => "Завершить отправку",
+        "Waiting for messages" => "Ожидание сообщений",
+        "Send one JSON message at a time" => "Отправляйте JSON по одному",
+        "Message queued" => "В очереди на отправку",
+        "Stream busy. Try again" => "Очередь заполнена. Повторите отправку",
+        "Stream closed" => "Поток закрыт",
+        "Stream finished" => "Поток завершён",
+        "Sending finished" => "Отправка завершена",
+        "Receiving" => "Приём сообщений",
+        "Filter methods" => "Фильтр методов",
+        "Open .proto" => "Открыть .proto",
+        "Choose a local schema or use reflection" => {
+            "Откройте локальную схему или используйте Reflection"
+        }
+        "Request JSON" => "JSON запроса",
+        "Invoke" => "Вызвать",
+        "Request cancelled" => "Запрос отменён",
+        "Working…" => "Выполнение…",
+        "Reload reflection for this server" => "Загрузите схему этого сервера заново",
+        "Enter an array for a client stream" => "Для клиентского потока нужен массив",
+        "Cannot connect to gRPC server" => "Не удалось подключиться к серверу gRPC",
+        "Reflection v1 is unavailable" => "Reflection v1 недоступен",
+        "JSON does not match the request type" => "JSON не соответствует типу запроса",
+        "Enter an http or https server origin" => "Укажите адрес сервера с http или https",
+        "Invalid or incomplete protobuf schema" => "Некорректная или неполная схема protobuf",
         "Focus URL" => "Перейти к URL",
         "Send or connect" => "Отправить или подключиться",
         "Cancel or disconnect" => "Отменить или отключиться",
@@ -99,21 +336,237 @@ pub(super) fn tr(text: &str) -> &str {
         "Rename request" => "Переименовать запрос",
         "Close tab" => "Закрыть вкладку",
         "Next tab" => "Следующая вкладка",
+        "MCP tools…" => "Инструменты MCP…",
+        "Close MCP before restarting" => "Закройте MCP перед перезапуском",
+        "MCP endpoint" => "Адрес сервера MCP",
+        "Local executable" => "Полный путь к программе",
+        "Server arguments" => "Аргументы сервера",
+        "Use a trusted executable and a JSON array of strings. The process runs with your permissions. Avoid secrets in arguments." => {
+            "Укажите доверенную программу и массив строк JSON. Она получит ваши права доступа. Не передавайте секреты в аргументах."
+        }
+        "Start server" => "Запустить сервер",
+        "Start this local MCP server with your permissions? It can read and change files." => {
+            "Запустить локальный сервер MCP с вашими правами? Он сможет читать и изменять файлы."
+        }
+        "Call this local tool with the displayed arguments? It may change files." => {
+            "Вызвать локальный инструмент с этими параметрами? Он может изменить файлы."
+        }
+        "Refresh tools" => "Обновить список",
+        "Enter an absolute path to a local executable" => {
+            "Укажите полный путь к локальной программе"
+        }
+        "Enter arguments as a JSON array of strings" => {
+            "Введите аргументы в виде массива строк JSON"
+        }
+        "Could not start the MCP server" => "Не удалось запустить сервер MCP",
+        "MCP server stopped. Disconnect and start again" => {
+            "Сервер остановлен. Отключитесь и запустите его заново"
+        }
+        "Tool list changed. Refresh before calling" => {
+            "Список изменился. Обновите его перед вызовом"
+        }
+        "MCP reply exceeds 1 MiB" => "Ответ MCP превышает 1 МиБ",
+        "Invalid MCP response" => "Некорректный ответ MCP",
+        "Activity" => "Журнал",
+        "Load profile" => "Загрузить профиль",
+        "Save profile" => "Сохранить профиль",
+        "Connection name" => "Имя подключения",
+        "Connect with OAuth" => "Подключиться с OAuth",
+        "Enter a connection name" => "Введите имя подключения",
+        "Review connection settings" => "Проверьте параметры подключения",
+        "Sign in on the active HTTP request first" => "Сначала войдите через активный HTTP-запрос",
+        "Filter catalog" => "Фильтр каталога",
+        "Refresh catalog" => "Обновить каталог",
+        "Read resource" => "Прочитать ресурс",
+        "Get prompt" => "Получить шаблон",
+        "Catalog" => "Каталог",
+        "Select an item to inspect its definition" => "Выберите элемент для просмотра",
+        "Send this request to the connected MCP server?" => {
+            "Отправить этот запрос подключённому серверу MCP?"
+        }
+        "Select a tool to view its input schema" => "Выберите инструмент для просмотра схемы",
+        "Tool definition" => "Описание инструмента",
+        "JSON arguments" => "Аргументы JSON",
+        "Call tool" => "Вызвать инструмент",
+        "Tool result" => "Результат вызова",
+        "Waiting for MCP…" => "Ожидание ответа MCP…",
+        "MCP timeout" => "Время ожидания MCP истекло",
+        "MCP connection failed" => "Ошибка подключения к MCP",
+        "MCP server refused the request" => "Сервер MCP отклонил запрос",
+        "Call this tool with the displayed arguments? It may change remote data." => {
+            "Вызвать инструмент с этими аргументами? Данные на сервере могут измениться."
+        }
+        "MCP session expired. Reconnect before calling again." => {
+            "Сессия истекла. Подключитесь заново."
+        }
+        "Enter a JSON object" => "Введите объект JSON",
+        "MCP server returned a JSON-RPC error" => "Сервер MCP вернул ошибку JSON-RPC",
+        "Use an HTTPS endpoint or loopback IP without credentials, query or fragment" => {
+            "Укажите HTTPS или локальный IP без данных входа, параметров и фрагмента"
+        }
         "Previous tab" => "Предыдущая вкладка",
         "Paste cURL" => "Вставить cURL",
-        "Import OpenAPI, Swagger, Postman or Insomnia…" => {
-            "Импорт OpenAPI, Swagger, Postman или Insomnia…"
+        "Import OpenAPI, Swagger, HAR, Postman or Insomnia…" => {
+            "Импорт OpenAPI, Swagger, HAR, Postman или Insomnia…"
         }
+        "Invalid HAR entries" => "Некорректный список запросов HAR",
+        "HAR exceeds 10,000 entries" => "В HAR больше 10 000 записей",
+        "No supported HTTP requests in this HAR" => "В HAR нет поддерживаемых HTTP-запросов",
         "Import specification from URL…" => "Импорт спецификации по URL…",
         "Generate code template…" => "Сгенерировать пример кода…",
         "Copy redacted cURL" => "Скопировать cURL без значений",
+        "Git sync" => "Синхронизация Git",
+        "Git conflict" => "Конфликт Git",
+        "Git paused" => "Git приостановлен",
+        "Syncing…" => "Синхронизация…",
+        "Sync name" => "Имя ветки",
+        "Git repository" => "Репозиторий Git",
+        "Shared encryption key" => "Общий ключ шифрования",
+        "New key" => "Создать ключ",
+        "Copy key" => "Копировать ключ",
+        "Sync now" => "Синхронизировать",
+        "Enable encrypted sync" => "Включить синхронизацию с шифрованием",
+        "Stop sync" => "Остановить",
+        "Use remote" => "Взять из Git",
+        "Keep local" => "Оставить локальную версию",
+        "Published" => "Отправлено",
+        "Received" => "Получено",
+        "Up to date" => "Изменений нет",
+        "Continue" => "Продолжить",
+        "Sync stopped" => "Синхронизация остановлена",
+        "Both copies changed. Choose which to keep. Remote commit" => {
+            "Обе копии изменились. Выберите версию. Коммит в Git"
+        }
+        "Use a trusted HTTPS remote or an absolute local bare repository path." => {
+            "Укажите адрес доверенного репозитория по HTTPS или полный путь к локальному bare-репозиторию."
+        }
+        "Save a copy of the key before leaving this workspace" => {
+            "Сохраните ключ перед сменой рабочего пространства"
+        }
+        "Key copied. Save it privately and clear your clipboard" => {
+            "Ключ скопирован. Сохраните его в безопасном месте и очистите буфер обмена"
+        }
+        "Every 20 seconds, publish saved collections and apply incoming changes. Anyone with the key can read and change requests, including inline credentials. Environments and history stay local." => {
+            "Каждые 20 секунд приложение отправляет сохранённые коллекции и применяет изменения из Git. Владелец ключа может читать и менять запросы, включая пароли в них. Окружения и история остаются на устройстве."
+        }
+        "Closing this dialog keeps sync active. Switching workspaces stops sync and forgets the key." => {
+            "После закрытия окна синхронизация продолжится. При смене пространства она остановится, а ключ будет забыт."
+        }
+        "Invalid sync key or snapshot" => "Неверный ключ или повреждённые данные",
+        "Enter a trusted HTTPS Git URL or absolute local repository path" => {
+            "Укажите доверенный HTTPS-адрес Git или полный путь к локальному репозиторию"
+        }
+        "Invalid Git URL" => "Неверный адрес Git",
+        "Do not include credentials, query or fragment in Git URL" => {
+            "Уберите из адреса Git учётные данные, параметры и фрагмент"
+        }
+        "Use letters, digits, underscores or hyphens for the sync name" => {
+            "Используйте латинские буквы, цифры, дефис или подчёркивание"
+        }
+        "Sync limit is 16 MiB and 10000 items" => {
+            "Лимит синхронизации составляет 16 МиБ и 10 000 элементов"
+        }
+        "Remove file attachments before syncing this workspace" => {
+            "Для синхронизации удалите вложенные файлы из запросов"
+        }
+        "Remote branch was removed. Sync paused" => "Ветка удалена. Синхронизация приостановлена",
+        "Remote history changed. Sync paused" => {
+            "История ветки изменилась. Синхронизация приостановлена"
+        }
+        "Save a collection or connect to a populated branch" => {
+            "Сохраните коллекцию или подключитесь к ветке с данными"
+        }
+        "Git operation failed. Check access and connectivity" => {
+            "Ошибка Git. Проверьте подключение и права доступа"
+        }
+        "Use a dedicated RustSomnia branch" => "Выберите отдельную ветку для RustSomnia",
+        "Set your global Git name and email before publishing" => {
+            "Укажите имя и почту в глобальных настройках Git"
+        }
+        "Install Git and add it to PATH" => "Установите Git и добавьте его в PATH",
+        "Git timed out" => "Истекло время ожидания Git",
+        "Branch changed during sync. Retry" => {
+            "Ветка изменилась во время синхронизации. Повторите попытку"
+        }
+        "Push rejected. Check permissions or sync again" => {
+            "Git отклонил отправку. Проверьте права или повторите синхронизацию"
+        }
+        "Cannot read sync state" => "Не удалось прочитать состояние синхронизации",
+        "Cannot save sync state" => "Не удалось сохранить состояние синхронизации",
+        "Waiting for saved tabs and an idle workspace" => {
+            "Сохраните вкладки и завершите запросы, чтобы получить изменения"
+        }
+        "Applying remote revision" => "Применение изменений из Git",
+        "Replace saved collections with the remote copy? Local changes will be lost." => {
+            "Заменить коллекции версией из Git? Локальные изменения будут потеряны."
+        }
+        "Publish local collections as the next revision of this branch?" => {
+            "Отправить локальные коллекции в эту ветку новым коммитом?"
+        }
+        "Export collection template for Git…" => "Экспортировать шаблон коллекции для Git…",
+        "Export saved HTTP templates?" => "Экспортировать сохранённые HTTP-запросы?",
+        "Literal values become variables. Streams and file requests are omitted. Include names only after checking them for sensitive text." => {
+            "Вместо значений будут переменные. Запросы с файлами и потоки пропускаются. Перед включением имён убедитесь, что в них нет секретов."
+        }
+        "Hide names" => "Скрыть имена",
+        "Include names" => "Включить имена",
+        "Exported" => "Экспортировано",
+        "Could not export collection" => "Не удалось экспортировать коллекцию",
+        "No saved HTTP requests to export" => "Нет сохранённых HTTP-запросов для экспорта",
+        "Collection template is too large" => "Шаблон коллекции слишком большой",
         "Format JSON" => "Форматировать JSON",
         "Query JSON response…" => "Поиск по JSON…",
         "Compare with history" => "Сравнить с историей",
         "Recent responses" => "Последние ответы",
         "Environments" => "Окружения",
         "Manage session cookies" => "Управление cookies",
+        "Cancel sign-in" => "Отменить вход",
+        "Sign-in cancelled" => "Вход отменён",
+        "Waiting for sign-in in your browser…" => "Ожидаем входа в браузере…",
+        "OAuth sign-in declined" => "Провайдер OAuth отклонил вход",
+        "OAuth sign-in failed" => "Не удалось войти через OAuth",
+        "OAuth sign-in timed out" => "Время ожидания входа через OAuth истекло",
+        "Signed in. OAuth overrides request auth in this environment." => {
+            "Вход выполнен. Для запроса в этом окружении используется OAuth."
+        }
         "Insert variable" => "Вставить переменную",
+        "Send once with Digest, NTLM, AWS or OAuth 1.0…" => {
+            "Разовый запрос с Digest, NTLM, AWS или OAuth 1.0…"
+        }
+        "Username" => "Имя пользователя",
+        "Sending…" => "Отправка…",
+        "Close" => "Закрыть",
+        "Password" => "Пароль",
+        "Access key ID" => "Идентификатор ключа",
+        "Secret access key" => "Секретный ключ",
+        "Service" => "Сервис",
+        "Region" => "Регион",
+        "Session token (optional)" => "Токен сессии, если есть",
+        "Consumer key" => "Ключ клиента",
+        "Consumer secret" => "Секрет клиента",
+        "Access token" => "Токен доступа",
+        "Token secret" => "Секрет токена",
+        "Send once" => "Отправить один раз",
+        "Send with these credentials?" => "Отправить с этими учётными данными?",
+        "Direct connection. No saved credentials, history, cookies or redirects." => {
+            "Прямое соединение без cookies и перенаправлений. Данные и история не сохраняются."
+        }
+        "Check the variables in this request" => "Проверьте переменные запроса",
+        "Check all credential fields" => "Проверьте поля авторизации",
+        "Remove existing authentication first" => "Сначала уберите текущую авторизацию",
+        "Use HTTPS or a loopback IP without URL credentials or fragments" => {
+            "Нужен HTTPS или локальный IP. Уберите данные входа и фрагмент из URL"
+        }
+        "HEAD did not request Digest authentication. Request not sent" => {
+            "Сервер не запросил Digest для HEAD. Основной запрос не отправлен"
+        }
+        "No supported Digest challenge" => "Сервер не предложил поддерживаемый вариант Digest",
+        "Authenticated request failed" => "Не удалось отправить запрос",
+        "Windows authentication failed" => "Ошибка авторизации Windows",
+        "Remove conflicting authentication or transport headers" => {
+            "Уберите конфликтующие заголовки авторизации или транспорта"
+        }
+        "Use a text, JSON or form body" => "Поддерживаются текст, JSON и форма",
         "Switch workspace" => "Сменить рабочее пространство",
         "New folder" => "Новая папка",
         "Move to folder" => "Переместить в папку",
@@ -124,6 +577,20 @@ pub(super) fn tr(text: &str) -> &str {
         "Request timeout" => "Таймаут запроса",
         "Copy response page" => "Скопировать страницу ответа",
         "Save response body" => "Сохранить тело ответа",
+        "Create local mock from response…" => "Создать локальный мок из ответа…",
+        "Stop the current mock first" => "Сначала остановите текущий мок",
+        "Send a request with a complete JSON response up to 64 KiB" => {
+            "Нужен полный JSON-ответ до 64 КиБ из нового запроса"
+        }
+        "Could not start a local mock" => "Не удалось запустить локальный мок",
+        "Local mock" => "Локальный мок",
+        "Review field names before sharing on 127.0.0.1" => {
+            "Проверьте имена полей перед запуском на 127.0.0.1"
+        }
+        "Start mock" => "Запустить мок",
+        "Mock JSON" => "JSON для мока",
+        "Copy URL" => "Скопировать URL",
+        "Mock URL copied" => "Адрес мока скопирован",
         "Check for updates" => "Проверить обновления",
         "Command palette" => "Палитра команд",
         "Commands" => "Команды",
@@ -135,13 +602,36 @@ pub(super) fn tr(text: &str) -> &str {
         "Open a saved request" => "Открыть сохранённый запрос",
         "Import file" => "Импорт",
         "Browse requests" => "Выбор запросов",
+        "Add" => "Добавить",
+        "Update" => "Обновить",
+        "Unchanged" => "Без изменений",
+        "Link only" => "Только связать",
+        "Method / URL" => "Метод / URL",
+        "Name" => "Имя",
+        "Query" => "Параметры",
+        "Repeated operation IDs" => "Число повторяющихся operationId",
+        "Check the method and path before importing" => "Проверьте метод и путь перед импортом",
+        "Choose match" => "Выбрать совпадение",
+        "Choose an existing request" => "Выберите существующий запрос",
+        "All matches are already linked" => "Все совпадения уже связаны с другими операциями",
+        "Keep local edits" => "Сохранить правки",
+        "Kept outside the spec" => "Сохранено вне схемы",
+        "Update current" => "Обновить текущее",
+        "Finish requests and save drafts before updating" => {
+            "Перед обновлением завершите запросы и сохраните черновики"
+        }
+        "Updated. Open edits were kept" => "Обновлено. Правки на вкладках сохранены",
+        "Existing environment and local edits stay in place" => {
+            "Окружение и локальные правки сохранятся"
+        }
+        "Apply selected" => "Применить выбранное",
         "Filter by method, path, name or folder" => "Поиск по методу, пути, названию или папке",
         "Only matches" => "Только найденные",
         "Add matches" => "Добавить найденные",
         "No matches" => "Ничего не найдено",
         "Found" => "Найдено",
         "Selected" => "Выбрано",
-        "Skipped" => "Пропущено",
+        "Skipped requests or scripts" => "Пропущено запросов или скриптов",
         "Import selected" => "Импортировать",
         "New workspace" => "Новое рабочее пространство",
         "Check authentication and variables before sending." => {
@@ -164,9 +654,22 @@ pub(super) fn tr(text: &str) -> &str {
         "Connect" => "Подключить",
         "Disconnect" => "Отключить",
         "Compare" => "Сравнить",
+        "Ignore JSON fields" => "Исключить поля JSON",
+        "Filter diff" => "Сравнить",
+        "Ignore fields, e.g. request_id, timestamp" => {
+            "Исключить поля, например request_id, timestamp"
+        }
+        "Use a shorter list of fields" => "Сократите список полей",
+        "Send GET and compare" => "Отправить GET и сравнить",
         "Copy" => "Копия",
         "Format" => "Формат",
         "No environment" => "Без окружения",
+        "Use as base" => "Назначить базовым",
+        "Public variables only" => "Только открытые переменные",
+        "Current base" => "Текущее базовое",
+        "Remove base environment" => "Убрать базовое окружение",
+        "Base environment updated" => "Базовое окружение изменено",
+        "Generated at send" => "При отправке",
         "Settings · Search preferences" => "Настройки · Поиск",
         "Keyboard shortcuts · Select to change" => "Горячие клавиши · Выбери команду",
         "General · Request timeout" => "Основные · Таймаут запроса",
@@ -232,6 +735,10 @@ pub(super) fn tr(text: &str) -> &str {
         "All commands" => "Все команды",
         "Defaults" => "По умолчанию",
         "All workspaces" => "Все пространства",
+        "Loading workspace…" => "Загрузка пространства…",
+        "Could not load request details" => "Не удалось загрузить данные запроса",
+        "Could not load workspace" => "Не удалось загрузить пространство",
+        "Workspace switch cancelled" => "Переход отменён",
         "✓ On" => "✓ Вкл",
         "Off" => "Выкл",
         "Close  Esc" => "Закрыть  Esc",
@@ -240,6 +747,20 @@ pub(super) fn tr(text: &str) -> &str {
         "Headers" => "Заголовки",
         "Body" => "Тело",
         "Body type" => "Тип тела запроса",
+        "Edit as GraphQL POST" => "Открыть редактор GraphQL и выбрать POST",
+        "Show JSON body" => "Показать тело JSON",
+        "Load schema" => "Загрузить схему",
+        "Field or path, e.g. user.na" => "Поле или путь, например user.na",
+        "Insert field" => "Вставить поле",
+        "Operation" => "Запрос",
+        "Variables" => "Переменные",
+        "Choose POST for GraphQL" => "Для GraphQL выберите POST",
+        "Enter a GraphQL query" => "Введите запрос GraphQL",
+        "Variables must be a JSON object" => "Укажите переменные в объекте JSON",
+        "No schema fields found" => "Поля схемы не найдены",
+        "Use an empty body or a GraphQL JSON object" => {
+            "Нужно пустое тело или объект JSON с запросом GraphQL"
+        }
         "None" => "Нет",
         "Form" => "Форма",
         "Binary" => "Файл",

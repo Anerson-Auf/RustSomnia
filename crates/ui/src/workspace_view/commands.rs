@@ -16,13 +16,17 @@ pub(super) enum Action {
     Others,
     Favorite,
     Favorites,
+    Mcp,
     Zen,
     FullResponse,
     New,
     Import,
+    SpecEditor,
     ImportUrl,
     Generate,
     Migrate,
+    ExportCollection,
+    GitSync,
     Export,
     Save,
     Send,
@@ -31,6 +35,7 @@ pub(super) enum Action {
     Duplicate,
     Rename,
     FocusUrl,
+    SingleAuth,
     Previous,
     Next,
     Find,
@@ -39,6 +44,7 @@ pub(super) enum Action {
     Cookies,
     Runner,
     Repeat,
+    Grpc,
     PreviewMedia,
     XPath,
     Query,
@@ -56,6 +62,8 @@ pub(super) enum Action {
     Delete,
     SplitQuery,
     Copy,
+    MockRoutes,
+    LocalMock,
     Download,
     Variables,
 }
@@ -72,6 +80,7 @@ pub(super) const COMMANDS: &[(Action, &str, &str)] = &[
     (Others, "Close other clean tabs", ""),
     (Favorite, "Add / remove favorite", ""),
     (Favorites, "Favorites", "Ctrl+Shift+B"),
+    (Mcp, "MCP tools…", ""),
     (Zen, "Toggle Zen mode", "F10"),
     (FullResponse, "Maximize / restore response", "F11"),
     (New, "New request", "Ctrl+N"),
@@ -85,18 +94,22 @@ pub(super) const COMMANDS: &[(Action, &str, &str)] = &[
     (Close, "Close tab", "Ctrl+W"),
     (Next, "Next tab", "Ctrl+Tab"),
     (Previous, "Previous tab", "Ctrl+Shift+Tab"),
+    (SpecEditor, "OpenAPI editor", ""),
     (Import, "Paste cURL", "Ctrl+Shift+V"),
     (
         Migrate,
-        "Import OpenAPI, Swagger, Postman or Insomnia…",
+        "Import OpenAPI, Swagger, HAR, Postman or Insomnia…",
         "Ctrl+Shift+I",
     ),
     (ImportUrl, "Import specification from URL…", ""),
     (Generate, "Generate code template…", ""),
     (Export, "Copy redacted cURL", ""),
+    (ExportCollection, "Export collection template for Git…", ""),
+    (GitSync, "Git sync", ""),
     (FormatBody, "Format JSON", "Ctrl+Shift+F"),
     (Runner, "Request Runner", "Ctrl+Shift+R"),
     (Repeat, "Start / stop periodic requests", ""),
+    (Grpc, "gRPC client…", ""),
     (PreviewMedia, "Open PDF or audio in default viewer…", ""),
     (XPath, "Query XML with XPath…", ""),
     (Query, "Query JSON response…", ""),
@@ -105,6 +118,11 @@ pub(super) const COMMANDS: &[(Action, &str, &str)] = &[
     (Environment, "Environments", "Ctrl+E"),
     (Cookies, "Manage session cookies", "Ctrl+Shift+K"),
     (Variables, "Insert variable", "Ctrl+Space"),
+    (
+        SingleAuth,
+        "Send once with Digest, NTLM, AWS or OAuth 1.0…",
+        "",
+    ),
     (Workspace, "Switch workspace", ""),
     (Folder, "New folder", ""),
     (Move, "Move to folder", ""),
@@ -115,6 +133,8 @@ pub(super) const COMMANDS: &[(Action, &str, &str)] = &[
     (Timeout, "Request timeout", ""),
     (Copy, "Copy response page", ""),
     (Download, "Save response body", ""),
+    (MockRoutes, "Edit local mock routes…", ""),
+    (LocalMock, "Create local mock from response…", ""),
     (Updates, "Check for updates", ""),
     (Palette, "Command palette", "Ctrl+Shift+P"),
     (Tools, "Toggle request tools", "Ctrl+Shift+J"),
@@ -209,19 +229,51 @@ impl InsomniaAppView {
     pub(super) fn keyboard(&mut self, e: &KeystrokeEvent, w: &mut Window, cx: &mut Cx) {
         let key = e.keystroke.key.as_str();
         let m = e.keystroke.modifiers;
+        if self.git_sync.as_ref().is_some_and(|s| s.visible) {
+            if key == "escape" {
+                self.hide_sync(w, cx);
+                cx.stop_propagation();
+                w.prevent_default();
+            }
+            return;
+        }
         if matches!(self.update_phase, super::UpdatePhase::Restarting) {
             cx.stop_propagation();
             w.prevent_default();
             return;
         }
-        if self.browser.is_some() {
+        if self.contract.as_ref().is_some_and(|s| s.visible) {
+            if key == "escape" {
+                self.hide_contract(cx);
+                cx.stop_propagation();
+                w.prevent_default();
+            }
+            return;
+        }
+        if self.grpc.is_some() {
+            match key {
+                "escape" => self.close_rpc(w, cx),
+                "enter" if m.control || m.platform => self.rpc_call(w, cx),
+                _ => return,
+            }
+        } else if self.browser.is_some() {
             if !self.browser_key(key, m.control || m.platform, w, cx) {
                 return;
             }
+        } else if self.mcp.is_some() {
+            if key != "escape" {
+                return;
+            }
+            self.close_mcp(w, cx);
         } else if self.runner_visible() {
             if !self.runner_key(key, m.control, m.shift, w, cx) {
                 return;
             }
+        } else if self.single.is_some() {
+            if key != "escape" {
+                return;
+            }
+            self.close_single(w, cx);
         } else if self.panel.is_some() {
             if !self.panel_key(key, m.control, m.shift, w, cx) {
                 return;
@@ -276,8 +328,10 @@ impl InsomniaAppView {
             Runner => return self.open_runner(None, w, cx),
             Settings => return self.show(Menu::Settings, w, cx),
             Shortcuts => return self.show(Menu::Keys, w, cx),
+            SingleAuth => return self.open_single(w, cx),
             Reopen => return self.reopen(w, cx),
             Favorites => return self.show(Menu::Favorites, w, cx),
+            Mcp => return self.open_mcp(w, cx),
             Zen => {
                 self.zen = !self.zen;
                 return cx.notify();
@@ -287,9 +341,12 @@ impl InsomniaAppView {
                 return cx.notify();
             }
             New => return self.draft(transfer::blank(), None, w, cx),
+            SpecEditor => return self.edit_contract(w, cx),
             ImportUrl => return self.form(Form::ImportUrl, "", w, cx),
             Generate => return self.show(Menu::Generate, w, cx),
             Migrate => return self.import_collection(w, cx),
+            ExportCollection => return self.export_collection(w, cx),
+            GitSync => return self.open_sync(w, cx),
             Import => {
                 let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
                     return self.note("Copy a cURL command first", true, cx);
@@ -304,6 +361,7 @@ impl InsomniaAppView {
             Environment => return self.show(Menu::Environments, w, cx),
             Cookies => return self.show(Menu::Cookies, w, cx),
             Workspace => return self.show(Menu::Workspaces, w, cx),
+            Grpc => return self.open_rpc(w, cx),
             PreviewMedia => return self.preview_media(w, cx),
             XPath => return self.form(Form::XPath, "/*", w, cx),
             Query => return self.form(Form::Query, "$", w, cx),
@@ -326,6 +384,8 @@ impl InsomniaAppView {
             Updates => return self.check_update(true, cx),
             Send => return self.send(w, cx),
             Download => return self.download(cx),
+            MockRoutes => return self.mock_routes(w, cx),
+            LocalMock => return self.prepare_mock(w, cx),
             _ => (),
         }
         let Some(id) = self.active else {
@@ -464,7 +524,7 @@ impl InsomniaAppView {
                 }
             }
             FormatBody => {
-                if t.format != tab::Format::Json {
+                if t.format != tab::Format::Json || t.graphql.is_some() {
                     return self.note("Choose JSON in Body first", false, cx);
                 }
                 match serde_json::from_str::<serde_json::Value>(&t.body.read(cx).value())

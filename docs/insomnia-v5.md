@@ -1,0 +1,11 @@
+# Import an Insomnia v5 collection
+
+Use the file importer with Ctrl+Shift+I. Select an Insomnia v5 collection or a design document with a collection. Inspect the selected endpoints and skipped count before saving to a new workspace.
+
+RustSomnia keeps the order of requests within each folder and of sibling folders. It assigns new local IDs. Repeated names are allowed. The importer supports HTTP text, JSON, URL-encoded and text multipart bodies, parameters, headers, Basic, Bearer and API key credentials. Check inherited authorization before sending.
+
+Base variables are copied into child environments and local overrides take precedence. Folder values use separate variable names so they stay out of request URLs and bodies. Imported variables are marked secret. Request literals may still be readable in SQLite.
+
+The skipped count includes unsupported requests, active scripts and unsupported structured variable values. The importer never executes scripts or reads referenced files. It does not import cookies, request history, custom template tags, certificates or the specification editor. Inspect templates before sending.
+
+[Insomnia export formats](https://developer.konghq.com/insomnia/import-export/)

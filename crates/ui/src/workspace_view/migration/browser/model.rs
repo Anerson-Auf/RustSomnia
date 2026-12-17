@@ -10,6 +10,9 @@ pub(super) struct Endpoint {
 }
 
 pub(in crate::workspace_view::migration) struct Catalog {
+    pub(in crate::workspace_view::migration) duplicate_ids: usize,
+    pub(in crate::workspace_view::migration) links: HashMap<Uuid, refresh::Source>,
+    pub(super) review: Option<refresh::Review>,
     pub(super) preview: Preview,
     pub(super) rows: Vec<Endpoint>,
     pub(super) visible: Vec<usize>,
@@ -66,6 +69,9 @@ impl Catalog {
         collect(&preview.workspace.collections, &mut rows);
         let selected = rows.iter().map(|r| r.id).collect();
         Self {
+            links: HashMap::new(),
+            duplicate_ids: 0,
+            review: None,
             visible: (0..rows.len()).collect(),
             preview,
             rows,
@@ -91,10 +97,36 @@ impl Catalog {
             self.selected.clear();
         }
         self.selected
-            .extend(self.visible.iter().map(|&i| self.rows[i].id));
+            .extend(self.visible.iter().map(|&i| self.rows[i].id).filter(|id| {
+                self.review
+                    .as_ref()
+                    .is_none_or(|review| review.changes[id].allowed())
+            }));
+        self.release_unselected();
+    }
+
+    pub(super) fn release_unselected(&mut self) {
+        if let Some(review) = &mut self.review {
+            let unused: Vec<_> = review
+                .manual
+                .keys()
+                .copied()
+                .filter(|id| !self.selected.contains(id))
+                .collect();
+            for id in unused {
+                review.release(id);
+            }
+        }
     }
 
     pub(super) fn toggle(&mut self, id: Uuid) {
+        if self
+            .review
+            .as_ref()
+            .is_some_and(|r| !r.changes[&id].allowed())
+        {
+            return;
+        }
         if !self.selected.remove(&id) {
             self.selected.insert(id);
         }

@@ -7,19 +7,23 @@ use tokio::{
     time::{Instant, sleep_until, timeout},
 };
 
+#[derive(Default)]
 pub(super) struct Target {
+    pub step: scenario::Step,
     pub request: Request,
     pub options: Option<Transport>,
     pub delay: Duration,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(super) struct Plan {
     pub checks: Arc<insomnia_plugin_host::Checks>,
     pub workspace: Uuid,
     pub env: Option<Environment>,
+    pub chained: bool,
     pub targets: Arc<Vec<Target>>,
-    pub order: Vec<usize>,
+    pub order: Arc<[usize]>,
+    pub inputs: Option<Arc<data::Inputs>>,
     pub parallel: usize,
     pub interval: Duration,
     pub timeout: Duration,
@@ -33,13 +37,16 @@ pub(super) struct Record {
     pub status: Option<u16>,
     pub elapsed_ms: u64,
     pub bytes: u64,
+    #[serde(skip)]
+    pub issue: Option<&'static str>,
     pub success: bool,
 }
 
 pub(super) struct Outcome {
-    pub failure: Option<&'static str>,
+    pub failure: Option<insomnia_plugin_host::Failure>,
     pub record: Record,
     pub preview: Option<String>,
+    pub finished: Duration,
 }
 
 const PREVIEW_SIZE: usize = 32 * 1024;
@@ -54,21 +61,39 @@ fn preview(response: &ExecutionResponse) -> String {
     body
 }
 
-async fn execute(services: SharedServices, plan: Arc<Plan>, index: usize) -> Outcome {
+async fn execute(
+    services: SharedServices,
+    plan: Arc<Plan>,
+    index: usize,
+    outputs: Arc<scenario::Outputs>,
+) -> Outcome {
     let target = plan.order[index];
     let item = &plan.targets[target];
+    let mut env = outputs.environment(&plan, index);
+    if item.step.rules.actions.before() {
+        item.step
+            .rules
+            .actions
+            .prepare(env.get_or_insert_with(|| Environment::new("Runner")));
+    }
+    let expected = item.step.expected_variable(env.as_ref());
     let start = Instant::now();
     let result = timeout(
         plan.timeout,
         services.execute_request(
             plan.workspace,
             item.request.clone(),
-            plan.env.clone(),
+            env,
             item.options.clone(),
+            crate::bridge::ResponseCapture::Preview(item.step.capture_bytes(PREVIEW_SIZE)),
         ),
     )
     .await;
     let elapsed_ms = start.elapsed().as_millis() as u64;
+    let rule = match &result {
+        Ok(Ok(response)) => item.step.check(response, elapsed_ms, expected.as_deref()),
+        _ => Ok(Vec::new()),
+    };
     let (status, bytes, body, failure) = match result {
         Ok(Ok(response)) => {
             let content_type = response
@@ -76,7 +101,7 @@ async fn execute(services: SharedServices, plan: Arc<Plan>, index: usize) -> Out
                 .iter()
                 .find(|h| h.name.eq_ignore_ascii_case("content-type"))
                 .map(|h| h.value.as_str());
-            let failure = plan.checks.failure(response.status, content_type);
+            let failure = plan.checks.evaluate(response.status, content_type);
             (
                 Some(response.status),
                 response.body_size,
@@ -92,6 +117,16 @@ async fn execute(services: SharedServices, plan: Arc<Plan>, index: usize) -> Out
             None,
         ),
     };
+    let issue = match rule {
+        Ok(values) if failure.is_none() => {
+            for (key, value) in values {
+                outputs.put(&key, value);
+            }
+            None
+        }
+        Err(msg) => Some(msg),
+        _ => None,
+    };
     Outcome {
         record: Record {
             number: index + 1,
@@ -99,10 +134,12 @@ async fn execute(services: SharedServices, plan: Arc<Plan>, index: usize) -> Out
             status,
             elapsed_ms,
             bytes,
-            success: status.is_some() && failure.is_none(),
+            issue,
+            success: status.is_some() && failure.is_none() && issue.is_none(),
         },
         failure,
         preview: Some(body),
+        finished: Duration::ZERO,
     }
 }
 
@@ -118,10 +155,36 @@ pub(super) async fn run(
     paused: watch::Receiver<bool>,
     tx: mpsc::Sender<Outcome>,
 ) -> Result<(), &'static str> {
+    let outputs = Arc::new(scenario::Outputs::new());
     schedule(&plan, paused, tx, |index| {
-        execute(services.clone(), plan.clone(), index)
+        execute(services.clone(), plan.clone(), index, outputs.clone())
     })
     .await
+}
+
+// Keep receiving while the UI is between frames. The plan caps the number of
+// outcomes and the scheduler accounts for all retained previews before sending.
+pub(super) async fn collect(mut rx: mpsc::Receiver<Outcome>, updates: mpsc::Sender<Vec<Outcome>>) {
+    let mut batch = Vec::new();
+    let mut next = Instant::now();
+    loop {
+        tokio::select! {
+            biased;
+            _=updates.closed()=>return,
+            _=sleep_until(next),if !batch.is_empty()=>{
+                if let Ok(permit)=updates.try_reserve(){
+                    permit.send(std::mem::take(&mut batch));
+                }
+                next=Instant::now()+Duration::from_millis(32);
+            }
+            count=rx.recv_many(&mut batch,256)=>{
+                if count==0{
+                    if !batch.is_empty(){let _=updates.send(batch).await;}
+                    return;
+                }
+            }
+        }
+    }
 }
 
 async fn schedule<F>(
@@ -134,6 +197,7 @@ where
     F: std::future::Future<Output = Outcome> + Send + 'static,
 {
     let mut workers = JoinSet::<Outcome>::new();
+    let started = Instant::now();
     let mut next = 0;
     let mut last = None;
     let mut ready = None;
@@ -165,6 +229,7 @@ where
                         out.preview = None;
                     }
                 }
+                out.finished=started.elapsed();
                 if tx.send(out).await.is_err() { return Ok(()); }
             }
             _ = async {
@@ -187,17 +252,78 @@ mod tests {
             checks: Arc::new(insomnia_plugin_host::Checks::http("200-399", "").unwrap()),
             workspace: Uuid::nil(),
             env: None,
+            chained: false,
             targets: Arc::new(vec![Target {
+                step: scenario::Step::default(),
                 request: transfer::blank(),
                 options: None,
                 delay: Duration::ZERO,
             }]),
-            order: vec![0; 15],
+            order: vec![0; 15].into(),
+            inputs: None,
             parallel,
             interval: Duration::ZERO,
             timeout: Duration::from_secs(1),
             stop_on_error: true,
         }
+    }
+
+    #[test]
+    fn rows_and_captures_share_one_isolated_request_environment() {
+        let mut p = plan(1);
+        p.chained = true;
+        Arc::get_mut(&mut p.targets)
+            .unwrap()
+            .push(Target::default());
+        let table = Arc::new(data::Table {
+            columns: vec!["id".into()],
+            rows: vec![vec!["one".into()], vec!["two".into()]],
+        });
+        p.inputs = Some(Arc::new(
+            data::Inputs::new(table, vec!["id".into()], 2, 1).unwrap(),
+        ));
+        p.env = Some(Environment::new("base"));
+        let out = scenario::Outputs::new();
+        let a = out.environment(&p, 0).unwrap();
+        out.put("code", "42".into());
+        let b = out.environment(&p, 1).unwrap();
+        let c = out.environment(&p, 2).unwrap();
+        assert_eq!(a.variables["row.id"].value, "one");
+        assert_eq!(b.variables["row.id"].value, "one");
+        assert_eq!(b.variables["code"].value, "42");
+        assert!(b.variables.values().all(|v| v.secret));
+        assert_eq!(c.variables["row.id"].value, "two");
+        assert!(!c.variables.contains_key("code"));
+        assert!(p.env.unwrap().variables.is_empty());
+    }
+    #[test]
+    fn outputs_are_private_to_one_round_and_retry() {
+        let mut p = plan(1);
+        p.chained = true;
+        let ts = Arc::get_mut(&mut p.targets).unwrap();
+        ts.push(Target {
+            step: scenario::Step::default(),
+            request: transfer::blank(),
+            options: None,
+            delay: Duration::ZERO,
+        });
+        let vars = scenario::Outputs::new();
+        let first = vars.environment(&p, 0).unwrap();
+        assert!(first.variables.is_empty());
+        vars.put("id", "42".into());
+        let second = vars.environment(&p, 1).unwrap();
+        assert_eq!(second.id, first.id);
+        assert!(second.variables["id"].secret);
+        assert_eq!(second.variables["id"].value, "42");
+        assert!(
+            scenario::Outputs::new()
+                .environment(&p, 0)
+                .unwrap()
+                .variables
+                .is_empty()
+        );
+        assert!(vars.environment(&p, 2).unwrap().variables.is_empty());
+        assert!(p.env.is_none());
     }
 
     fn result(index: usize, success: bool) -> Outcome {
@@ -209,9 +335,11 @@ mod tests {
                 status: None,
                 elapsed_ms: 1,
                 bytes: 0,
+                issue: None,
                 success,
             },
             preview: None,
+            finished: Duration::ZERO,
         }
     }
 
@@ -279,5 +407,57 @@ mod tests {
             deadline(start, Some(start), Duration::ZERO, Duration::ZERO),
             start
         );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_blocked_view_cannot_stall_the_scheduler_or_lose_the_last_batch() {
+        let (_control, paused) = watch::channel(false);
+        let (tx, rx) = mpsc::channel(128);
+        let (updates, mut batches) = mpsc::channel(1);
+        let collector = tokio::spawn(collect(rx, updates));
+        let mut p = plan(32);
+        p.order = std::iter::repeat_n(0, 10_000).collect();
+        let mut rows = Vec::new();
+        timeout(
+            Duration::from_secs(5),
+            schedule(&p, paused, tx, |i| async move { result(i, true) }),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        while let Some(mut batch) = batches.recv().await {
+            assert!(!batch.is_empty());
+            rows.append(&mut batch);
+        }
+        collector.await.unwrap();
+        assert_eq!(rows.len(), 10_000);
+        assert!(
+            rows.windows(2)
+                .all(|pair| pair[0].finished <= pair[1].finished)
+        );
+        rows.sort_unstable_by_key(|row| row.record.number);
+        assert!(
+            rows.iter()
+                .enumerate()
+                .all(|(i, row)| row.record.number == i + 1)
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn pause_can_publish_partial_results_and_cancellation_flushes_the_tail() {
+        let (tx, rx) = mpsc::channel(128);
+        let (updates, mut batches) = mpsc::channel(1);
+        let collector = tokio::spawn(collect(rx, updates));
+        tx.send(result(0, true)).await.unwrap();
+        let first = timeout(Duration::from_secs(2), batches.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.len(), 1);
+        tx.send(result(1, false)).await.unwrap();
+        drop(tx);
+        assert!(!batches.recv().await.unwrap()[0].record.success);
+        assert!(batches.recv().await.is_none());
+        collector.await.unwrap();
     }
 }
