@@ -10,6 +10,7 @@ mod postman;
 pub(crate) mod refresh;
 
 mod har;
+mod v5;
 
 struct Preview {
     workspace: Workspace,
@@ -126,7 +127,7 @@ fn parse_linked(
 ) -> Result<Preview, String> {
     let data: Value = serde_json::from_slice(bytes)
         .or_else(|_| serde_yaml_ng::from_slice(bytes))
-        .map_err(|_| "Choose valid OpenAPI YAML/JSON, HAR, Postman or Insomnia JSON")?;
+        .map_err(|_| "Choose valid OpenAPI YAML/JSON, HAR, Postman or Insomnia YAML/JSON")?;
     if data["log"].is_object() && data["log"].get("entries").is_some() {
         return har::parse(&data["log"]["entries"]);
     }
@@ -136,8 +137,14 @@ fn parse_linked(
     if data["item"].is_array() && data["info"].is_object() {
         return postman::parse(&data);
     }
+    if matches!(
+        data["type"].as_str(),
+        Some("collection.insomnia.rest/5.0" | "spec.insomnia.rest/5.0")
+    ) {
+        return v5::parse(&data);
+    }
     if data["__export_format"] != 4 {
-        return Err("Choose OpenAPI 3, Swagger 2, HAR, Postman v2 or Insomnia v4".into());
+        return Err("Choose OpenAPI 3, Swagger 2, HAR, Postman v2 or Insomnia v4/v5".into());
     }
     let resources = data["resources"].as_array().ok_or("Missing resources")?;
     if resources.len() > 10000 {
