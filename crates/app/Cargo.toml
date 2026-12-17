@@ -7,14 +7,14 @@ license.workspace = true
 rust-version.workspace = true
 
 [features]
-kafka = ["dep:aws-credential-types", "dep:aws-sigv4", "dep:chrono", "dep:rskafka", "dep:rustls-native-certs", "dep:url", "reqwest/form"]
+kafka = ["dep:aws-credential-types", "dep:aws-sigv4", "dep:jiff", "dep:rskafka", "dep:rustls-native-certs", "dep:url", "reqwest/form"]
 
 [dependencies]
 url = { version = "2", optional = true }
 aws-credential-types = { version = "1", optional = true }
 aws-sigv4 = { version = "1", optional = true }
-chrono = { version = "0.4", optional = true }
-rskafka = { version = "0.6", default-features = false, features = [
+jiff = { version = "1.0.2", default-features = false, features = ["std"], optional = true }
+rskafka = { git = "https://github.com/influxdata/rskafka", rev = "05b54f742451bc1a9a032095677e0b4359671b50", default-features = false, features = [
     "transport-tls",
     "compression-gzip",
     "compression-lz4",
