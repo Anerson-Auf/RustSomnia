@@ -3130,8 +3130,13 @@ dependencies = [
 name = "insomnia-protocol-http"
 version = "0.2.3"
 dependencies = [
+ "insomnia-application",
  "insomnia-domain",
  "insomnia-request-engine",
+ "reqwest",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

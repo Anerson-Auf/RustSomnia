@@ -25,6 +25,7 @@ pub enum Body {
     Form(Vec<(String, String)>),
     Multipart(Vec<MultipartField>),
     Binary(Vec<u8>),
+    File(tokio::fs::File),
 }
 
 pub struct Request {
