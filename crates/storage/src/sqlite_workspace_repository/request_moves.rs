@@ -2,7 +2,7 @@ use super::*;
 use insomnia_application::use_cases::MoveRequest;
 use insomnia_domain::{Body, Headers, SomniaMethod};
 
-fn request(name: &str) -> Request {
+pub(super) fn request(name: &str) -> Request {
     Request {
         id: Uuid::new_v4(),
         name: name.into(),
