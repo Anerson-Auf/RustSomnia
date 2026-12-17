@@ -138,7 +138,7 @@ impl SqliteWorkspaceRepository {
         request: Request,
     ) -> Result<(), StorageError> {
         self.run_blocking(move |conn| {
-            let headers = secrets::seal(serialize_headers(&request.headers)?)?;
+            let headers = store_headers(&request.headers)?;
             let auth = serialize_auth(request.auth.as_ref())?
                 .map(secrets::seal)
                 .transpose()?;
@@ -367,6 +367,16 @@ const INSERT_REQUEST: &str = "INSERT INTO requests (
     headers_json, query_json, body_json, auth_json, position
 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)";
 
+fn store_headers(headers: &insomnia_domain::Headers) -> Result<String, SqliteStorageError> {
+    if headers.entries.is_empty() {
+        return Ok("[]".into());
+    }
+    secrets::seal(serialize_headers(headers)?)
+}
+
+#[cfg(test)]
+mod header_storage;
+
 fn insert_request(
     ins_req: &mut rusqlite::Statement<'_>,
     workspace_id: &str,
@@ -374,7 +384,7 @@ fn insert_request(
     position: i64,
     req: &Request,
 ) -> Result<(), SqliteStorageError> {
-    let headers_json = secrets::seal(serialize_headers(&req.headers)?)?;
+    let headers_json = store_headers(&req.headers)?;
     let query_json = serialize_query(&req.query)?;
     let body_json = serialize_body(req.body.as_ref())?;
     let auth_json = serialize_auth(req.auth.as_ref())?
