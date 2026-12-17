@@ -62,8 +62,8 @@ impl InsomniaAppView {
             if t.method != SomniaMethod::Post {
                 return self.note(tr("Choose POST for GraphQL"), true, cx);
             }
-            if !schema && let Err(e) = g.validate(cx) {
-                return self.note(tr(e), true, cx);
+            if !schema && let Err(e) = g.validate(self.graph_scope(t, cx), cx) {
+                return self.note(tr(&e).to_owned(), true, cx);
             }
         } else if schema {
             return;
@@ -121,7 +121,7 @@ impl InsomniaAppView {
         let get_source = (t.method == SomniaMethod::Get).then(|| (t.revision, self.scope().1));
         let previous = t.response.as_ref().map(|r| r.snapshot.clone());
         let mut request = self.effective(t, cx);
-        let context = schema.then(|| (read(&t.url, cx), self.scope().1));
+        let context = schema.then(|| self.graph_scope(t, cx));
         if schema {
             request.body = Some(graphql::schema_body());
         }

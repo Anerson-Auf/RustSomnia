@@ -214,7 +214,7 @@ impl InsomniaAppView {
 
     fn body_view(&self, t: &Tab, cx: &Cx) -> gpui::Div {
         if let Some(g) = &t.graphql {
-            return g.view(t, self.scope().1, cx);
+            return g.view(t, self.graph_scope(t, cx), cx);
         }
         let id = t.id;
         let current = t.format;

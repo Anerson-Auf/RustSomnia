@@ -537,7 +537,7 @@ pub(super) fn tr(text: &str) -> &str {
         "Edit as GraphQL POST" => "Открыть редактор GraphQL и выбрать POST",
         "Show JSON body" => "Показать тело JSON",
         "Load schema" => "Загрузить схему",
-        "Find a root field" => "Найти поле",
+        "Field or path, e.g. user.na" => "Поле или путь, например user.na",
         "Insert field" => "Вставить поле",
         "Operation" => "Запрос",
         "Variables" => "Переменные",

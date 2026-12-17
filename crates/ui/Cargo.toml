@@ -13,6 +13,7 @@ insomnia-domain = { workspace = true, features = ["serde"] }
 serde = { version="1", features=["derive","rc"] }
 time = {version = "0.3", features = ["formatting"]}
 quick-xml="0.41"
+graphql-parser="0.4.1"
 sxd-document="0.3"
 sxd-xpath="0.4"
 tempfile="3"

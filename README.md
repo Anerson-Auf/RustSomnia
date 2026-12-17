@@ -16,7 +16,7 @@ Open Environments with `Ctrl+E` and choose `Use as base` to share enabled, non-s
 
 ## Your first request
 
-For GraphQL, open Body and choose GraphQL on an empty request or an existing JSON envelope with a `query` field. The editor switches to POST. Edit Operation and Variables separately. Load schema sends an explicit introspection request and offers root fields from queries and mutations. Selecting a field inserts its name at the cursor. GraphQL errors appear above the response even when HTTP returns 200. The saved body uses standard JSON.
+For GraphQL, open Body and choose GraphQL on an empty request or an existing JSON envelope with a `query` field. The editor switches to POST. Edit Operation and Variables separately. Load schema sends an explicit introspection request and offers typed fields. Type a dotted path such as `user.na` and hover over a suggestion for arguments, return type and documentation. Sending checks syntax, built-in variable types and required field arguments against the active schema. Reload the schema after changing the endpoint, environment or credentials. Queries containing template placeholders skip syntax checks. Selecting a field inserts its name at the cursor. GraphQL errors appear above the response even when HTTP returns 200. The saved body uses standard JSON.
 
 Press `Ctrl+N` for a new request or `Ctrl+Shift+V` to import a cURL command from the clipboard. Review the URL and headers, then press `Ctrl+Enter` to send. Save with `Ctrl+S` and reopen by name with `Ctrl+P`.
 

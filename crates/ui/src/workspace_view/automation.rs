@@ -18,7 +18,7 @@ pub(crate) struct Defaults {
 }
 mod profiles;
 pub(crate) use profiles::Policy;
-fn chain(nodes: &[Collection], folder: Uuid, out: &mut Vec<Uuid>) -> bool {
+pub(super) fn chain(nodes: &[Collection], folder: Uuid, out: &mut Vec<Uuid>) -> bool {
     for n in nodes {
         out.push(n.id);
         if n.id == folder || chain(&n.collections, folder, out) {
