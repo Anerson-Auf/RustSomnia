@@ -149,6 +149,18 @@ impl Client {
                     &mark.mark.head[..8],
                     mark.detail
                 )))
+                .when(mark.structural_choice(), |card| {
+                    card.child(div().text_xs().text_color(t.text_secondary).child(tr(
+                        "Review the item and parent IDs. A folder deletion includes its contents.",
+                    )))
+                })
+                .when(mark.decision_count() > 0, |card| {
+                    card.child(div().text_xs().child(format!(
+                        "{} {}",
+                        tr("Unpublished choices"),
+                        mark.decision_count()
+                    )))
+                })
             });
         let actions = row()
             .flex_wrap()
@@ -180,14 +192,30 @@ impl Client {
                 })
                 .when(conflict.is_some(), |el| {
                     el.child(
-                        btn("sync-local", tr("Keep local"), "Keep local")
-                            .disabled(busy)
-                            .on_click(cx.listener(|v, _, w, cx| v.resolve_sync(false, w, cx))),
+                        btn(
+                            "sync-local",
+                            tr(if conflict.is_some_and(|c| c.deletes_item(false)) {
+                                "Apply local deletion"
+                            } else {
+                                "Keep local"
+                            }),
+                            "Keep local",
+                        )
+                        .disabled(busy)
+                        .on_click(cx.listener(|v, _, w, cx| v.resolve_sync(false, w, cx))),
                     )
                     .child(
-                        btn("sync-remote", tr("Use remote"), "Use remote")
-                            .disabled(busy)
-                            .on_click(cx.listener(|v, _, w, cx| v.resolve_sync(true, w, cx))),
+                        btn(
+                            "sync-remote",
+                            tr(if conflict.is_some_and(|c| c.deletes_item(true)) {
+                                "Apply remote deletion"
+                            } else {
+                                "Use remote"
+                            }),
+                            "Use remote",
+                        )
+                        .disabled(busy)
+                        .on_click(cx.listener(|v, _, w, cx| v.resolve_sync(true, w, cx))),
                     )
                 })
             });
@@ -312,7 +340,17 @@ impl InsomniaAppView {
             return;
         };
         let token = a.token;
-        let msg = if mark.destination_choice() {
+        let msg = if mark.deletes_item(remote) {
+            "Delete this item and its contents despite changes on the other side?"
+        } else if mark.deletes_item(!remote) {
+            "Keep this item and its contents despite deletion on the other side?"
+        } else if mark.structural_choice() {
+            if remote {
+                "Apply the remote structure for this conflict?"
+            } else {
+                "Apply the local structure for this conflict?"
+            }
+        } else if mark.destination_choice() {
             if remote {
                 "Use the remote destination and request data together?"
             } else {

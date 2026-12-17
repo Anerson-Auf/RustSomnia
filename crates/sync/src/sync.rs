@@ -174,6 +174,15 @@ impl Conflict {
     pub fn field_choice(&self) -> bool {
         self.pending.is_some()
     }
+    pub fn deletes_item(&self, remote: bool) -> bool {
+        self.pending.as_ref().and_then(|o| o.deleted_on_remote) == Some(remote)
+    }
+    pub fn structural_choice(&self) -> bool {
+        self.pending.as_ref().is_some_and(|o| o.structural())
+    }
+    pub fn decision_count(&self) -> usize {
+        self.decisions.len()
+    }
     pub fn destination_choice(&self) -> bool {
         self.pending
             .as_ref()

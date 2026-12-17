@@ -420,6 +420,24 @@ pub(super) fn tr(text: &str) -> &str {
         "Use the local destination and request data together?" => {
             "Оставить локальный адрес и данные запроса вместе?"
         }
+        "Unpublished choices" => "Решения без публикации",
+        "Apply local deletion" => "Подтвердить локальное удаление",
+        "Apply remote deletion" => "Подтвердить удаление из Git",
+        "Delete this item and its contents despite changes on the other side?" => {
+            "Удалить элемент с содержимым, несмотря на правки в другой копии?"
+        }
+        "Keep this item and its contents despite deletion on the other side?" => {
+            "Сохранить элемент с содержимым, несмотря на удаление в другой копии?"
+        }
+        "Review the item and parent IDs. A folder deletion includes its contents." => {
+            "Проверьте ID элемента и папок. При удалении папки удаляется и её содержимое."
+        }
+        "Apply the remote structure for this conflict?" => {
+            "Для этого конфликта применить структуру из Git?"
+        }
+        "Apply the local structure for this conflict?" => {
+            "Для этого конфликта применить локальную структуру?"
+        }
         "Use the remote value for this field?" => "Взять значение этого поля из Git?",
         "Use the local value for this field?" => "Оставить локальное значение этого поля?",
         "Git paused" => "Git приостановлен",

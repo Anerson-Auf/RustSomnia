@@ -26,6 +26,15 @@ Sync waits for saved, idle tabs before replacing local collections. If both copi
 
 For conflicting edits, the panel shows the first affected ID prefix and field without any field values. For a field conflict, choose Keep local or Use remote for the displayed field. The next conflict appears before any changes are published. Independent edits are preserved. A change of destination and a concurrent change to the request data require choosing the complete destination and payload together.
 
-Structural conflicts such as deleting a modified request still require choosing a full snapshot. The confirmation explicitly says when it will replace all saved collections. Back up local changes before replacing them. A new remote revision or local edit invalidates pending decisions.
+A move keeps the original ID. For example, if you move a request into the Orders folder while a teammate renames it, the merged folder contains the renamed request once. The same rule applies to nested folders.
+
+When the two layouts disagree, review the short IDs in the panel. Local and remote refer to the current workspace and the observed Git revision.
+
+* If a request or folder moved to different parents, choose the parent. Independent name edits stay in the merge. A direct move paired with another client’s changes to request data or credentials requires choosing the parent and data together. Folder defaults can change the effective address.
+* If one copy deleted an item while the other edited, moved or reordered it, confirm deletion or keep the surviving copy. A folder choice covers its subtree. The deletion button identifies which side removed it.
+* For different sibling orders, choose which ordering to keep. Requests and subfolders have separate decisions. New items unique to either side stay close to the next shared item where possible.
+* Different new items sharing an ID require choosing a copy. If combining folder moves creates a cycle or exceeds the nesting limit, choose which parent links to use along the affected chain.
+
+The counter shows choices waiting for publication. A new remote revision or a local edit invalidates pending decisions. The tree is checked again for unique IDs, depth, attachments and size before publishing. Without a verified common baseline, or if the result cannot be represented within the limits, the full snapshot prompt explicitly asks to replace the saved collections. Back up your work before confirming that operation.
 
 For an access error or rejected push, check the repository and choose `Sync now`. A deleted branch, a rewritten history or a gap beyond the 256-commit ancestry check pauses sync. Inspect the history before reconnecting. To start over, use a fresh branch name and a new key.

@@ -1,4 +1,5 @@
 use super::*;
+mod structure;
 use insomnia_domain::{Body, Collection, Headers, Request, SomniaMethod};
 use std::process::Stdio;
 use uuid::Uuid;

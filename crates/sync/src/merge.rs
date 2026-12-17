@@ -1,26 +1,27 @@
 use insomnia_domain::Collection;
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+mod structure;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Overlap {
     pub id: String,
     pub field: &'static str,
+    context: String,
+    pub(super) deleted_on_remote: Option<bool>,
 }
 
 fn conflict(id: &str, field: &'static str) -> Overlap {
     Overlap {
         id: id.to_owned(),
         field,
+        context: String::new(),
+        deleted_on_remote: None,
     }
 }
-
-fn index(list: &[Value]) -> HashMap<&str, &Value> {
-    list.iter()
-        .map(|v| (v["id"].as_str().unwrap(), v))
-        .collect()
+fn short(id: &str) -> &str {
+    id.get(..8).unwrap_or(id)
 }
-
 fn pick<'a, T: PartialEq>(base: &T, local: &'a T, remote: &'a T) -> Option<&'a T> {
     if local == remote || remote == base {
         Some(local)
@@ -31,90 +32,33 @@ fn pick<'a, T: PartialEq>(base: &T, local: &'a T, remote: &'a T) -> Option<&'a T
     }
 }
 
-fn ids(list: &[Value]) -> Vec<&str> {
-    list.iter().map(|v| v["id"].as_str().unwrap()).collect()
-}
-
-fn sequence<'a>(
-    parent: &str,
-    base: &[&str],
-    local: &[&'a str],
-    remote: &[&'a str],
-) -> Result<Vec<&'a str>, Overlap> {
-    if local == remote || remote == base {
-        return Ok(local.to_vec());
-    }
-    if local == base {
-        return Ok(remote.to_vec());
-    }
-    if local.starts_with(base) && remote.starts_with(base) {
-        let mut ids = local.to_vec();
-        let seen: HashSet<_> = local.iter().copied().collect();
-        ids.extend(
-            remote[base.len()..]
-                .iter()
-                .copied()
-                .filter(|id| !seen.contains(id)),
-        );
-        return Ok(ids);
-    }
-    Err(conflict(parent, "order"))
-}
-
 pub(super) type Decisions = HashMap<Overlap, bool>;
 
 impl Overlap {
     pub fn can_select(&self) -> bool {
-        matches!(
-            self.field,
-            "name"
-                | "folder name"
-                | "url"
-                | "method"
-                | "auth"
-                | "headers"
-                | "query"
-                | "body"
-                | "destination"
-        )
+        self.field != "format"
+    }
+    pub fn structural(&self) -> bool {
+        !self.context.is_empty()
     }
     pub fn description(&self) -> String {
-        format!(
-            "{} {}",
-            self.id.chars().take(8).collect::<String>(),
-            self.field
-        )
-    }
-}
-
-fn list(
-    decisions: &Decisions,
-    parent: &str,
-    base: &[Value],
-    local: &[Value],
-    remote: &[Value],
-) -> Result<Vec<Value>, Overlap> {
-    let order = sequence(parent, &ids(base), &ids(local), &ids(remote))?;
-    let b = index(base);
-    let l = index(local);
-    let r = index(remote);
-    for (id, old) in &b {
-        match (l.get(id), r.get(id)) {
-            (None, Some(kept)) | (Some(kept), None) if kept != old => {
-                return Err(conflict(id, "delete/edit"));
-            }
-            _ => {}
+        let mut summary = format!("{} {}", short(&self.id), self.field);
+        if self.structural() {
+            summary.push_str("  ");
+            summary.push_str(&self.context);
         }
+        summary
     }
-    order
-        .into_iter()
-        .map(|id| match (b.get(id), l.get(id), r.get(id)) {
-            (None, Some(a), Some(b)) if a != b => Err(conflict(id, "new item")),
-            (None, Some(item), _) | (None, _, Some(item)) => Ok((*item).clone()),
-            (Some(old), Some(a), Some(b)) => merge_item(id, old, a, b, decisions),
-            _ => Err(conflict(id, "move")),
-        })
-        .collect()
+    fn deletion_on(mut self, remote: bool) -> Self {
+        if self.field == "delete/edit" {
+            self.deleted_on_remote = Some(remote);
+        }
+        self
+    }
+    fn decide(mut self, decisions: &Decisions, context: String) -> Result<bool, Self> {
+        self.context = context;
+        decisions.get(&self).copied().ok_or(self)
+    }
 }
 
 fn merge_item(
@@ -123,10 +67,8 @@ fn merge_item(
     local: &Value,
     remote: &Value,
     decisions: &Decisions,
+    move_with_data: Option<bool>,
 ) -> Result<Value, Overlap> {
-    if let Some(value) = pick(base, local, remote) {
-        return Ok(value.clone());
-    }
     let choose = |field: &'static str, key: &str| -> Result<Value, Overlap> {
         if let Some(value) = pick(&base[key], &local[key], &remote[key]) {
             return Ok(value.clone());
@@ -140,17 +82,13 @@ fn merge_item(
     };
     let mut result = serde_json::json!({"id":id});
     if base.get("requests").is_some() {
-        for key in ["requests", "collections"] {
-            result[key] = Value::Array(list(
-                decisions,
-                id,
-                base[key].as_array().unwrap(),
-                local[key].as_array().unwrap(),
-                remote[key].as_array().unwrap(),
-            )?);
-        }
         result["name"] = choose("folder name", "name")?;
     } else {
+        if let Some(side) = move_with_data {
+            let mut selected = if side { remote.clone() } else { local.clone() };
+            selected["name"] = choose("name", "name")?;
+            return Ok(selected);
+        }
         // Never combine a changed destination with payloads or credentials from the other side.
         if local["url"] != remote["url"] {
             let sensitive = ["method", "auth", "headers", "query", "body"];
@@ -188,9 +126,8 @@ pub(super) fn combine(
     let view =
         |tree: &[Collection]| serde_json::to_value(tree).map_err(|_| conflict("root", "format"));
     let (b, l, r) = (view(base)?, view(local)?, view(remote)?);
-    let merged = list(
+    let merged = structure::merge(
         decisions,
-        "root",
         b.as_array().unwrap(),
         l.as_array().unwrap(),
         r.as_array().unwrap(),
