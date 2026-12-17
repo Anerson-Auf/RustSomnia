@@ -51,11 +51,14 @@ Set credentials in the parent environment before launching the CLI. Keep them ou
 | --- | --- |
 | `--sasl plain` | `RUSTSOMNIA_KAFKA_USERNAME` and `RUSTSOMNIA_KAFKA_PASSWORD` |
 | `--sasl scram-sha-256` or `--sasl scram-sha-512` | The same username and password |
+| `--sasl aws-msk-iam` | `RUSTSOMNIA_KAFKA_AWS_REGION`, `RUSTSOMNIA_KAFKA_AWS_ACCESS_KEY_ID`, `RUSTSOMNIA_KAFKA_AWS_SECRET_ACCESS_KEY`, optional `RUSTSOMNIA_KAFKA_AWS_SESSION_TOKEN` |
 | `--sasl oauthbearer` | `RUSTSOMNIA_KAFKA_TOKEN` containing an access token without the Bearer prefix |
 
 ```powershell
 rustsomnia-run --kafka checks.json --broker kafkas://broker.example.org:9093 --topic orders --sasl scram-sha-512 --kafka-ca roots.pem --allow-scripts
 ```
+
+For [Amazon MSK IAM](https://docs.aws.amazon.com/msk/latest/developerguide/configure-clients-for-iam-access-control.html), use the cluster's IAM bootstrap address and region. Runner signs a 15-minute Connect token locally for each SASL connection and sends it through OAUTHBEARER. It never consults AWS profiles or the instance metadata service. Temporary credentials must remain valid during the run.
 
 Omit `--sasl` for TLS alone. The process reads credentials once per run. Use a token valid for the duration of the checks. The JavaScript worker receives neither the process environment nor the TLS configuration.
 
