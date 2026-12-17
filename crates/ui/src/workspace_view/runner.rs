@@ -3,7 +3,7 @@ mod report;
 mod view;
 use super::*;
 use engine::{Outcome, Plan, Target};
-use std::{collections::HashMap, sync::Arc, time::Instant};
+use std::{collections::HashMap, sync::Arc};
 use tokio::sync::{mpsc, watch};
 
 struct Entry {
@@ -27,8 +27,10 @@ impl Drop for Job {
 struct Report {
     plan: Arc<Plan>,
     rows: Vec<Outcome>,
-    started: Instant,
+    timings: Vec<u64>,
     elapsed: Duration,
+    summary: String,
+    failed: usize,
     stopped: bool,
     selected: Option<usize>,
     detail: Option<Code>,
@@ -448,7 +450,9 @@ impl InsomniaAppView {
         w.focus(&self.root, cx);
         let r = self.runner.as_mut().unwrap();
         let (pause, paused) = watch::channel(false);
-        let (tx, mut rx) = mpsc::channel(128);
+        let (tx, rx) = mpsc::channel(128);
+        let (updates, mut batches) = mpsc::channel(1);
+        let collector = tokio::spawn(engine::collect(rx, updates));
         let plan = Arc::new(plan);
         let job = tokio::spawn(engine::run(self.services.clone(), plan.clone(), paused, tx));
         r.job = Some(Job {
@@ -458,8 +462,10 @@ impl InsomniaAppView {
         r.report = Some(Report {
             plan,
             rows: Vec::new(),
-            started: Instant::now(),
+            timings: Vec::new(),
             elapsed: Duration::ZERO,
+            summary: String::new(),
+            failed: 0,
             stopped: false,
             selected: None,
             detail: None,
@@ -467,13 +473,17 @@ impl InsomniaAppView {
         r.message = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let mut batch = Vec::new();
-            while rx.recv_many(&mut batch, 256).await != 0 {
+            while let Some(mut batch) = batches.recv().await {
                 if this
                     .update(cx, |v, cx| {
                         if let Some(report) = v.runner.as_mut().and_then(|r| r.report.as_mut()) {
+                            report.failed += batch.iter().filter(|row| !row.record.success).count();
+                            report
+                                .timings
+                                .extend(batch.iter().map(|row| row.record.elapsed_ms));
+                            report.elapsed = batch.last().unwrap().finished;
                             report.rows.append(&mut batch);
-                            report.elapsed = report.started.elapsed();
+                            report.summary = report.stats();
                             cx.notify();
                         }
                     })
@@ -481,9 +491,14 @@ impl InsomniaAppView {
                 {
                     return;
                 }
-                tokio::time::sleep(Duration::from_millis(32)).await;
             }
-            let result = job.await;
+            let result = match collector.await {
+                Ok(()) => job.await,
+                Err(e) => {
+                    job.abort();
+                    Err(e)
+                }
+            };
             let _ = this.update(cx, |v, cx| {
                 if let Some(r) = &mut v.runner {
                     r.job = None;
