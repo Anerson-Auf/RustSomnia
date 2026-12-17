@@ -132,7 +132,13 @@ impl InsomniaAppView {
         let job = tokio::spawn(async move {
             let result = tokio::time::timeout(
                 timeout,
-                services.execute_request(workspace, request, env, options),
+                services.execute_request(
+                    workspace,
+                    request,
+                    env,
+                    options,
+                    crate::bridge::ResponseCapture::Full,
+                ),
             )
             .await
             .map_err(|_| format!("Timed out after {} s", timeout.as_secs()))?

@@ -34,6 +34,8 @@ Set the expected status to a code (`404`), a family (`2xx`) or a range (`200-399
 
 The report shows response times, including p95, and requests per second. CSV and JSON exports omit URLs, credentials and response bodies.
 
+Runner reads each response to the end and counts all bytes. It keeps up to 32 KiB per preview and 8 MiB per run, without writing large bodies to temporary files. Send a request individually to save the complete response.
+
 ## Saving and sharing requests
 
 Press `Ctrl+Shift+P` and choose `Copy redacted cURL` to share a request template. Check the URL path before sharing it.
