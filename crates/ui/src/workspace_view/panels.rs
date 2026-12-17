@@ -937,11 +937,12 @@ impl InsomniaAppView {
             return self.note("Updated response rule", false, cx);
         }
         if matches!(form, Form::Repeat) {
-            let Ok(seconds @ 1..=86400) = name.parse::<u64>() else {
-                return self.panel_error("Use an interval of 1–86400 seconds", cx);
+            let Some(interval) = duration::parse(&name, duration::SECOND).filter(|d| !d.is_zero())
+            else {
+                return self.panel_error(tr("Use an interval of 1 ms to 24 h"), cx);
             };
             self.dismiss(w, cx);
-            return self.poll_request(seconds, w, cx);
+            return self.poll_request(interval, w, cx);
         }
         if matches!(form, Form::XPath) {
             self.dismiss(w, cx);
@@ -1087,7 +1088,7 @@ impl InsomniaAppView {
                 Form::Transport(_) => "Request connection · proxy and trusted PEM files",
                 Form::Defaults(_) => "Collection defaults · applied to nested requests",
                 Form::Capture(_) => "After 2xx · overwrite secret in active environment",
-                Form::Repeat => "Repeat active GET, HEAD or OPTIONS · interval in seconds",
+                Form::Repeat => "Repeat GET, HEAD or OPTIONS · 30s, 250ms, 1.5s, 2min",
                 Form::XPath => "XPath · e.g. /users/user/name",
                 Form::Query => "JSONPath · e.g. $.items[*].name",
                 Form::ImportUrl => "Import · direct HTTP(S) specification URL",

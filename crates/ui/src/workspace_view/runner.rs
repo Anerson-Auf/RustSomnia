@@ -74,7 +74,7 @@ fn number(
 }
 
 fn delay(field: &Field, cx: &App) -> Result<Duration, &'static str> {
-    number(field, 0, 86_400_000, "Delay must be 0–86,400,000 ms", cx).map(Duration::from_millis)
+    duration::parse(&read(field, cx), duration::MILLISECOND).ok_or("Delay must be 0–86,400,000 ms")
 }
 
 impl InsomniaAppView {

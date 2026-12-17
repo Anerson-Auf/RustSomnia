@@ -245,7 +245,10 @@ impl InsomniaAppView {
                     .flex_shrink_0()
                     .child(input(&t.name, "Request name"))
                     .when_some(self.repeat.filter(|r| r.0 == t.id), |s, r| {
-                        s.child(command(Action::Repeat, format!("Stop · {} s", r.2), cx).danger())
+                        s.child(
+                            command(Action::Repeat, format!("{} · {:?}", tr("Stop"), r.2), cx)
+                                .danger(),
+                        )
                     })
                     .when(t.dirty, |el| {
                         el.child(

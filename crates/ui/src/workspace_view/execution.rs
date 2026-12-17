@@ -1,7 +1,7 @@
 use super::*;
 
 impl InsomniaAppView {
-    pub(super) fn poll_request(&mut self, seconds: u64, w: &mut Window, cx: &mut Cx) {
+    pub(super) fn poll_request(&mut self, interval: Duration, w: &mut Window, cx: &mut Cx) {
         let Some(t) = self.current() else { return };
         if !matches!(
             t.method,
@@ -12,10 +12,10 @@ impl InsomniaAppView {
         let id = t.id;
         let token = Uuid::new_v4();
         let scope = self.scope();
-        self.repeat = Some((id, token, seconds));
+        self.repeat = Some((id, token, interval));
         cx.spawn_in(w, async move |this, cx| {
             loop {
-                tokio::time::sleep(Duration::from_secs(seconds)).await;
+                tokio::time::sleep(interval).await;
                 let keep = this
                     .update_in(cx, |v, w, cx| {
                         if !v.repeat.is_some_and(|r| r.1 == token) {

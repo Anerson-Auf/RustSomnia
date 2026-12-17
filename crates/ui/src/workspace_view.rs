@@ -3,6 +3,7 @@ mod commands;
 mod generate;
 pub(crate) mod session;
 use session::Desktop;
+mod duration;
 mod editor;
 mod execution;
 mod language;
@@ -108,7 +109,7 @@ pub struct InsomniaAppView {
     update_phase: UpdatePhase,
     held: Option<String>,
     runner: Option<runner::Runner>,
-    repeat: Option<(Uuid, Uuid, u64)>,
+    repeat: Option<(Uuid, Uuid, Duration)>,
 }
 impl InsomniaAppView {
     pub(crate) fn new(

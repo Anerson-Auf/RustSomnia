@@ -5,6 +5,10 @@ pub(super) fn tr(text: &str) -> &str {
         return text;
     }
     match text {
+        "Use an interval of 1 ms to 24 h" => "Задайте интервал от 1 мс до 24 ч",
+        "Repeat GET, HEAD or OPTIONS · 30s, 250ms, 1.5s, 2min" => {
+            "Повтор GET, HEAD или OPTIONS · 30 с, 250 мс, 1,5 с, 2 мин"
+        }
         "Request Runner" => "Серийный запуск HTTP",
         "Run folder…" => "Запустить папку…",
         "Iterations" => "Повторы",
@@ -14,7 +18,7 @@ pub(super) fn tr(text: &str) -> &str {
         "Delay, ms" => "Задержка, мс",
         "Clear delay" => "Убрать задержку",
         "+ Delay" => "+ Задержка",
-        "Wait before each start, ms" => "Перед каждой отправкой, мс",
+        "Wait before each start, ms" => "Задержка перед стартом · 250 мс, 1,5 с, 2 мин",
         "Concurrency 1 runs in order. Interval sets minimum spacing between starts." => {
             "При параллельности 1 запросы идут по очереди. Интервал задаёт минимальную паузу между стартами."
         }
