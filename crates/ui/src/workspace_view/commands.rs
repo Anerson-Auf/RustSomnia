@@ -46,6 +46,7 @@ pub(super) enum Action {
     History,
     FormatBody,
     Sidebar,
+    Tools,
     Layout,
     Updates,
     Timeout,
@@ -116,7 +117,14 @@ pub(super) const COMMANDS: &[(Action, &str, &str)] = &[
     (Download, "Save response body", ""),
     (Updates, "Check for updates", ""),
     (Palette, "Command palette", "Ctrl+Shift+P"),
+    (Tools, "Toggle request tools", "Ctrl+Shift+J"),
 ];
+
+impl Action {
+    pub(super) fn title(self) -> &'static str {
+        COMMANDS.iter().find(|c| c.0 == self).unwrap().1
+    }
+}
 fn normalized_key(key: &str) -> String {
     const RU: &str = "йцукенгшщзхъфывапролджэячсмитьбю";
     const EN: &str = "qwertyuiop[]asdfghjkl;'zxcvbnm,.";
@@ -304,7 +312,11 @@ impl InsomniaAppView {
                 return cx.notify();
             }
             Sidebar => {
-                self.sidebar = !self.sidebar;
+                let panes = self.panes(w);
+                self.sidebar = !panes.sidebar;
+                if self.sidebar && panes.tools > 0. && !self.panes(w).sidebar {
+                    self.desktop.tools = Some(false);
+                }
                 return cx.notify();
             }
             Updates => return self.check_update(true, cx),
@@ -317,6 +329,12 @@ impl InsomniaAppView {
         };
         let Some(t) = self.current() else { return };
         match action {
+            Tools => {
+                self.desktop.tools = Some(self.panes(w).tools == 0.);
+                self.full_response = false;
+                self.zen = false;
+                return cx.notify();
+            }
             Pin => {
                 if !self.desktop.pinned.remove(&id) {
                     self.desktop.pinned.insert(id);
@@ -330,19 +348,7 @@ impl InsomniaAppView {
                 if !t.saved {
                     return self.note("Save the request before adding it to favorites", false, cx);
                 }
-                if !self.desktop.favorites.remove(&id) {
-                    self.desktop.favorites.insert(id);
-                }
-                self.revision += 1;
-                return self.note(
-                    if self.desktop.favorites.contains(&id) {
-                        "Added to favorites"
-                    } else {
-                        "Removed from favorites"
-                    },
-                    false,
-                    cx,
-                );
+                return self.toggle_favorite(id, cx);
             }
             Others => {
                 let ids = self
@@ -440,7 +446,7 @@ impl InsomniaAppView {
                 Ok(text) => {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                     self.note(
-                        "Copied cURL template · check the URL path before sharing",
+                        "Copied cURL template. Check the URL path before sharing.",
                         false,
                         cx,
                     )
@@ -491,6 +497,17 @@ impl InsomniaAppView {
             _ => (),
         }
         cx.notify()
+    }
+
+    pub(super) fn toggle_favorite(&mut self, id: Uuid, cx: &mut Cx) {
+        let message = if self.desktop.favorites.remove(&id) {
+            "Removed from favorites"
+        } else {
+            self.desktop.favorites.insert(id);
+            "Added to favorites"
+        };
+        self.revision += 1;
+        self.note(message, false, cx)
     }
 }
 #[cfg(test)]

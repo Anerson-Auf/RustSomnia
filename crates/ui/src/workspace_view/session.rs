@@ -35,6 +35,7 @@ pub(crate) struct Desktop {
     tabs: HashMap<Uuid, Tabs>,
     bounds: Option<[f32; 4]>,
     layout: Option<(bool, bool, f32, f32, u64)>,
+    pub tools: Option<bool>,
     pub pinned: HashSet<Uuid>,
     pub favorites: HashSet<Uuid>,
     pub keys: HashMap<String, String>,
@@ -201,6 +202,7 @@ impl InsomniaAppView {
             self.active,
             self.workspace,
             self.sidebar,
+            self.desktop.tools,
             self.stack,
             self.left.to_bits(),
             self.right.to_bits(),
@@ -318,6 +320,7 @@ mod tests {
         draft.url = "{{host}}/users".into();
         let id = draft.id;
         d.pinned.insert(id);
+        d.tools = Some(false);
         d.keys.insert("New".into(), "Ctrl+4".into());
         d.tabs.insert(
             workspace,
@@ -342,6 +345,7 @@ mod tests {
         );
         assert_eq!(restored.tabs[&workspace].active, Some(id));
         assert!(restored.pinned.contains(&id));
+        assert_eq!(restored.tools, Some(false));
         assert_eq!(restored.keys["New"], "Ctrl+4");
     }
 }

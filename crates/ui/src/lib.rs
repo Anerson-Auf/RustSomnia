@@ -8,6 +8,40 @@ use insomnia_domain::Workspace;
 use std::rc::Rc;
 use workspace_view::InsomniaAppView;
 
+gpui_kit_assets::icon_assets!(
+    RequestIcons,
+    [
+        Braces,
+        Code,
+        Download,
+        FastForward,
+        FolderInput,
+        KeyRound,
+        Pencil,
+        Pin,
+        Repeat,
+        Save,
+        Trash,
+    ]
+);
+
+struct AppAssets;
+
+impl gpui::AssetSource for AppAssets {
+    fn load(&self, path: &str) -> gpui::Result<Option<std::borrow::Cow<'static, [u8]>>> {
+        match RequestIcons.load(path)? {
+            Some(icon) => Ok(Some(icon)),
+            None => gpui_kit_assets::Assets.load(path),
+        }
+    }
+
+    fn list(&self, path: &str) -> gpui::Result<Vec<gpui::SharedString>> {
+        let mut assets = gpui_kit_assets::Assets.list(path)?;
+        assets.extend(RequestIcons.list(path)?);
+        Ok(assets)
+    }
+}
+
 pub fn run_ui_with_platform(
     platform: Rc<dyn Platform>,
     services: bridge::SharedServices,
@@ -15,7 +49,7 @@ pub fn run_ui_with_platform(
 ) {
     let desktop = workspace_view::session::Desktop::load(&services);
     Application::with_platform(platform)
-        .with_assets(gpui_kit_assets::Assets)
+        .with_assets(AppAssets)
         .run(move |cx: &mut App| {
             gpui_component::init(cx);
             gpui_component::Theme::change(ThemeMode::Dark, None, cx);
