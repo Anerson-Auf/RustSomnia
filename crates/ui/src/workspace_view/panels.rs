@@ -49,6 +49,7 @@ enum Pick {
     Workspace(Uuid),
     Environment(Option<Uuid>),
     Insert(String),
+    Base(Option<Uuid>),
     Folder(Uuid),
     Form(Form),
     New(Uuid),
@@ -457,13 +458,31 @@ impl InsomniaAppView {
                         Pick::Form(Form::Environment(Some(e.id))),
                     )
                 }
-                add("New environment…", "", Pick::Form(Form::Environment(None)))
+                add(
+                    tr("New environment…"),
+                    "",
+                    Pick::Form(Form::Environment(None)),
+                );
+                if self.base().is_some() {
+                    add(tr("Remove base environment"), "", Pick::Base(None));
+                }
+                for e in &self.ws().environments {
+                    add(
+                        &format!("{}  {}", tr("Use as base"), e.name),
+                        if self.base().is_some_and(|b| b.id == e.id) {
+                            tr("Current base")
+                        } else {
+                            tr("Public variables only")
+                        },
+                        Pick::Base(Some(e.id)),
+                    );
+                }
             }
             Menu::Variables => {
                 for key in ["$uuid", "$timestamp", "$random"] {
                     add(
                         key,
-                        "Generated at send",
+                        tr("Generated at send"),
                         Pick::Insert(format!("{{{{{key}}}}}")),
                     )
                 }
@@ -476,7 +495,11 @@ impl InsomniaAppView {
                         .collect::<Vec<_>>();
                     keys.sort();
                     for k in keys {
-                        add(&k, &env.name, Pick::Insert(format!("{{{{{k}}}}}")))
+                        add(
+                            &k,
+                            self.variable_source(&k),
+                            Pick::Insert(format!("{{{{{k}}}}}")),
+                        )
                     }
                 }
             }
@@ -523,6 +546,7 @@ impl InsomniaAppView {
         let previous = p.previous.clone();
         self.dismiss(w, cx);
         match action {
+            Pick::Base(id) => self.choose_base(id, cx),
             Pick::Recall(i) => {
                 if let Some(h) = self
                     .desktop
@@ -822,6 +846,7 @@ impl InsomniaAppView {
             );
         }
         self.remember_tabs(cx, false);
+        self.inherited.take();
         self.closed.clear();
         self.runner = None;
         self.repeat = None;

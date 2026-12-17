@@ -367,21 +367,24 @@ impl InsomniaAppView {
                 let mut strip = row().flex_shrink_0().id("complete-url").overflow_x_scroll();
                 for (i, key) in choices.into_iter().enumerate() {
                     strip = strip.child(
-                        btn(("completion", i), key.clone(), "Insert URL variable").on_click(
-                            cx.listener(move |v, _, w, cx| {
-                                if let Some(t) = v.tab(id) {
-                                    let old = read(&t.url, cx);
-                                    if let Some((head, _)) = old.rsplit_once("{{") {
-                                        let next = format!("{head}{{{{{key}}}}}");
-                                        t.url.update(cx, |x, cx| {
-                                            x.set_value(next, w, cx);
-                                            x.focus(w, cx)
-                                        });
-                                        v.changed(id, cx)
-                                    }
+                        btn(
+                            ("completion", i),
+                            format!("{}  ({})", key, self.variable_source(&key)),
+                            "Insert URL variable",
+                        )
+                        .on_click(cx.listener(move |v, _, w, cx| {
+                            if let Some(t) = v.tab(id) {
+                                let old = read(&t.url, cx);
+                                if let Some((head, _)) = old.rsplit_once("{{") {
+                                    let next = format!("{head}{{{{{key}}}}}");
+                                    t.url.update(cx, |x, cx| {
+                                        x.set_value(next, w, cx);
+                                        x.focus(w, cx)
+                                    });
+                                    v.changed(id, cx)
                                 }
-                            }),
-                        ),
+                            }
+                        })),
                     )
                 }
                 s.child(strip)

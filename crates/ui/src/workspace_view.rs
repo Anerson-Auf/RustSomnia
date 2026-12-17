@@ -1,5 +1,6 @@
 mod automation;
 mod commands;
+mod environment;
 mod generate;
 pub(crate) mod session;
 use session::Desktop;
@@ -124,6 +125,7 @@ pub struct InsomniaAppView {
     saved_revision: u64,
     git_sync: Option<git_sync::Client>,
     sidebar: bool,
+    inherited: std::cell::OnceCell<Environment>,
     stack: bool,
     left: f32,
     right: f32,
@@ -184,6 +186,7 @@ impl InsomniaAppView {
             saved_revision: 0,
             git_sync: None,
             sidebar: true,
+            inherited: Default::default(),
             stack: false,
             left: 250.,
             right: 470.,
@@ -242,12 +245,6 @@ impl InsomniaAppView {
     }
     fn ws(&self) -> &Workspace {
         &self.workspaces[self.workspace]
-    }
-    fn environment(&self) -> Option<&Environment> {
-        self.ws()
-            .environments
-            .iter()
-            .find(|env| Some(env.id) == self.ws().active_environment)
     }
     fn scope(&self) -> crate::bridge::SessionScope {
         crate::bridge::SessionScope(self.ws().id, self.environment().map(|e| e.id))
@@ -441,6 +438,7 @@ impl InsomniaAppView {
                 match result {
                     Ok(value) => {
                         v.saved_revision = v.saved_revision.wrapping_add(1);
+                        v.inherited.take();
                         v.note("Saved", false, cx);
                         after(v, value, w, cx);
                     }

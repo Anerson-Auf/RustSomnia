@@ -6,6 +6,8 @@ Open `Assets` on the latest release, download `Rustsomnia-<version>-windows-x64-
 
 ## Features
 
+Open Environments with `Ctrl+E` and choose `Use as base` to share enabled, non-secret variables across one workspace. Active values take precedence. Disabling a key locally blocks inheritance for that key. The URL suggestions and `Ctrl+Space` picker show which environment supplies each value. Selecting no environment disables inheritance.
+
 - Send HTTP requests, exchange WebSocket messages and follow server-sent events.
 - Organize requests in nested folders. Switch environments without editing URLs, inherit folder settings and preview the resolved URL with `Ctrl+Shift+L`.
 - Run a request or a folder with configurable concurrency and delays. Retry failures and export timings and statuses to CSV or JSON.

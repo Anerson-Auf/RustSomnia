@@ -52,6 +52,7 @@ pub(crate) struct Desktop {
     pub compact: bool,
     pub russian: bool,
     pub confirm_prod: bool,
+    pub base_environments: HashMap<Uuid, Uuid>,
     pub profiles: HashMap<String, crate::bridge::Transport>,
     pub defaults: HashMap<Uuid, automation::Defaults>,
     pub captures: HashMap<Uuid, (String, String)>,
