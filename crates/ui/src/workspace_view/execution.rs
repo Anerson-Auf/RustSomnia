@@ -105,6 +105,7 @@ impl InsomniaAppView {
     }
     fn send_http(&mut self, w: &mut Window, cx: &mut Cx) {
         let Some(t) = self.current() else { return };
+        let get_source = (t.method == SomniaMethod::Get).then(|| (t.revision, self.scope().1));
         let previous = t.response.as_ref().map(|r| r.snapshot.clone());
         let request = self.effective(t, cx);
         let id = t.id;
@@ -174,6 +175,8 @@ impl InsomniaAppView {
                     return;
                 }
                 t.running = None;
+                let success = result.is_ok();
+                let compare = t.response.as_ref().and_then(|r| r.compare_request) == Some(token);
                 match result {
                     Ok((result, display, extracted, sent)) => {
                         if let Some((env, key, value)) = extracted {
@@ -190,6 +193,12 @@ impl InsomniaAppView {
                         }
                     }
                     Err(e) => t.error = Some(e),
+                }
+                if success && let Some(r) = v.tab(id).and_then(|t| t.response.as_mut()) {
+                    r.get_source = get_source;
+                    if compare {
+                        v.response_page(id, responses::DIFF, w, cx);
+                    }
                 }
                 cx.notify()
             });
