@@ -9,6 +9,7 @@ mod execution;
 mod inspector;
 mod language;
 mod layout;
+mod local_mock;
 mod media;
 use language::tr;
 mod migration;
@@ -119,6 +120,7 @@ pub struct InsomniaAppView {
     left: f32,
     right: f32,
     resize: Option<bool>,
+    local_mock: Option<local_mock::LocalMock>,
     desktop: Desktop,
     closed: Vec<session::Opened>,
     state_lock: std::sync::Arc<std::sync::Mutex<u64>>,
@@ -183,6 +185,7 @@ impl InsomniaAppView {
             left: 250.,
             right: 470.,
             resize: None,
+            local_mock: None,
             desktop,
             closed: Vec::new(),
             state_lock: Default::default(),

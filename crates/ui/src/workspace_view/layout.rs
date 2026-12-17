@@ -826,6 +826,9 @@ impl Render for InsomniaAppView {
         if let Some(version) = &self.update {
             root = root.child(self.update_banner(version, cx));
         }
+        if let Some(local_mock) = &self.local_mock {
+            root = root.child(local_mock.banner(cx));
+        }
         root = root.child(
             row()
                 .gap_0()
