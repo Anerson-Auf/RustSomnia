@@ -3303,8 +3303,10 @@ version = "0.2.5"
 dependencies = [
  "reqwest",
  "serde_json",
+ "tempfile",
  "tokio",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

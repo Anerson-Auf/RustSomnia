@@ -289,6 +289,34 @@ pub(super) fn tr(text: &str) -> &str {
         "MCP tools…" => "Инструменты MCP…",
         "Close MCP before restarting" => "Закройте MCP перед перезапуском",
         "MCP endpoint" => "Адрес сервера MCP",
+        "Local executable" => "Полный путь к программе",
+        "Server arguments" => "Аргументы сервера",
+        "Use a trusted executable and a JSON array of strings. The process runs with your permissions. Avoid secrets in arguments." => {
+            "Укажите доверенную программу и массив строк JSON. Она получит ваши права доступа. Не передавайте секреты в аргументах."
+        }
+        "Start server" => "Запустить сервер",
+        "Start this local MCP server with your permissions? It can read and change files." => {
+            "Запустить локальный сервер MCP с вашими правами? Он сможет читать и изменять файлы."
+        }
+        "Call this local tool with the displayed arguments? It may change files." => {
+            "Вызвать локальный инструмент с этими параметрами? Он может изменить файлы."
+        }
+        "Refresh tools" => "Обновить список",
+        "Enter an absolute path to a local executable" => {
+            "Укажите полный путь к локальной программе"
+        }
+        "Enter arguments as a JSON array of strings" => {
+            "Введите аргументы в виде массива строк JSON"
+        }
+        "Could not start the MCP server" => "Не удалось запустить сервер MCP",
+        "MCP server stopped. Disconnect and start again" => {
+            "Сервер остановлен. Отключитесь и запустите его заново"
+        }
+        "Tool list changed. Refresh before calling" => {
+            "Список изменился. Обновите его перед вызовом"
+        }
+        "MCP reply exceeds 1 MiB" => "Ответ MCP превышает 1 МиБ",
+        "Invalid MCP response" => "Некорректный ответ MCP",
         "Filter tools" => "Фильтр инструментов",
         "Select a tool to view its input schema" => "Выберите инструмент для просмотра схемы",
         "Tool definition" => "Описание инструмента",
