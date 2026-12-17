@@ -111,43 +111,29 @@ pub(super) fn send(
                 WINHTTP_ADDREQ_FLAG_ADD,
             ))?;
         }
-        let credentials = || {
-            ok(WinHttpSetCredentials(
-                req.0,
-                WINHTTP_AUTH_TARGET_SERVER,
-                WINHTTP_AUTH_SCHEME_NTLM,
-                username.as_ptr(),
-                password.as_ptr(),
-                null_mut(),
-            ))
-        };
-        credentials()?;
+        // WinHTTP completes the NTLM exchange with these explicit credentials.
+        // Reinstalling them after a final 401 submits a rejected password twice.
+        ok(WinHttpSetCredentials(
+            req.0,
+            WINHTTP_AUTH_TARGET_SERVER,
+            WINHTTP_AUTH_SCHEME_NTLM,
+            username.as_ptr(),
+            password.as_ptr(),
+            null_mut(),
+        ))?;
+        check()?;
+        ok(WinHttpSendRequest(req.0, null(), 0, data, len, len, 0))?;
+        ok(WinHttpReceiveResponse(req.0, null_mut()))?;
         let mut status = 0u32;
-        for attempt in 0..2 {
-            check()?;
-            ok(WinHttpSendRequest(req.0, null(), 0, data, len, len, 0))?;
-            ok(WinHttpReceiveResponse(req.0, null_mut()))?;
-            let mut size = 4;
-            ok(WinHttpQueryHeaders(
-                req.0,
-                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                null(),
-                (&mut status as *mut u32).cast(),
-                &mut size,
-                null_mut(),
-            ))?;
-            if status != 401 || attempt != 0 {
-                break;
-            }
-            let (mut schemes, mut first, mut target) = (0, 0, 0);
-            if WinHttpQueryAuthSchemes(req.0, &mut schemes, &mut first, &mut target) == 0
-                || target != WINHTTP_AUTH_TARGET_SERVER
-                || schemes & WINHTTP_AUTH_SCHEME_NTLM == 0
-            {
-                break;
-            }
-            credentials()?;
-        }
+        let mut size = 4;
+        ok(WinHttpQueryHeaders(
+            req.0,
+            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            null(),
+            (&mut status as *mut u32).cast(),
+            &mut size,
+            null_mut(),
+        ))?;
         let mut bytes = Vec::new();
         let mut chunk = [0u8; 8192];
         loop {
