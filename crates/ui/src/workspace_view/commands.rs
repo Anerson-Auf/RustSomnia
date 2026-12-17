@@ -88,7 +88,7 @@ pub(super) const COMMANDS: &[(Action, &str, &str)] = &[
     (Import, "Paste cURL", "Ctrl+Shift+V"),
     (
         Migrate,
-        "Import OpenAPI, Swagger, Postman or Insomnia…",
+        "Import OpenAPI, Swagger, HAR, Postman or Insomnia…",
         "Ctrl+Shift+I",
     ),
     (ImportUrl, "Import specification from URL…", ""),

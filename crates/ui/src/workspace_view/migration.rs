@@ -8,6 +8,8 @@ pub(super) use browser::Browser;
 mod openapi;
 mod postman;
 
+mod har;
+
 struct Preview {
     workspace: Workspace,
     requests: usize,
@@ -88,7 +90,10 @@ fn request(v: &Value) -> Option<Request> {
 fn parse(bytes: &[u8]) -> Result<Preview, String> {
     let data: Value = serde_json::from_slice(bytes)
         .or_else(|_| serde_yaml_ng::from_slice(bytes))
-        .map_err(|_| "Choose valid OpenAPI YAML/JSON, Postman or Insomnia JSON")?;
+        .map_err(|_| "Choose valid OpenAPI YAML/JSON, HAR, Postman or Insomnia JSON")?;
+    if data["log"].is_object() && data["log"].get("entries").is_some() {
+        return har::parse(&data["log"]["entries"]);
+    }
     if data["openapi"].is_string() || data["swagger"].is_string() {
         return openapi::parse(&data);
     }
@@ -96,7 +101,7 @@ fn parse(bytes: &[u8]) -> Result<Preview, String> {
         return postman::parse(&data);
     }
     if data["__export_format"] != 4 {
-        return Err("Choose OpenAPI 3, Swagger 2, Postman v2 or Insomnia v4".into());
+        return Err("Choose OpenAPI 3, Swagger 2, HAR, Postman v2 or Insomnia v4".into());
     }
     let resources = data["resources"].as_array().ok_or("Missing resources")?;
     if resources.len() > 10000 {

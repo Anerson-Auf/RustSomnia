@@ -98,9 +98,12 @@ pub(super) fn tr(text: &str) -> &str {
         "Next tab" => "Следующая вкладка",
         "Previous tab" => "Предыдущая вкладка",
         "Paste cURL" => "Вставить cURL",
-        "Import OpenAPI, Swagger, Postman or Insomnia…" => {
-            "Импорт OpenAPI, Swagger, Postman или Insomnia…"
+        "Import OpenAPI, Swagger, HAR, Postman or Insomnia…" => {
+            "Импорт OpenAPI, Swagger, HAR, Postman или Insomnia…"
         }
+        "Invalid HAR entries" => "Некорректный список запросов HAR",
+        "HAR exceeds 10,000 entries" => "В HAR больше 10 000 записей",
+        "No supported HTTP requests in this HAR" => "В HAR нет поддерживаемых HTTP-запросов",
         "Import specification from URL…" => "Импорт спецификации по URL…",
         "Generate code template…" => "Сгенерировать пример кода…",
         "Copy redacted cURL" => "Скопировать cURL без значений",
