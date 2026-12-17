@@ -70,6 +70,9 @@ pub(super) fn tr(text: &str) -> &str {
             "Шаг завершился с ошибкой. Оставшиеся запросы пропущены."
         }
         "Header missing" => "Нет заголовка",
+        "JSON limit, KiB" => "Лимит JSON, КиБ",
+        "Use a JSON limit from 1 to 512 KiB" => "Укажите лимит JSON от 1 до 512 КиБ",
+        "JSON check blocked by body limit" => "Проверка JSON не выполнена из-за размера ответа",
         "Incomplete JSON body" => "Неполный ответ JSON",
         "Invalid JSON body" => "Ошибка формата JSON",
         "JSON field missing" => "Нет поля JSON",

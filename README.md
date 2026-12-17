@@ -38,6 +38,8 @@ The report shows response times, including p95, and requests per second. CSV and
 
 Runner reads each response to the end and counts all bytes. It keeps up to 32 KiB per preview and 8 MiB per run, without writing large bodies to temporary files. Send a request individually to save the complete response.
 
+A JSON pointer checks the complete document up to 512 KiB. Set a smaller per-step limit in KiB with `json_limit_kib` (1 to 512). A larger response fails the check and produces no output variable. The visible preview stays at 32 KiB.
+
 ## Saving and sharing requests
 
 Press `Ctrl+Shift+P` and choose `Copy redacted cURL` to share a request template. Check the URL path before sharing it.

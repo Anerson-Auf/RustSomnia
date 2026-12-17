@@ -16,7 +16,7 @@ async fn preview_drains_large_responses_without_spooling_and_full_capture_still_
     let server = tokio::spawn(async move {
         let (client, _) = listener.accept().await.unwrap();
         let mut socket = BufReader::new(client);
-        for _ in 0..3 {
+        for _ in 0..4 {
             let mut s = String::new();
             while !s.ends_with("\r\n\r\n") {
                 assert_ne!(socket.read_line(&mut s).await.unwrap(), 0);
@@ -46,6 +46,7 @@ async fn preview_drains_large_responses_without_spooling_and_full_capture_still_
         for mode in [
             ResponseCapture::Preview(32768),
             ResponseCapture::Preview(0),
+            ResponseCapture::Preview(512 * 1024),
             ResponseCapture::Full,
         ] {
             let res = AppServices::execute_request(&container, id, req.clone(), None, None, mode)

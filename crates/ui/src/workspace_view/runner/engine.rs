@@ -76,7 +76,7 @@ async fn execute(
             item.request.clone(),
             env,
             item.options.clone(),
-            crate::bridge::ResponseCapture::Preview(PREVIEW_SIZE),
+            crate::bridge::ResponseCapture::Preview(item.step.capture_bytes(PREVIEW_SIZE)),
         ),
     )
     .await;

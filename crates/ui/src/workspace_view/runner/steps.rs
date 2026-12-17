@@ -2,26 +2,28 @@ use super::*;
 use layout::{btn, column, row};
 use scenario::Step;
 
-const LABELS: [&str; 6] = [
+const LABELS: [&str; 7] = [
     "Status",
     "Max time, ms",
     "Required header",
     "JSON pointer",
+    "JSON limit, KiB",
     "Equals",
     "Pass as",
 ];
-const HINTS: [&str; 6] = [
+const HINTS: [&str; 7] = [
     "201",
     "800",
     "X-Request-Id",
     "/data/id",
+    "512",
     "{{order_id}}",
     "order_id",
 ];
 
 pub(super) struct Editor {
     i: usize,
-    fields: [Field; 6],
+    fields: [Field; 7],
 }
 impl Editor {
     fn new(i: usize, s: &Step, w: &mut Window, cx: &mut Cx) -> Self {
@@ -30,6 +32,7 @@ impl Editor {
             s.max_ms.map(|v| v.to_string()).unwrap_or_default(),
             s.header.clone(),
             s.pointer.clone(),
+            s.json_limit_kib.map(|n| n.to_string()).unwrap_or_default(),
             s.expected.clone(),
             s.capture.clone(),
         ];
@@ -40,7 +43,7 @@ impl Editor {
     }
 
     fn read(&self, cx: &App) -> Result<Step, &'static str> {
-        let [status, time, header, pointer, expected, capture] =
+        let [status, time, header, pointer, limit, expected, capture] =
             self.fields.each_ref().map(|f| read(f, cx));
         let status = status.trim();
         let time = time.trim();
@@ -53,6 +56,10 @@ impl Editor {
                 .then(|| time.parse())
                 .transpose()
                 .map_err(|_| "Use a positive time limit")?,
+            json_limit_kib: (!limit.trim().is_empty())
+                .then(|| limit.trim().parse())
+                .transpose()
+                .map_err(|_| "Use a JSON limit from 1 to 512 KiB")?,
             header: header.trim().into(),
             pointer,
             expected,
@@ -69,7 +76,7 @@ impl Editor {
             .child(div().text_xs().text_color(t.text_secondary).child(tr(
                 "Step checks run in addition to the checks for all requests.",
             )));
-        for range in [0..3, 3..4, 4..6] {
+        for range in [0..3, 3..5, 5..7] {
             card = card.child(row().gap_2().children(range.map(|j| {
                 column()
                     .flex_1()
