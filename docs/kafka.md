@@ -13,7 +13,7 @@ Use a dedicated test topic. This example writes a record to partition 0, keeps i
 [
   {
     "mode": "produce",
-    "request": {"topic": "orders", "partition": 0, "value": {"id": 41}},
+    "request": {"topic": "orders", "partition": 0, "compression": "gzip", "value": {"id": 41}},
     "before": "pm.request.value.id += 1",
     "after": "pm.environment.set('offset', String(pm.response.offset))"
   },
@@ -37,6 +37,10 @@ A consumer starts at `latest` by default. Choose `beginning` or `offset` in `sta
 
 For outgoing data, strings become UTF-8, objects become JSON and a script can assign a `Uint8Array`. In a JSON file use `keyBytes` or `valueBytes` for a byte array. A received JSON value is decoded, other bytes become a `Uint8Array`. Missing keys stay undefined. Headers are a map of names to strings or byte arrays. Timestamps use Unix milliseconds.
 
+## Compression
+
+Set `request.compression` in a produce step or assign `pm.request.compression = "lz4"` in its `before` script. Choose `none` (default), `gzip`, `snappy`, `lz4` or `zstd`. Use a codec supported by the target broker. Consumers read the codec from each record batch. A topic can contain a mix of codecs.
+
 ## Broker authentication
 
 Use `kafkas://` for every authenticated connection, including loopback. The CLI verifies the certificate chain and the broker hostname. By default it trusts the system roots. Pass `--kafka-ca roots.pem` to restrict trust to a PEM bundle, and `--kafka-cert client.pem --kafka-key client.key` for mutual TLS. The client certificate and unencrypted PEM key must match. Protect the key with filesystem permissions.
@@ -58,7 +62,7 @@ Omit `--sasl` for TLS alone. The process reads credentials once per run. Use a t
 ## Limits
 
 - Use `kafkas://host:port` with system TLS roots or a literal loopback IP for a plaintext bootstrap server. Only use trusted clusters. The client follows broker addresses from cluster metadata.
-- Topics must already exist. Repeat `--topic` for each one. The producer uses the first partition if omitted. Use `acknowledgements` set to `all` and `compression` set to `none`. Unsupported settings fail before producing. Use uncompressed records for consumption.
+- Topics must already exist. Repeat `--topic` for each one. The producer uses the first partition if omitted. Use `acknowledgements` set to `all`. Runner validates compression before the run and after script edits.
 - One invocation accepts 64 steps, 128 KiB of scripts and 2 MiB of input. Each step has 90 seconds, up to 16 topics, 64 partitions and 2 MiB of decoded messages. A record is limited to 256 KiB. Variables live for this invocation. Kafka scripts have no HTTP bridge.
 
 To run the loopback integration test, use a Python environment with `confluent-kafka` and run `cargo test --locked -p insomnia-app --features kafka --test kafka -- --include-ignored`. Set `RUSTSOMNIA_TEST_KAFKA_PYTHON` to select the interpreter. The test starts an in-process mock broker and uses a separate CLI process.

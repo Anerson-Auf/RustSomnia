@@ -127,13 +127,26 @@ fn bytes(req: &Value, key: &str) -> Result<Option<Vec<u8>>> {
     })
 }
 
+fn compression(req: &Value) -> Result<Compression> {
+    let Some(value) = req.get("compression") else {
+        return Ok(Compression::NoCompression);
+    };
+    match value.as_str().ok_or(INPUT)?.to_ascii_lowercase().as_str() {
+        "none" => Ok(Compression::NoCompression),
+        "gzip" => Ok(Compression::Gzip),
+        "snappy" => Ok(Compression::Snappy),
+        "lz4" => Ok(Compression::Lz4),
+        "zstd" => Ok(Compression::Zstd),
+        _ => Err("Use Kafka compression none, gzip, snappy, lz4 or zstd"),
+    }
+}
+
 fn record(req: &Value) -> Result<Record> {
     if req
         .get("acknowledgements")
         .is_some_and(|v| v != "all" && v != -1)
-        || req.get("compression").is_some_and(|v| v != "none")
     {
-        return Err("Use Kafka acknowledgements all and compression none");
+        return Err("Use Kafka acknowledgements all");
     }
     let timestamp = match req.get("timestamp") {
         None => Utc::now(),
@@ -220,7 +233,13 @@ async fn partitions(
     Ok(result)
 }
 
-async fn produce(client: &Client, topics: &[String], req: &Value, record: Record) -> Result<Value> {
+async fn produce(
+    client: &Client,
+    topics: &[String],
+    req: &Value,
+    record: Record,
+    codec: Compression,
+) -> Result<Value> {
     let partitions = partitions(client, topics, partition(req)?).await?;
     let (topic, p) = partitions.first().ok_or(INPUT)?;
     let output = client
@@ -229,7 +248,7 @@ async fn produce(client: &Client, topics: &[String], req: &Value, record: Record
         .map_err(|_| TRANSPORT)?;
     let at = record.timestamp.timestamp_millis();
     let offsets = output
-        .produce(vec![record], Compression::NoCompression)
+        .produce(vec![record], codec)
         .await
         .map_err(|_| TRANSPORT)?;
     Ok(
@@ -374,10 +393,11 @@ async fn step(step: Step, access: &Access, scripts: &mut KafkaScripts) -> Result
     let topics = access.validate(step.mode, &req)?;
     let response = match step.mode {
         Mode::Produce => {
+            let codec = compression(&req)?;
             let record = record(&req)?;
             let result = async {
                 let client = access.connect().await?;
-                produce(&client, &topics, &req, record).await
+                produce(&client, &topics, &req, record, codec).await
             }
             .await;
             match result {
@@ -503,6 +523,9 @@ pub(super) async fn run(mut args: impl Iterator<Item = String>) -> Result<bool> 
             return Err(INPUT);
         }
         access.validate(s.mode, &s.request)?;
+        if matches!(s.mode, Mode::Produce) {
+            compression(&s.request)?;
+        }
         sources.extend([s.before.clone(), s.on_message.clone(), s.after.clone()]);
     }
     KafkaScripts::validate(&sources).await?;

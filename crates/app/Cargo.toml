@@ -11,7 +11,13 @@ kafka = ["dep:chrono", "dep:rskafka", "dep:rustls-native-certs"]
 
 [dependencies]
 chrono = { version = "0.4", optional = true }
-rskafka = { version = "0.6", default-features = false, features = ["transport-tls"], optional = true }
+rskafka = { version = "0.6", default-features = false, features = [
+    "transport-tls",
+    "compression-gzip",
+    "compression-lz4",
+    "compression-snappy",
+    "compression-zstd",
+], optional = true }
 rustls-native-certs = { version = "0.8", optional = true }
 insomnia-application = { workspace = true }
 insomnia-request-engine = { workspace = true }
