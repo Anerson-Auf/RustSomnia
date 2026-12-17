@@ -35,12 +35,20 @@ impl RequestResponse {
         self.body_size
     }
     pub async fn from_response(
+        response: reqwest::Response,
+        elapsed: Duration,
+    ) -> eyre::Result<Self> {
+        Self::read(response, elapsed, None).await
+    }
+    pub(crate) async fn read(
         mut response: reqwest::Response,
         elapsed: Duration,
+        preview_only: Option<usize>,
     ) -> eyre::Result<Self> {
         let status = response.status().as_u16();
         let headers = response.headers().clone();
         const PREVIEW: usize = 512 * 1024;
+        let keep = preview_only.unwrap_or(PREVIEW).min(PREVIEW);
         const LIMIT: u64 = 512 * 1024 * 1024;
         let started = Instant::now();
         let mut body = Vec::new();
@@ -49,7 +57,7 @@ impl RequestResponse {
         while let Some(bytes) = response.chunk().await? {
             body_size += bytes.len() as u64;
             eyre::ensure!(body_size <= LIMIT, "Response exceeds 512 MiB");
-            if disk.is_none() && body_size > PREVIEW as u64 {
+            if preview_only.is_none() && disk.is_none() && body_size > PREVIEW as u64 {
                 let mut file = tokio::fs::File::from_std(tempfile::tempfile()?);
                 file.write_all(&body).await?;
                 disk = Some(file);
@@ -57,7 +65,7 @@ impl RequestResponse {
             if let Some(file) = &mut disk {
                 file.write_all(&bytes).await?
             }
-            body.extend_from_slice(&bytes[..bytes.len().min(PREVIEW - body.len())]);
+            body.extend_from_slice(&bytes[..bytes.len().min(keep - body.len())]);
         }
         let full_body = if let Some(mut file) = disk {
             file.flush().await?;

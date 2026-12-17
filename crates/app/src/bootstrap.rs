@@ -370,6 +370,7 @@ impl AppServices for AppContainer {
         mut request: Request,
         environment: Option<Environment>,
         options: Option<insomnia_ui::bridge::Transport>,
+        capture: insomnia_ui::bridge::ResponseCapture,
     ) -> BoxFuture<'_, Result<ExecutionResponse, ExecuteRequestError>> {
         Box::pin(async move {
             let mut engine =
@@ -432,6 +433,9 @@ impl AppServices for AppContainer {
                         .map_err(invalid)?;
                     request.auth = Some(insomnia_domain::Auth::Bearer { token });
                 }
+            }
+            if let insomnia_ui::bridge::ResponseCapture::Preview(limit) = capture {
+                engine = Arc::new(engine.preview_only(limit));
             }
             let executor = HttpExecutorAdapter::shared(engine, bound);
             ExecuteRequest::new(executor)
