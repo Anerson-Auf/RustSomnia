@@ -13,6 +13,10 @@ impl Drop for Job {
 
 pub(super) struct Client {
     address: Field,
+    metadata: Field,
+    deadline: Field,
+    inspection: Option<Code>,
+    show_headers: bool,
     filter: Field,
     schema: Option<std::sync::Arc<rpc::Schema>>,
     remote: Option<String>,
@@ -29,7 +33,7 @@ pub(super) struct Client {
 
 enum ResultData {
     Schema(rpc::Schema, Option<String>),
-    Reply(String),
+    Reply(rpc::Reply),
 }
 
 impl Client {
@@ -57,7 +61,8 @@ impl Client {
                 self.message = tr("Select a method").into();
             }
             ResultData::Reply(text) => {
-                self.output = code(text, true, w, cx);
+                self.inspection = Some(code(text.metadata, true, w, cx));
+                self.output = code(text.json, true, w, cx);
                 self.message = "gRPC OK".into();
             }
         }
@@ -103,6 +108,8 @@ impl Client {
                                         && r.job.is_none()
                                     {
                                         r.selected = Some(method.clone());
+                                        r.inspection = None;
+                                        r.show_headers = false;
                                         r.log = None;
                                         r.message.clear();
                                         r.output = code(String::new(), true, w, cx);
@@ -245,10 +252,14 @@ impl Client {
                             .h_full()
                             .overflow_hidden()
                             .child(
-                                Editor::new(&self.output)
-                                    .aria_label("gRPC response")
-                                    .readonly(true)
-                                    .h(relative(1.)),
+                                Editor::new(if self.show_headers {
+                                    self.inspection.as_ref().unwrap_or(&self.output)
+                                } else {
+                                    &self.output
+                                })
+                                .aria_label("gRPC response")
+                                .readonly(true)
+                                .h(relative(1.)),
                             ),
                     ),
             );
@@ -263,6 +274,42 @@ impl Client {
             .border_1()
             .border_color(theme.border)
             .child(top)
+            .child(
+                row()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        div().flex_1().child(
+                            Input::new(&self.metadata)
+                                .small()
+                                .disabled(busy)
+                                .aria_label("Metadata JSON"),
+                        ),
+                    )
+                    .child(
+                        div().w(px(150.)).child(
+                            Input::new(&self.deadline)
+                                .small()
+                                .disabled(busy)
+                                .aria_label(tr("Deadline, seconds")),
+                        ),
+                    )
+                    .child(
+                        btn(
+                            "rpc-headers",
+                            tr("Headers and trailers"),
+                            "Headers and trailers",
+                        )
+                        .selected(self.show_headers)
+                        .disabled(self.inspection.is_none())
+                        .on_click(cx.listener(|v, _, _, cx| {
+                            if let Some(r) = &mut v.grpc {
+                                r.show_headers = !r.show_headers;
+                                cx.notify();
+                            }
+                        })),
+                    ),
+            )
             .child(
                 row()
                     .flex_1()
@@ -305,6 +352,10 @@ impl InsomniaAppView {
         focus(&address, w, cx);
         self.grpc = Some(Client {
             address,
+            metadata: field("", r#"Metadata JSON  {"x-team":"qa"}"#, false, w, cx),
+            deadline: field("", tr("Deadline, seconds"), false, w, cx),
+            inspection: None,
+            show_headers: false,
             filter,
             schema: None,
             remote: None,
@@ -351,6 +402,8 @@ impl InsomniaAppView {
                 .await
                 .map_err(|_| "gRPC timeout".to_string())?
         });
+        r.inspection = None;
+        r.show_headers = false;
         r.job = Some(Job(token, job.abort_handle()));
         r.log = None;
         r.message = tr("Working…").into();
@@ -431,9 +484,17 @@ impl InsomniaAppView {
         let (Some(schema), Some(name)) = (r.schema.clone(), r.selected.clone()) else {
             return;
         };
+        let options = match rpc::CallOptions::parse(&read(&r.metadata, cx), &read(&r.deadline, cx))
+        {
+            Ok(options) => options,
+            Err(e) => {
+                r.message = e;
+                return cx.notify();
+            }
+        };
         let input = r.input.read(cx).value().to_string();
         self.rpc_task(w, cx, async move {
-            rpc::invoke(&schema, &address, &name, &input)
+            rpc::invoke_with(&schema, &address, &name, &input, options)
                 .await
                 .map(ResultData::Reply)
         });

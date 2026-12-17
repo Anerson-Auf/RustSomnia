@@ -242,6 +242,8 @@ pub(super) fn tr(text: &str) -> &str {
         "Follow latest" => "К последнему",
         "Outgoing" => "Исходящее",
         "Incoming" => "Входящее",
+        "Headers and trailers" => "Заголовки и трейлеры",
+        "Deadline, seconds" => "Лимит, секунды",
         "Start stream" => "Открыть поток",
         "Finish sending" => "Завершить отправку",
         "Waiting for messages" => "Ожидание сообщений",
