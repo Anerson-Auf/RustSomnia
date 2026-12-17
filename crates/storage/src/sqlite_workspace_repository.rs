@@ -5,10 +5,16 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use insomnia_application::{contracts::StorageError, ports::WorkspaceRepository};
+use insomnia_application::{
+    contracts::StorageError,
+    ports::{RequestPlacement, WorkspaceRepository},
+};
 use insomnia_domain::{Collection, Environment, EnvironmentValue, Request, Workspace};
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use uuid::Uuid;
+
+#[cfg(test)]
+mod request_moves;
 
 use crate::{
     codec::{
@@ -29,6 +35,9 @@ pub enum SqliteStorageError {
 
     #[error("Corrupted database record: {0}")]
     Corrupted(String),
+
+    #[error("The request or one of its folders has moved or been deleted")]
+    StaleMove,
 
     #[error("Background task failed: {0}")]
     Join(#[from] tokio::task::JoinError),
@@ -210,6 +219,53 @@ impl WorkspaceRepository for SqliteWorkspaceRepository {
         let workspace = workspace.clone();
         self.run_blocking(move |conn| save_workspace_tx(conn, &workspace))
             .await
+    }
+
+    async fn move_request(&self, placement: RequestPlacement) -> Result<(), StorageError> {
+        self.run_blocking(move |conn| {
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let workspace = placement.workspace.to_string();
+            let request = placement.request.to_string();
+            let target = placement.target.to_string();
+
+            let position = if let Some(before) = placement.before {
+                let at: i64 = tx.query_row(
+                    "SELECT position FROM requests
+                     WHERE workspace_id = ?1 AND collection_id = ?2 AND id = ?3 AND id <> ?4",
+                    params![workspace, target, before.to_string(), request],
+                    |row| row.get(0),
+                ).optional()?.ok_or(SqliteStorageError::StaleMove)?;
+                tx.execute(
+                    "UPDATE requests SET position = position + 1
+                     WHERE workspace_id = ?1 AND collection_id = ?2 AND position >= ?3 AND id <> ?4",
+                    params![workspace, target, at, request],
+                )?;
+                Some(at)
+            } else {
+                None
+            };
+            // Positions can have gaps after moves. The existing index covers the last position.
+            let changed = tx.execute(
+                "UPDATE requests
+                 SET collection_id = ?3, position = COALESCE(?5, (
+                     SELECT COALESCE(MAX(position) + 1, 0) FROM requests
+                     WHERE workspace_id = ?1 AND collection_id = ?3
+                 ))
+                 WHERE workspace_id = ?1 AND collection_id = ?2 AND id = ?4
+                   AND EXISTS (SELECT 1 FROM collections WHERE workspace_id = ?1 AND id = ?3)",
+                params![workspace, placement.source.to_string(), target, request, position],
+            )?;
+            if changed != 1 {
+                return Err(SqliteStorageError::StaleMove);
+            }
+            tx.execute(
+                "UPDATE workspaces SET updated_at = ?1 WHERE id = ?2",
+                params![now_unix_ms(), workspace],
+            )?;
+            tx.commit()?;
+            Ok(())
+        })
+        .await
     }
 
     async fn delete(&self, id: Uuid) -> Result<(), StorageError> {

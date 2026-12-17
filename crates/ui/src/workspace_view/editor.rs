@@ -1,5 +1,18 @@
 use super::*;
-use layout::{btn, column, command, input, row};
+use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_kit_assets::IconName as Icon;
+use layout::{btn, column, command, icon_command, input, method_color, row};
+
+fn folder_name(nodes: &[Collection], id: Uuid) -> Option<&str> {
+    nodes.iter().find_map(|node| {
+        if node.id == id {
+            Some(node.name.as_str())
+        } else {
+            folder_name(&node.collections, id)
+        }
+    })
+}
+
 impl InsomniaAppView {
     fn pairs(&self, t: &Tab, rows: &[Pair], files: bool, cx: &Cx) -> gpui::Div {
         let id = t.id;
@@ -124,37 +137,60 @@ impl InsomniaAppView {
                 .child(line("Value", &t.api_value)),
         }
     }
+    fn set_body_format(&mut self, id: Uuid, format: Format, cx: &mut Cx) {
+        if self.active != Some(id) {
+            return;
+        }
+        let Some(t) = self.tab(id) else { return };
+        if t.format != format {
+            t.format = format;
+            t.body.update(cx, |x, cx| {
+                x.set_highlighter(
+                    if format == Format::Json {
+                        "json"
+                    } else {
+                        "text"
+                    },
+                    cx,
+                )
+            });
+            self.changed(id, cx)
+        }
+    }
+
     fn body_view(&self, t: &Tab, cx: &Cx) -> gpui::Div {
         let id = t.id;
-        let mut bar = row().flex_wrap().flex_shrink_0();
-        for (name, kind) in [
-            ("None", Format::None),
+        let current = t.format;
+        let view = cx.weak_entity();
+        let formats = [
+            (tr("None"), Format::None),
             ("JSON", Format::Json),
             ("Raw", Format::Raw),
-            ("Form", Format::Form),
+            (tr("Form"), Format::Form),
             ("Multipart", Format::Multipart),
-            ("Binary", Format::Binary),
-        ] {
-            bar = bar.child(
-                btn(name, name, name)
-                    .selected(t.format == kind)
-                    .on_click(cx.listener(move |v, _, _, cx| {
-                        if let Some(t) = v.tab(id) {
-                            t.format = kind;
-                            t.body.update(cx, |x, cx| {
-                                x.set_highlighter(
-                                    if kind == Format::Json { "json" } else { "text" },
-                                    cx,
-                                )
-                            });
-                            v.changed(id, cx)
-                        }
-                    })),
-            )
-        }
-        if t.format == Format::Json {
-            bar = bar.child(command(Action::FormatBody, "Format", cx))
-        }
+            (tr("Binary"), Format::Binary),
+        ];
+        let label = formats.iter().find(|f| f.1 == current).unwrap().0;
+        let picker = btn("body-type", label, "Body type")
+            .dropdown_caret(true)
+            .dropdown_menu(move |mut menu, _, _| {
+                for (name, kind) in formats {
+                    let view = view.clone();
+                    menu = menu.item(PopupMenuItem::new(name).checked(kind == current).on_click(
+                        move |_, _, cx| {
+                            let _ = view.update(cx, |v, cx| v.set_body_format(id, kind, cx));
+                        },
+                    ));
+                }
+                menu
+            });
+        let bar = row()
+            .flex_shrink_0()
+            .justify_between()
+            .child(picker)
+            .when(current == Format::Json, |s| {
+                s.child(command(Action::FormatBody, "Format", cx))
+            });
         let view = column().flex_1().gap_2().child(bar);
         match t.format {
             Format::None => view.child("Choose a body type to send data."),
@@ -198,7 +234,6 @@ impl InsomniaAppView {
     }
     pub(super) fn request_view(&self, t: &Tab, cx: &Cx) -> gpui::Div {
         let theme = Theme::default();
-        let sending = t.running.is_some();
         let mut bar = row().flex_wrap().flex_shrink_0();
         for (section, label, n) in [
             (Section::Params, "Params", t.params.len()),
@@ -219,6 +254,9 @@ impl InsomniaAppView {
             bar = bar.child(
                 btn(label, title, label)
                     .selected(t.section == section)
+                    .when(t.section == section, |s| {
+                        s.bg(theme.bg_selected).text_color(theme.accent_hover)
+                    })
                     .on_click(cx.listener(move |v, _, _, cx| {
                         if let Some(t) = v.tab(id) {
                             t.section = section;
@@ -240,13 +278,38 @@ impl InsomniaAppView {
             .p_3()
             .gap_2()
             .overflow_hidden()
+            .child(bar)
+            .child(content)
+    }
+
+    pub(super) fn request_header(&self, t: &Tab, cx: &Cx) -> gpui::Div {
+        let theme = Theme::default();
+        let folder = t
+            .folder
+            .and_then(|id| folder_name(&self.ws().collections, id));
+        column()
+            .flex_shrink_0()
+            .bg(theme.bg_panel)
+            .border_b_1()
+            .border_color(theme.border)
+            .p_3()
+            .gap_2()
             .child(
                 row()
                     .flex_shrink_0()
+                    .when_some(folder, |s, name| {
+                        s.child(
+                            div()
+                                .max_w(relative(0.20))
+                                .truncate()
+                                .child(name.to_owned()),
+                        )
+                        .child(Icon::ChevronRight)
+                    })
                     .child(input(&t.name, "Request name"))
                     .when_some(self.repeat.filter(|r| r.0 == t.id), |s, r| {
                         s.child(
-                            command(Action::Repeat, format!("{} · {:?}", tr("Stop"), r.2), cx)
+                            command(Action::Repeat, format!("{} {:?}", tr("Stop"), r.2), cx)
                                 .danger(),
                         )
                     })
@@ -258,15 +321,10 @@ impl InsomniaAppView {
                                 .child(tr("Unsaved")),
                         )
                     })
-                    .child(command(Action::Save, "Save", cx).secondary())
                     .child(
-                        btn("req-more", "···", "Request actions").on_click(cx.listener(
-                            |v, _, w, cx| {
-                                if let Some(id) = v.active {
-                                    v.show(Menu::Request(id), w, cx)
-                                }
-                            },
-                        )),
+                        command(Action::Save, "Save", cx)
+                            .icon(Icon::Save)
+                            .secondary(),
                     ),
             )
             .child(
@@ -279,11 +337,12 @@ impl InsomniaAppView {
                             "HTTP method, WebSocket or SSE",
                         )
                         .secondary()
+                        .text_color(method_color(&t.method))
                         .on_click(cx.listener(|v, _, w, cx| v.show(Menu::Method, w, cx))),
                     )
                     .child(input(&t.url, "Request URL"))
                     .child(command(Action::PreviewUrl, "↗", cx))
-                    .child(if sending {
+                    .child(if t.running.is_some() {
                         command(
                             Action::Cancel,
                             if t.method.is_stream() {
@@ -297,7 +356,10 @@ impl InsomniaAppView {
                     } else if t.method.is_stream() {
                         command(Action::Send, "Connect", cx).primary()
                     } else {
-                        command(Action::Send, "Send  ↵", cx).primary()
+                        command(Action::Send, "Send  ↵", cx)
+                            .primary()
+                            .bg(theme.accent_hover)
+                            .text_color(theme.bg_app)
                     }),
             )
             .when_some(self.completions(t, cx), |s, choices| {
@@ -324,8 +386,6 @@ impl InsomniaAppView {
                 }
                 s.child(strip)
             })
-            .child(bar)
-            .child(content)
     }
     fn completions(&self, t: &Tab, cx: &Cx) -> Option<Vec<String>> {
         let text = read(&t.url, cx);
@@ -348,7 +408,7 @@ impl InsomniaAppView {
         keys.truncate(8);
         (!keys.is_empty()).then_some(keys)
     }
-    pub(super) fn response_view(&self, t: &Tab, cx: &Cx) -> gpui::Div {
+    pub(super) fn response_view(&self, t: &Tab, short: bool, cx: &Cx) -> gpui::Div {
         if t.method.is_stream() {
             return self.stream_view(t, cx);
         }
@@ -358,7 +418,8 @@ impl InsomniaAppView {
             .overflow_hidden()
             .bg(theme.bg_sidebar)
             .p_3()
-            .gap_2();
+            .gap_2()
+            .when(short, |s| s.py_1().gap_1());
         let Some(r) = &t.response else {
             let (title, hint, color) = if t.running.is_some() {
                 (
@@ -393,10 +454,7 @@ impl InsomniaAppView {
         } else {
             format!("{:.1} KiB", res.body_size as f64 / 1024.)
         };
-        let mut bar = row()
-            .id("response-pages")
-            .flex_shrink_0()
-            .overflow_x_scroll();
+        let mut bar = row().flex_shrink_0().flex_wrap().gap_0();
         for (i, label) in [
             (0, "Pretty"),
             (responses::TREE, "Tree"),
@@ -423,6 +481,10 @@ impl InsomniaAppView {
                     },
                 )
                 .selected(r.page == i)
+                .compact()
+                .when(r.page == i, |s| {
+                    s.bg(theme.bg_selected).text_color(theme.accent_hover)
+                })
                 .on_click(cx.listener(move |v, _, w, cx| v.response_page(id, i, w, cx))),
             )
         }
@@ -431,12 +493,16 @@ impl InsomniaAppView {
         }
         let xml = res.body.iter().copied().find(|c| !c.is_ascii_whitespace()) == Some(b'<');
         bar = bar
-            .child(command(Action::Compare, "Compare", cx))
-            .when(xml, |s| s.child(command(Action::XPath, "XPath", cx)))
-            .when(r.supports(responses::TREE), |s| {
-                s.child(command(Action::Query, "JSONPath", cx))
+            .when(xml, |s| {
+                s.child(command(Action::XPath, "XPath", cx).compact())
             })
-            .child(command(Action::FullResponse, "⤢", cx));
+            .when(r.supports(responses::TREE), |s| {
+                s.child(
+                    command(Action::Query, "JSONPath", cx)
+                        .compact()
+                        .text_color(theme.accent_hover),
+                )
+            });
         view.child(
             row()
                 .flex_wrap()
@@ -446,19 +512,24 @@ impl InsomniaAppView {
                 .child(
                     div()
                         .text_sm()
+                        .rounded_sm()
+                        .px_1()
+                        .bg(color.opacity(0.12))
                         .text_color(color)
                         .child(format!("HTTP {}", res.status)),
                 )
                 .child(format!("{} ms", res.elapsed.as_millis()))
                 .child(size)
                 .child(div().flex_1().truncate().child(r.environment.clone()))
+                .child(command(Action::Compare, "Compare", cx).compact())
                 .when(
                     !matches!(r.page, responses::IMAGE | responses::TIMELINE),
-                    |s| s.child(command(Action::Copy, "Copy", cx)),
+                    |s| s.child(icon_command(Action::Copy, Icon::Copy, cx)),
                 )
                 .when(!r.historical, |s| {
-                    s.child(command(Action::Download, "Save", cx))
-                }),
+                    s.child(icon_command(Action::Download, Icon::Download, cx))
+                })
+                .child(command(Action::FullResponse, "⤢", cx)),
         )
         .when(t.running.is_some(), |el| {
             el.child(
@@ -487,15 +558,27 @@ impl InsomniaAppView {
             )
         })
         .child(r.content(id, cx))
-        .child(div().truncate().text_xs().child(format!(
-            "Headers {} ms   ·   Body {} ms   ·   {}",
-            res.headers_elapsed.as_millis(),
-            res.elapsed.saturating_sub(res.headers_elapsed).as_millis(),
-            if r.page == responses::TREE {
-                "Click a branch to expand"
-            } else {
-                "Ctrl+F to find"
-            }
-        )))
+        .when(!short, |s| {
+            s.child(
+                row()
+                    .gap_3()
+                    .text_xs()
+                    .child(format!(
+                        "{} {} ms",
+                        tr("Headers"),
+                        res.headers_elapsed.as_millis()
+                    ))
+                    .child(format!(
+                        "{} {} ms",
+                        tr("Body"),
+                        res.elapsed.saturating_sub(res.headers_elapsed).as_millis()
+                    ))
+                    .child(div().truncate().child(tr(if r.page == responses::TREE {
+                        "Click a branch to expand"
+                    } else {
+                        "Ctrl+F to find"
+                    }))),
+            )
+        })
     }
 }

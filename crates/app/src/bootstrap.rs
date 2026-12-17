@@ -8,10 +8,9 @@ use std::{
 use insomnia_ui::bridge::{AppServices, ApplyUpdate, BoxFuture, UpdateProgress};
 use uuid::Uuid;
 
-use crate::adapters::HttpExecutorAdapter;
 use insomnia_application::{
     contracts::{ExecutionResponse, StorageError},
-    ports::WorkspaceRepository,
+    ports::{RequestPlacement, WorkspaceRepository},
     use_cases::{
         CreateCollection, CreateNestedCollection, CreateRequest, CreateWorkspace, DeleteCollection,
         DeleteRequest, DeleteWorkspace, ExecuteRequest, ExecuteRequestError, GetWorkspaces,
@@ -19,6 +18,7 @@ use insomnia_application::{
     },
 };
 use insomnia_domain::{Collection, Environment, Request, Workspace};
+use insomnia_protocol_http::HttpExecutorAdapter;
 use insomnia_request_engine::RequestEngine;
 use insomnia_storage::{SqliteStorageError, SqliteWorkspaceRepository};
 
@@ -341,6 +341,10 @@ impl AppServices for AppContainer {
         })
     }
 
+    fn move_request(&self, placement: RequestPlacement) -> BoxFuture<'_, Result<(), StorageError>> {
+        Box::pin(self.storage.move_request(placement))
+    }
+
     fn delete_request(
         &self,
         workspace_id: Uuid,
@@ -429,8 +433,7 @@ impl AppServices for AppContainer {
                     request.auth = Some(insomnia_domain::Auth::Bearer { token });
                 }
             }
-            let mut executor = HttpExecutorAdapter::shared(engine);
-            executor.bound_origin = bound;
+            let executor = HttpExecutorAdapter::shared(engine, bound);
             ExecuteRequest::new(executor)
                 .execute(&request, environment.as_ref())
                 .await

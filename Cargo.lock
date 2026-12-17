@@ -3065,7 +3065,7 @@ dependencies = [
 
 [[package]]
 name = "insomnia-app"
-version = "0.2.2"
+version = "0.2.4"
 dependencies = [
  "base64 0.23.1",
  "embed-resource",
@@ -3093,7 +3093,7 @@ dependencies = [
 
 [[package]]
 name = "insomnia-application"
-version = "0.2.2"
+version = "0.2.4"
 dependencies = [
  "http",
  "insomnia-domain",
@@ -3106,7 +3106,7 @@ dependencies = [
 
 [[package]]
 name = "insomnia-domain"
-version = "0.2.2"
+version = "0.2.4"
 dependencies = [
  "serde",
  "uuid",
@@ -3114,26 +3114,31 @@ dependencies = [
 
 [[package]]
 name = "insomnia-plugin-api"
-version = "0.2.2"
+version = "0.2.4"
 
 [[package]]
 name = "insomnia-plugin-host"
-version = "0.2.2"
+version = "0.2.4"
 dependencies = [
  "insomnia-plugin-api",
 ]
 
 [[package]]
 name = "insomnia-protocol-http"
-version = "0.2.2"
+version = "0.2.4"
 dependencies = [
+ "insomnia-application",
  "insomnia-domain",
  "insomnia-request-engine",
+ "reqwest",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
 name = "insomnia-request-engine"
-version = "0.2.2"
+version = "0.2.4"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -3152,7 +3157,7 @@ dependencies = [
 
 [[package]]
 name = "insomnia-storage"
-version = "0.2.2"
+version = "0.2.4"
 dependencies = [
  "insomnia-application",
  "insomnia-domain",
@@ -3167,7 +3172,7 @@ dependencies = [
 
 [[package]]
 name = "insomnia-ui"
-version = "0.2.2"
+version = "0.2.4"
 dependencies = [
  "base64 0.23.1",
  "gpui-component",

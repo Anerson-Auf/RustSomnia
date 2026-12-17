@@ -23,6 +23,7 @@ impl RequestBuilderExt for RequestBuilder {
 
         let req = match body {
             Body::Binary(bytes) => self.body(bytes),
+            Body::File(file) => self.body(file),
             Body::Form(form) => self.form(&form),
             Body::Json(json) => self.json(&json),
             Body::Multipart(parts) => {
