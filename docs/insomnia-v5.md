@@ -9,3 +9,9 @@ Base variables are copied into child environments and local overrides take prece
 The skipped count includes unsupported requests, active scripts and unsupported structured variable values. The importer never executes scripts or reads referenced files. It does not import cookies, request history, custom template tags, certificates or the specification editor. Inspect templates before sending.
 
 [Insomnia export formats](https://developer.konghq.com/insomnia/import-export/)
+
+## Export a template
+
+In the command palette choose Export Insomnia v5 template. The YAML file follows the [Insomnia v5 collection format](https://github.com/Kong/insomnia/blob/core%4013.5.0/packages/insomnia/src/common/__fixtures__/insomnia-v5-collection-properties/collection.yaml). It contains saved HTTP requests, nested folders and an empty base environment with variable names. Repeated exports of the same workspace use the same resource IDs.
+
+Literal addresses, query names and values, header values, bodies and credentials become variables. Form bodies use one variable for the payload. Streams and requests that read files are omitted. Choose Hide names unless the request and folder names are safe to share. Review variable names before sharing, then fill in the environment in the destination client.

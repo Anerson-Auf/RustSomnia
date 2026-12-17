@@ -1,6 +1,77 @@
 use super::super::parse;
 use super::*;
 
+#[test]
+fn export_round_trip_redacts_literals_and_maintains_stable_ids() {
+    use crate::workspace_view::portable::encode_v5;
+    let id = Uuid::new_v4();
+    let mut group = Collection::new("Private Folder");
+    let mut child = Collection::new("Items");
+    let mut r = transfer::blank();
+    r.method = SomniaMethod::Post;
+    r.name = "Private Request".into();
+    r.url = "https://private.example/items?key=hidden".into();
+    r.auth = Some(Auth::ApiKey {
+        key: "secret-name".into(),
+        value: "secret-value".into(),
+        location: ApiKeyLocation::Query,
+    });
+    r.body = Some(Body::Json(r#"{"token":"private"}"#.into()));
+    r.headers.entries.push(Header {
+        name: "Authorization".into(),
+        value: "Bearer hidden".into(),
+        enabled: false,
+    });
+    r.query.push(QueryParam {
+        name: "sensitive".into(),
+        value: "{{filter}}".into(),
+        enabled: true,
+    });
+    let key = r.id;
+    let mut skipped = r.clone();
+    skipped.id = Uuid::new_v4();
+    skipped.body = Some(Body::Binary("private-file".into()));
+    child.requests.push(r);
+    child.requests.push(skipped);
+    group.collections.push(child);
+    let groups = [group];
+    let (bytes, count, omitted) = encode_v5(id, &groups, false).unwrap();
+    assert_eq!((count, omitted), (1, 1));
+    let text = std::str::from_utf8(&bytes).unwrap();
+    for word in [
+        "private",
+        "hidden",
+        "sensitive",
+        "secret-value",
+        "secret-name",
+    ] {
+        assert!(!text.to_lowercase().contains(word))
+    }
+    let doc: Value = serde_yaml_ng::from_slice(&bytes).unwrap();
+    assert_eq!(
+        doc["collection"][0]["children"][0]["children"][0]["meta"]["id"],
+        format!("req_{}", key.simple())
+    );
+    assert_eq!(doc["environments"]["data"]["filter"], "");
+    assert_eq!(bytes, encode_v5(id, &groups, false).unwrap().0);
+    let imported = parse(&bytes).unwrap();
+    assert_eq!((imported.requests, imported.skipped), (1, 0));
+    let request = &imported.workspace.collections[0].collections[0].collections[0].requests[0];
+    assert!(matches!(
+        request.auth,
+        Some(Auth::ApiKey {
+            location: ApiKeyLocation::Query,
+            ..
+        })
+    ));
+    assert!(matches!(request.body, Some(Body::Json(_))));
+    assert_eq!(request.query[0].value, "{{filter}}");
+    assert!(!request.headers.entries[0].enabled);
+    let text = String::from_utf8(encode_v5(id, &groups, true).unwrap().0).unwrap();
+    assert!(text.contains("Private Folder") && text.contains("Private Request"));
+    assert!(!text.contains("private.example"));
+}
+
 const FILE: &str = r#"
 type: collection.insomnia.rest/5.0
 schema_version: "5.1"

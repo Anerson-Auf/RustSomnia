@@ -1,11 +1,14 @@
 use super::*;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+mod v5;
+pub(super) use v5::encode_v5;
 
 #[derive(Default)]
 struct Export {
     vars: BTreeSet<String>,
     names: bool,
+    insomnia: bool,
     count: usize,
     items: usize,
     omitted: usize,
@@ -25,7 +28,11 @@ impl Export {
     fn slot(&mut self, source: &str, fallback: String) -> String {
         let key = placeholder(source).unwrap_or(&fallback);
         self.vars.insert(key.to_owned());
-        format!("{{{{{key}}}}}")
+        if self.insomnia {
+            format!("{{{{ _.{key} }}}}")
+        } else {
+            format!("{{{{{key}}}}}")
+        }
     }
     fn label(&self, text: &str, default: String) -> String {
         if self.names
@@ -124,7 +131,11 @@ impl Export {
             let mut items = Vec::new();
             for r in &group.requests {
                 if let Some(item) = self.item(r)? {
-                    items.push(item);
+                    items.push(if self.insomnia {
+                        v5::request(r.id, item)
+                    } else {
+                        item
+                    });
                 }
                 if self.vars.len() > 50000 {
                     return Err("Collection template is too large");
@@ -136,7 +147,7 @@ impl Export {
                     &group.name,
                     format!("Folder {}", &group.id.simple().to_string()[..12]),
                 );
-                out.push(json!({"name":name,"item":items}));
+                out.push(if self.insomnia{json!({"name":name,"meta":{"id":format!("fld_{}",group.id.simple())},"children":items})}else{json!({"name":name,"item":items})});
             }
         }
         Ok(out)
@@ -180,12 +191,16 @@ pub(super) fn save(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> 
 }
 
 impl InsomniaAppView {
-    pub(super) fn export_collection(&mut self, w: &mut Window, cx: &mut Cx) {
+    pub(super) fn export_collection(&mut self, insomnia: bool, w: &mut Window, cx: &mut Cx) {
         if self.writing {
             return self.note(tr("Save in progress"), false, cx);
         }
         if !self.ws().unloaded.is_empty() {
-            return self.fetch_collection(|v, w, cx| v.export_collection(w, cx), w, cx);
+            return self.fetch_collection(
+                move |v, w, cx| v.export_collection(insomnia, w, cx),
+                w,
+                cx,
+            );
         }
         let choice=w.prompt(PromptLevel::Info,tr("Export saved HTTP templates?"),Some(tr("Literal values become variables. Streams and file requests are omitted. Include names only after checking them for sensitive text.")),&[tr("Cancel"),tr("Hide names"),tr("Include names")],cx);
         let id = self.ws().id;
@@ -198,9 +213,15 @@ impl InsomniaAppView {
             }) else {
                 return;
             };
-            let data = tokio::task::spawn_blocking(move || encode(&groups, which == 2))
-                .await
-                .unwrap_or(Err("Could not export collection"));
+            let data = tokio::task::spawn_blocking(move || {
+                if insomnia {
+                    encode_v5(id, &groups, which == 2)
+                } else {
+                    encode(&groups, which == 2)
+                }
+            })
+            .await
+            .unwrap_or(Err("Could not export collection"));
             let (bytes, n, omitted) = match data {
                 Ok(v) => v,
                 Err(e) => {
@@ -214,7 +235,11 @@ impl InsomniaAppView {
                     .unwrap_or_else(|| ".".into());
                 cx.prompt_for_new_path(
                     std::path::Path::new(&home),
-                    Some("collection.postman_collection.json"),
+                    Some(if insomnia {
+                        "collection.insomnia.yaml"
+                    } else {
+                        "collection.postman_collection.json"
+                    }),
                 )
             }) else {
                 return;
