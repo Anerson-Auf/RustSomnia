@@ -243,7 +243,46 @@ fn populate(
     Ok(())
 }
 
+fn active_scripts(node: &Value) -> usize {
+    let events = match node.get("event") {
+        None | Some(Value::Null) => 0,
+        Some(Value::Array(events)) => events
+            .iter()
+            .filter(|e| {
+                if e["disabled"] == true {
+                    return false;
+                }
+                let script = &e["script"];
+                if !script["src"].is_null() {
+                    return true;
+                }
+                match &script["exec"] {
+                    Value::String(line) => !line.trim().is_empty(),
+                    Value::Array(lines) => lines
+                        .iter()
+                        .any(|line| line.as_str().is_none_or(|s| !s.trim().is_empty())),
+                    _ => true,
+                }
+            })
+            .count(),
+        Some(_) => 1,
+    };
+    events
+        + node["item"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(active_scripts)
+            .sum::<usize>()
+}
+
 pub(super) fn parse(data: &Value) -> Result<Preview, String> {
+    let (mut preview, scripts) = parse_with_scripts(data)?;
+    preview.skipped += scripts;
+    Ok(preview)
+}
+
+pub(super) fn parse_with_scripts(data: &Value) -> Result<(Preview, usize), String> {
     let name = data["info"]["name"].as_str().unwrap_or("Postman");
     let mut preview = Preview {
         workspace: Workspace::new(format!("{name} (imported)")),
@@ -289,7 +328,7 @@ pub(super) fn parse(data: &Value) -> Result<Preview, String> {
         preview.workspace.active_environment = Some(env.id);
         preview.workspace.environments.push(env);
     }
-    Ok(preview)
+    Ok((preview, active_scripts(data)))
 }
 
 #[cfg(test)]

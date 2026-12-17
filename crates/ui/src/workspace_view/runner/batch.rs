@@ -13,12 +13,14 @@ pub struct Options {
     pub timeout_seconds: u64,
     pub concurrency: usize,
     pub allow_writes: bool,
+    pub skip_postman_scripts: bool,
     pub variables: HashMap<String, String>,
     pub rules: Option<Vec<u8>>,
 }
 
 pub struct Report {
     pub tests: usize,
+    pub skipped_scripts: usize,
     pub failures: usize,
     pub skipped: usize,
     pub junit: String,
@@ -34,7 +36,7 @@ fn targets(groups: Vec<Collection>, out: &mut Vec<Target>) {
     }
 }
 
-fn prepare(bytes: &[u8], options: Options) -> Result<Plan, &'static str> {
+fn prepare(bytes: &[u8], options: Options) -> Result<(Plan, usize), &'static str> {
     if bytes.len() > 16 * 1024 * 1024
         || !(1..=32).contains(&options.concurrency)
         || !(1..=3600).contains(&options.timeout_seconds)
@@ -51,7 +53,7 @@ fn prepare(bytes: &[u8], options: Options) -> Result<Plan, &'static str> {
     {
         return Err("Use a server origin without credentials or path");
     }
-    let mut ws = migration::batch_collection(bytes)?;
+    let (mut ws, scripts) = migration::batch_collection(bytes, options.skip_postman_scripts)?;
     let mut env = ws
         .environments
         .pop()
@@ -161,22 +163,31 @@ fn prepare(bytes: &[u8], options: Options) -> Result<Plan, &'static str> {
             );
         }
     }
-    Ok(Plan {
-        workspace: ws.id,
-        env: Some(env),
-        chained,
-        stop_on_error: chained,
-        parallel: options.concurrency,
-        timeout: Duration::from_secs(options.timeout_seconds),
-        checks: Arc::new(checks),
-        order: (0..requests.len()).collect(),
-        targets: Arc::new(requests),
-        ..Default::default()
-    })
+    Ok((
+        Plan {
+            workspace: ws.id,
+            env: Some(env),
+            chained,
+            stop_on_error: chained,
+            parallel: options.concurrency,
+            timeout: Duration::from_secs(options.timeout_seconds),
+            checks: Arc::new(checks),
+            order: (0..requests.len()).collect(),
+            targets: Arc::new(requests),
+            ..Default::default()
+        },
+        scripts,
+    ))
 }
 
-fn report(mut rows: Vec<engine::Record>, tests: usize, targets: &[engine::Target]) -> Report {
+fn report(
+    mut rows: Vec<engine::Record>,
+    requests: usize,
+    targets: &[engine::Target],
+    scripts: usize,
+) -> Report {
     rows.sort_unstable_by_key(|r| r.number);
+    let tests = requests + scripts;
     let skipped = tests - rows.len();
     let failures = rows.iter().filter(|r| !r.success).count();
     let mut junit = format!(
@@ -203,17 +214,24 @@ fn report(mut rows: Vec<engine::Record>, tests: usize, targets: &[engine::Target
         }
         junit.push_str("</testcase>\n");
     }
-    for number in tests - skipped + 1..=tests {
+    for number in tests - skipped + 1..=requests {
         let _ = writeln!(
             junit,
             "  <testcase name=\"request-{number}\"><skipped message=\"Earlier step failed\"/></testcase>"
         );
     }
+    for index in 1..=scripts {
+        let _ = writeln!(
+            junit,
+            "  <testcase name=\"postman-script-{index}\"><skipped message=\"Unsupported Postman script\"/></testcase>"
+        );
+    }
     junit.push_str("</testsuite>\n");
     Report {
-        tests,
+        tests: requests,
+        skipped_scripts: scripts,
         failures,
-        skipped,
+        skipped: skipped - scripts,
         junit,
     }
 }
@@ -224,7 +242,7 @@ pub async fn run(
     bytes: &[u8],
     options: Options,
 ) -> Result<Report, &'static str> {
-    let plan = prepare(bytes, options)?;
+    let (plan, scripts) = prepare(bytes, options)?;
     let total = plan.order.len();
     let chained = plan.chained;
     let targets = plan.targets.clone();
@@ -245,5 +263,5 @@ pub async fn run(
     {
         return Err("Incomplete run");
     }
-    Ok(report(rows, total, &targets))
+    Ok(report(rows, total, &targets, scripts))
 }

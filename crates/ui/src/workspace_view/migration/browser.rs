@@ -206,7 +206,11 @@ impl InsomniaAppView {
                         tr("Environments"),
                         c.preview.workspace.environments.len()
                     ))
-                    .child(format!("{} {}", tr("Skipped"), c.preview.skipped))
+                    .child(format!(
+                        "{} {}",
+                        tr("Skipped requests or scripts"),
+                        c.preview.skipped
+                    ))
                     .child(div().flex_1())
                     .child("↑ ↓   Ctrl+Space"),
             )

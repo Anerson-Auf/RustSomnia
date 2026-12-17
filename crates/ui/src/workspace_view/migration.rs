@@ -15,16 +15,26 @@ struct Preview {
     requests: usize,
     skipped: usize,
 }
-pub(super) fn batch_collection(bytes: &[u8]) -> Result<Workspace, &'static str> {
+pub(super) fn batch_collection(
+    bytes: &[u8],
+    skip_scripts: bool,
+) -> Result<(Workspace, usize), &'static str> {
     let data: Value = serde_json::from_slice(bytes).map_err(|_| "Invalid collection JSON")?;
     if !data["info"].is_object() {
         return Err("Expected Postman v2 JSON");
     }
-    let preview = postman::parse(&data).map_err(|_| "Cannot read collection")?;
+    let (preview, scripts) =
+        postman::parse_with_scripts(&data).map_err(|_| "Cannot read collection")?;
     if preview.skipped != 0 {
         return Err("Unsupported request in collection");
     }
-    Ok(preview.workspace)
+    if scripts > 10_000 {
+        return Err("Too many Postman scripts");
+    }
+    if scripts != 0 && !skip_scripts {
+        return Err("Unsupported Postman scripts. Review them before using --skip-postman-scripts");
+    }
+    Ok((preview.workspace, scripts))
 }
 fn string(v: &Value, key: &str) -> String {
     v[key]

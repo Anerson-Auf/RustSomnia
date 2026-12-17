@@ -254,7 +254,7 @@ pub(super) fn tr(text: &str) -> &str {
         "No matches" => "Ничего не найдено",
         "Found" => "Найдено",
         "Selected" => "Выбрано",
-        "Skipped" => "Пропущено",
+        "Skipped requests or scripts" => "Пропущено запросов или скриптов",
         "Import selected" => "Импортировать",
         "New workspace" => "Новое рабочее пространство",
         "Check authentication and variables before sending." => {
