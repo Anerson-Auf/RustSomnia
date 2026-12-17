@@ -67,7 +67,7 @@ cargo run --release --locked -p insomnia-app
 ### Tests
 
 ```powershell
-cargo test --locked -p insomnia-application -p insomnia-storage -p insomnia-ui
+cargo test --locked --workspace
 ```
 
-The full workspace suite also makes requests to `httpbin.org`.
+HTTP tests use temporary loopback servers. With dependencies already cached, run `cargo test --locked --offline --workspace`.

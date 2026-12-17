@@ -67,6 +67,11 @@ impl RequestEngine {
         ca: Option<&[u8]>,
     ) -> Result<Self, reqwest::Error> {
         let mut builder = Client::builder();
+        // Keep unit test fixtures on loopback even with a system proxy enabled.
+        #[cfg(test)]
+        {
+            builder = builder.no_proxy();
+        }
         if let Some(proxy) = proxy {
             builder = builder.proxy(reqwest::Proxy::all(proxy)?);
         }
