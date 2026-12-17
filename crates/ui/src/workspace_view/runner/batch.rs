@@ -1,4 +1,5 @@
 //! Run a trusted Postman collection with the desktop HTTP scheduler, without a window.
+pub use super::javascript::datasets::Dataset;
 pub use super::javascript::sandbox::{MAX_ARCHIVE, POSTMAN_ARCHIVE, install_postman};
 use super::*;
 use insomnia_application::{
@@ -19,6 +20,7 @@ pub struct Options {
     pub allow_actions: bool,
     pub variables: HashMap<String, String>,
     pub packages: HashMap<String, String>,
+    pub datasets: HashMap<String, Dataset>,
     pub rules: Option<Vec<u8>>,
     pub scenario: Option<Vec<u8>>,
 }
@@ -67,10 +69,11 @@ fn prepare(bytes: &[u8], mut options: Options) -> Result<(Plan, Vec<String>), &'
     let mut profile = javascript::Profile::from_collection(Some(&env));
     profile.writes = options.allow_writes;
     profile.overrides = options.variables.keys().cloned().collect();
-    if !options.packages.is_empty() {
+    if !options.packages.is_empty() || !options.datasets.is_empty() {
         if !options.allow_scripts || javascript::sandbox::installed()?.is_none() {
-            return Err("Postman packages require the sandbox and --allow-scripts");
+            return Err("Postman packages and datasets require the sandbox and --allow-scripts");
         }
+        profile.datasets = options.datasets;
         profile.packages = options
             .packages
             .into_iter()

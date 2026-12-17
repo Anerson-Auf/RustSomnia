@@ -31,6 +31,7 @@ gpui-component = { version = "=0.9.1", features = ["tree-sitter"] }
 tokio = { version = "1", features = ["rt", "time", "fs", "sync", "macros", "net", "io-util", "process"] }
 rquickjs = "0.15.0"
 flate2 = "1"
+rusqlite = { version = "0.41.1", features = ["bundled", "hooks", "limits"] }
 shlex = "2"
 csv = "1.4"
 similar = "2.7"

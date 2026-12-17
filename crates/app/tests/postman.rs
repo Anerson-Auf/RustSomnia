@@ -87,6 +87,37 @@ impl Run {
 
 #[test]
 #[ignore = "Requires the pinned sandbox. See docs/javascript.md"]
+fn queries_a_local_dataset_and_a_named_view_without_allowing_writes() {
+    let run = Run::new();
+    let data = json!({"shop":{"tables":{"items":[{"name":"lime","price":3},{"name":"kiwi","price":4}]},
+        "views":{"one":"SELECT price FROM items WHERE name=?"}}});
+    std::fs::write(run.dir.path().join("data.json"), data.to_string()).unwrap();
+    let doc = json!({"info":{"name":"Shop"},"item":[
+        {"name":"List","request":{"method":"GET","url":"{{base_url}}/one"},
+        "event":[event("prerequest",r#"
+            const dataset = pm.datasets('shop')
+            const names = []
+            const result = await dataset.executeQuery('SELECT name FROM items WHERE price > ? ORDER BY name',[2])
+            for await (const row of result.rows) names.push(row.name)
+            pm.expect(names).to.deep.equal(['kiwi','lime'])
+            let blocked = false
+            try { await dataset.executeQuery('DELETE FROM items') } catch {blocked = true}
+            pm.expect(blocked).to.equal(true)
+            const view = await dataset.executeView('one',['kiwi'])
+            const prices = []
+            for await (const row of view.rows) prices.push(row.price)
+            pm.expect(prices).to.deep.equal([4])
+            pm.execution.skipRequest()
+        "#)]}]});
+    assert!(
+        run.run(doc, &["--postman-datasets", "data.json"], 0)
+            .contains("1 skipped")
+    );
+    assert!(run.listener.accept().is_err());
+}
+
+#[test]
+#[ignore = "Requires the pinned sandbox. See docs/javascript.md"]
 fn calls_same_origin_requests_and_runs_referenced_hooks_with_overrides() {
     let run = Run::new();
     let server = run.server(4);

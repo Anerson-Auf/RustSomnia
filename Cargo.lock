@@ -3484,6 +3484,7 @@ dependencies = [
  "jsonschema",
  "quick-xml",
  "rquickjs",
+ "rusqlite",
  "rustsomnia-sync",
  "serde",
  "serde_json",

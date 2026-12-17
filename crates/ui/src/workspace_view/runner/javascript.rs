@@ -2,6 +2,7 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use url::Url;
+pub(super) mod datasets;
 mod requests;
 pub(super) mod sandbox;
 mod worker;
@@ -25,6 +26,7 @@ pub(crate) struct Location {
 #[derive(Default)]
 pub(super) struct Profile {
     pub writes: bool,
+    pub datasets: HashMap<String, datasets::Dataset>,
     pub collection: HashMap<String, String>,
     pub overrides: Vec<String>,
     pub packages: HashMap<String, serde_json::Value>,
@@ -280,7 +282,7 @@ impl Run {
         }
         let input = json!({"source":source,"variables":variables,"response":response,
             "state":self.state,"collection":plan.profile.collection,"overrides":plan.profile.overrides,
-            "nested":self.nested, "packages":plan.profile.packages, "origin":fixed, "host":server.host_str(),"cookies":cookies,
+            "datasets":plan.profile.datasets,"nested":self.nested, "packages":plan.profile.packages, "origin":fixed, "host":server.host_str(),"cookies":cookies,
             "info":{"requestName":req.name,"requestId":id,"path":path,"iteration":index/steps,"iterationCount":plan.order.len().div_ceil(steps),"eventName":if reply.is_some(){"test"}else{"prerequest"}},
             "request":{"method":method(&req.method),"url":req.url,"body":body,
                 "headers":req.headers.entries.iter().filter(|h|h.enabled).map(|h|json!({"key":h.name,"value":h.value})).collect::<Vec<_>>()}});

@@ -1,5 +1,5 @@
 // Called once in a new QuickJS context. Only the pinned browser SDK runs at boot.
-((code, raw, wait, exchange) => {
+((code, raw, wait, exchange, query) => {
     const input = JSON.parse(raw)
     if (input.validate) {
         const AsyncFunction = (async () => {}).constructor
@@ -139,6 +139,15 @@
                 const shadow = Object.fromEntries(Object.keys(variables).map(k => [k, Object.hasOwn(env,k) ? env[k] : null]))
                 http("execution.run_collection_request_response.r", id, {op:"run", id:target, variables,
                     state:{globals, collectionVariables, local, shadow, jar, vault:Object.fromEntries(vault)}})
+                break
+            }
+            case "execution.datasets.r": {
+                const [id, method, dataset, statement, params, options] = args
+                respond(name, id, () => {
+                    const result = query(JSON.stringify({dataset,method,statement,params,source:options?.source}))
+                    if (!result) throw Error()
+                    return JSON.parse(result)
+                })
                 break
             }
             case "execution.vault.r":
