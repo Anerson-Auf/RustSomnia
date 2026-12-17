@@ -10,6 +10,8 @@ Use one branch per workspace and a separate RustSomnia profile on each computer.
 4. On the first computer, save a collection and choose `New key`. Copy the key into a password manager and clear the clipboard. On another computer, open an empty workspace and enter the same repository, name and key.
 5. Choose `Enable encrypted sync`. The first exchange starts immediately. Close the dialog to keep syncing every 20 seconds. Click the status in the footer to check the revision, sync now or stop.
 
+While the local collection is unchanged, the timer checks the branch head without copying or encoding the collection. A remote change triggers a full exchange. Reconnecting always verifies the key again.
+
 Stopping sync, leaving the workspace or quitting the app drops the key. Enter it again to reconnect. Keep a separate backup. The key cannot be recovered from Git.
 
 ## What travels

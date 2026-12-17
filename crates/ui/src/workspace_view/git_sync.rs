@@ -16,6 +16,7 @@ struct Active {
     token: Uuid,
     config: Arc<Config>,
     last: Option<Mark>,
+    verified_revision: Option<u64>,
     conflict: Option<Mark>,
     task: Option<Work>,
     failed: bool,
@@ -28,6 +29,10 @@ pub(super) struct Client {
     key: Field,
     active: Option<Active>,
     message: String,
+}
+
+fn needs_snapshot(verified: Option<u64>, current: u64, last: Option<&Mark>, choice: bool) -> bool {
+    choice || last.is_none() || verified != Some(current)
 }
 
 impl Client {
@@ -265,6 +270,7 @@ impl InsomniaAppView {
             token,
             config,
             last: None,
+            verified_revision: None,
             task: None,
             conflict: None,
             failed: false,
@@ -369,18 +375,21 @@ impl InsomniaAppView {
         let services = self.services.clone();
         let ws = self.ws();
         let id = ws.id;
-        let groups = ws.collections.clone();
+        let revision = self.saved_revision;
+        let groups = needs_snapshot(
+            active.verified_revision,
+            revision,
+            last.as_ref(),
+            choice.is_some(),
+        )
+        .then(|| ws.collections.clone());
         let slot = config.slot(id);
         let job = tokio::spawn(async move {
             let repo = sync::Repo::new(&config).await?;
-            // Only reuse a revision verified with this session's key. On reconnect
-            // the stored baseline alone does not establish that the key is right.
-            if let Some(mark) = &last
-                && choice.is_none()
-                && repo.head(&config).await?.as_ref() == Some(&mark.head)
-                && fingerprint(&encode(&groups)?) == mark.digest
-            {
-                return Ok(Outcome::Current(mark.clone()));
+            if groups.is_none() {
+                let mark = last.ok_or("Cannot read sync state")?;
+                let unchanged = repo.head(&config).await?.as_ref() == Some(&mark.head);
+                return Ok(unchanged.then_some(Outcome::Current(mark)));
             }
             let last = if last.is_some() {
                 last
@@ -391,7 +400,9 @@ impl InsomniaAppView {
                     .map(|s| serde_json::from_str(&s).map_err(|_| "Cannot read sync state"))
                     .transpose()?
             };
-            exchange(&repo, &config, groups, last, choice).await
+            exchange(&repo, &config, groups.unwrap(), last, choice)
+                .await
+                .map(Some)
         });
         let s = self.git_sync.as_mut().unwrap();
         s.active.as_mut().unwrap().task = Some(Work(job.abort_handle()));
@@ -409,9 +420,18 @@ impl InsomniaAppView {
                 };
                 a.task = None;
                 a.failed = false;
+                let outcome = match outcome {
+                    Ok(Some(value)) => Ok(value),
+                    Ok(None) => {
+                        a.verified_revision = None;
+                        v.sync_now(None, w, cx);
+                        return;
+                    }
+                    Err(e) => Err(e),
+                };
                 match outcome {
-                    Ok(Outcome::Pushed(mark)) => v.synced(token, mark, "Published", cx),
-                    Ok(Outcome::Current(mark)) => v.synced(token, mark, "Up to date", cx),
+                    Ok(Outcome::Pushed(mark)) => v.synced(token, mark, revision, "Published", cx),
+                    Ok(Outcome::Current(mark)) => v.synced(token, mark, revision, "Up to date", cx),
                     Ok(Outcome::Conflict(mark)) => {
                         a.conflict = Some(mark);
                         s.message = tr("Git conflict").into();
@@ -431,7 +451,7 @@ impl InsomniaAppView {
         })
         .detach();
     }
-    fn synced(&mut self, token: Uuid, mark: Mark, status: &str, cx: &mut Cx) {
+    fn synced(&mut self, token: Uuid, mark: Mark, revision: u64, status: &str, cx: &mut Cx) {
         let id = self.ws().id;
         let Some(s) = &mut self.git_sync else { return };
         let Some(a) = s.active.as_mut().filter(|a| a.token == token) else {
@@ -453,6 +473,7 @@ impl InsomniaAppView {
         }
         s.message = format!("{}  {}", tr(status), &mark.head[..8]);
         a.last = Some(mark);
+        a.verified_revision = Some(revision);
         cx.notify();
     }
 
@@ -505,10 +526,23 @@ impl InsomniaAppView {
                 }
                 v.expanded = v.ws().collections.iter().map(|g| g.id).collect();
                 v.revision += 1;
-                v.synced(token, mark, "Received", cx);
+                v.synced(token, mark, v.saved_revision, "Received", cx);
             },
             w,
             cx,
         );
     }
+}
+
+#[test]
+fn idle_polls_require_a_verified_key_and_the_exact_saved_revision() {
+    let mark = Mark {
+        head: "head".into(),
+        digest: "digest".into(),
+    };
+    assert!(needs_snapshot(None, 4, Some(&mark), false));
+    assert!(needs_snapshot(Some(4), 4, None, false));
+    assert!(!needs_snapshot(Some(4), 4, Some(&mark), false));
+    assert!(needs_snapshot(Some(4), 5, Some(&mark), false));
+    assert!(needs_snapshot(Some(4), 4, Some(&mark), true));
 }
