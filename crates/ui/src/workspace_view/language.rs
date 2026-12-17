@@ -40,8 +40,8 @@ pub(super) fn tr(text: &str) -> &str {
         "Open scenario file" => "Открыть файл сценария",
         "Export scenario" => "Экспорт сценария",
         "Export scenario as plain JSON?" => "Экспортировать сценарий в открытом виде?",
-        "Includes names, checks and all input rows. Remove sensitive data first." => {
-            "Файл содержит имена, проверки и все строки данных. Сначала удалите конфиденциальную информацию."
+        "Includes names, built-in checks and all input rows. WebAssembly plugins stay local. Remove sensitive data first." => {
+            "В файл попадут имена, встроенные проверки и все строки данных. Плагины WebAssembly останутся на этом компьютере. Удалите конфиденциальные данные перед экспортом."
         }
         "Scenario exported" => "Сценарий экспортирован",
         "Scenario request missing" => "Запрос сценария не найден",

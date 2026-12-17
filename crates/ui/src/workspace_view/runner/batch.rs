@@ -323,7 +323,7 @@ pub async fn run(
 ) -> Result<Report, &'static str> {
     let (plan, scripts) = prepare(bytes, options)?;
     let total = plan.order.len();
-    let chained = plan.stop_on_error;
+    let stop_on_error = plan.stop_on_error;
     let targets = plan.targets.clone();
     let (_control, paused) = watch::channel(false);
     let (tx, mut rx) = mpsc::channel(128);
@@ -337,10 +337,35 @@ pub async fn run(
     };
     let (result, rows) = tokio::join!(send, receive);
     result?;
-    if rows.len() != total
-        && !(chained && rows.len() < total && rows.last().is_some_and(|r| !r.success))
-    {
+    if !complete(&rows, total, stop_on_error) {
         return Err("Incomplete run");
     }
     Ok(report(rows, total, &targets, scripts))
+}
+
+fn complete(rows: &[engine::Record], total: usize, stop_on_error: bool) -> bool {
+    // Already running requests drain after a failure stops the queue.
+    rows.len() == total || (stop_on_error && rows.len() < total && rows.iter().any(|r| !r.success))
+}
+
+#[test]
+fn parallel_stop_reports_the_failure_even_when_a_success_finishes_last() {
+    let row = |number, success| engine::Record {
+        number,
+        target: 0,
+        status: Some(if success { 200 } else { 500 }),
+        elapsed_ms: 10,
+        bytes: 0,
+        issue: None,
+        success,
+    };
+    let rows = vec![row(2, false), row(1, true)];
+    assert!(complete(&rows, 3, true));
+    assert!(!complete(&rows, 3, false));
+    assert!(!complete(&rows[1..], 3, true));
+    let result = report(rows, 3, &[Target::default()], 1);
+    assert_eq!(
+        (result.failures, result.skipped, result.skipped_scripts),
+        (1, 1, 1)
+    );
 }
