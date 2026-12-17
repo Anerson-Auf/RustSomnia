@@ -106,6 +106,7 @@ fn apply_move(nodes: &mut [Collection], placement: RequestPlacement) -> Option<(
 pub struct InsomniaAppView {
     services: SharedServices,
     workspaces: Vec<Workspace>,
+    directory: Vec<WorkspaceSummary>,
     workspace: usize,
     tabs: Vec<Tab>,
     tab_scroll: gpui::ScrollHandle,
@@ -143,15 +144,12 @@ pub struct InsomniaAppView {
 impl InsomniaAppView {
     pub(crate) fn new(
         services: SharedServices,
-        mut workspaces: Vec<Workspace>,
+        initial: WorkspaceStartup,
         desktop: Result<Desktop, String>,
         w: &mut Window,
         cx: &mut Cx,
     ) -> Self {
-        if workspaces.is_empty() {
-            workspaces.push(Workspace::new("My Workspace"))
-        }
-        let expanded = workspaces[0].collections.iter().map(|c| c.id).collect();
+        let expanded = initial.active.collections.iter().map(|c| c.id).collect();
         let root = cx.focus_handle();
         w.focus(&root, cx);
         // GPUI dispatches editor keybindings before key-down listeners. Reserve
@@ -163,14 +161,11 @@ impl InsomniaAppView {
         .detach();
         let recovery_error = desktop.is_err();
         let desktop = desktop.unwrap_or_default();
-        let workspace = workspaces
-            .iter()
-            .position(|s| Some(s.id) == desktop.workspace)
-            .unwrap_or(0);
         let mut view = Self {
             services,
-            workspaces,
-            workspace,
+            workspaces: vec![initial.active],
+            directory: initial.directory,
+            workspace: 0,
             tabs: vec![],
             tab_scroll: gpui::ScrollHandle::new(),
             active: None,
@@ -450,12 +445,24 @@ impl InsomniaAppView {
                 Ok(ws)
             },
             move |v, ws, w, cx| {
+                if let Some(summary) = v.directory.iter_mut().find(|row| row.id == ws.id) {
+                    summary.name.clone_from(&ws.name);
+                } else {
+                    v.directory.push((&ws).into());
+                }
                 if let Some(index) = v.workspaces.iter().position(|x| x.id == ws.id) {
                     v.workspaces[index] = ws
                 } else {
                     v.workspaces.push(ws)
                 }
                 after(v, w, cx);
+                // An import may finish while another tab is being edited. The directory
+                // retains its entry even when we cannot activate it immediately.
+                if v.workspaces.len() > 2 {
+                    let active = v.ws().id;
+                    v.workspaces.retain(|ws| ws.id == active);
+                    v.workspace = 0;
+                }
             },
             w,
             cx,
