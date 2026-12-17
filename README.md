@@ -32,6 +32,12 @@ Press `Ctrl+Shift+P` and choose `Copy redacted cURL` to share a request template
 
 Saved requests live in SQLite. On Windows, the app protects authentication fields, headers and secret variables with DPAPI. URLs, query parameters and request bodies can still contain readable values.
 
+## Import a browser recording
+
+Export a HAR file from the Network panel of your browser’s developer tools. Press `Ctrl+Shift+I` and choose the file. The importer groups HTTP requests by origin and combines repeated calls to the same method and path. Query names appear as disabled, empty fields.
+
+The importer skips URLs with embedded credentials and discards query values, fragments, headers, cookies, bodies and responses. Hosts, paths and parameter names can still contain private data. Review them before sharing. Keep the original HAR private.
+
 ## Windows startup
 
 The screenshot and measurements are from [RustSomnia 0.1.0](https://github.com/Anerson-Auf/RustSomnia/commit/4dc9626ac77c627b016b598647457cc65bdd5862). The table shows five launches of the release build on Windows 11 with an empty workspace, after one warm-up.
