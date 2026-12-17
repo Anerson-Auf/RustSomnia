@@ -19,7 +19,7 @@ impl Report {
             return String::new();
         };
         let rps = times.len() as f64 / self.elapsed.as_secs_f64().max(0.001);
-        format!("min {min} · avg {avg} · P95 {p95} · max {max} ms  /  {rps:.1} req/s")
+        format!("min {min}, avg {avg}, P95 {p95}, max {max} ms  /  {rps:.1} req/s")
     }
 }
 

@@ -32,6 +32,8 @@ Open Request Runner with `Ctrl+Shift+R` or choose `Run folder` from a folder’s
 
 Set the expected status to a code (`404`), a family (`2xx`) or a range (`200-399`, the default). To check the response format too, enter a Content-Type such as `application/json`. Leave it blank to accept any type. A mismatch counts as a failure for Stop on error, Retry and exported results.
 
+For a custom rule, open `Plugins` in Runner with `Ctrl+P` and choose `Add .wasm`. The [example plugin](crates/plugin-api/README.md) accepts either a JSON response or a 204. Checks see only the status and media type. On Windows, saved plugins start disabled each time you reopen Runner.
+
 The report shows response times, including p95, and requests per second. CSV and JSON exports omit URLs, credentials and response bodies.
 
 ## Saving and sharing requests

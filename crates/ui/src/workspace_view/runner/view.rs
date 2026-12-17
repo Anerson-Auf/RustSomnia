@@ -22,26 +22,46 @@ impl InsomniaAppView {
             .map_or_else(|| self.environment(), |report| report.plan.env.as_ref());
         let title = row()
             .flex_shrink_0()
-            .child(tr("Request Runner"))
+            .gap_2()
+            .child(tr(if r.plugins.open {
+                "Plugins"
+            } else {
+                "Request Runner"
+            }))
             .child(
                 div()
                     .flex_1()
                     .truncate()
                     .text_color(t.text_secondary)
-                    .child(
+                    .child(if r.plugins.open {
+                        self.ws().name.clone()
+                    } else {
                         environment
-                            .map_or_else(|| tr("No environment").to_owned(), |e| e.name.clone()),
-                    ),
+                            .map_or_else(|| tr("No environment").to_owned(), |e| e.name.clone())
+                    }),
             )
+            .when(r.report.is_none() && !r.plugins.open, |title| {
+                title.child(
+                    btn(
+                        "runner-plugins",
+                        format!("{}  {}", tr("Plugins"), r.plugins.enabled()),
+                        "Plugins  Ctrl+P",
+                    )
+                    .selected(r.plugins.enabled() > 0)
+                    .on_click(cx.listener(|v, _, w, cx| v.manage_plugins(w, cx))),
+                )
+            })
             .child(
                 btn(
                     "runner-close",
                     if r.job.is_some() {
                         tr("Minimize")
+                    } else if r.plugins.open {
+                        tr("Done")
                     } else {
                         "×"
                     },
-                    "Close  Esc",
+                    if r.plugins.open { "Done" } else { "Close  Esc" },
                 )
                 .on_click(cx.listener(|v, _, w, cx| v.close_runner(w, cx))),
             );
@@ -58,7 +78,15 @@ impl InsomniaAppView {
             .text_color(t.text_primary)
             .on_mouse_down_out(cx.listener(|v, _, w, cx| v.close_runner(w, cx)))
             .child(title);
-        if let Some(report) = &r.report {
+        if r.plugins.open {
+            card = card
+                .w(px((width - 32.).min(646.)))
+                .h_auto()
+                .max_h(px(height - 48.))
+                .p_4()
+                .gap_3()
+                .child(r.plugins.view(r.confirming, cx));
+        } else if let Some(report) = &r.report {
             card = card.child(report.view(r.job.as_ref(), cx));
         } else {
             card = card.child(r.configure(cx));
@@ -100,7 +128,7 @@ impl Runner {
         let count = self.entries.iter().filter(|e| e.selected).count();
         let mut tools = row()
             .flex_wrap()
-            .child(format!("HTTP · {count}/{}", self.entries.len()));
+            .child(format!("HTTP  {count}/{}", self.entries.len()));
         for (id, label, selected) in [
             ("run-all", "Select all", true),
             ("run-clear", "Clear selection", false),
@@ -233,7 +261,7 @@ impl Runner {
                             .truncate()
                             .text_xs()
                             .text_color(t.text_secondary)
-                            .child("↑ ↓ · Ctrl+Space"),
+                            .child("↑ ↓  Ctrl+Space"),
                     )
                     .child(
                         btn("run-start", format!("{}  Ctrl+Enter", tr("Run")), "Run")
@@ -275,7 +303,7 @@ impl Report {
                 row()
                     .flex_wrap()
                     .gap_2()
-                    .child(format!("{} · {count}/{total}", tr(status)))
+                    .child(format!("{}  {count}/{total}", tr(status)))
                     .child(
                         div()
                             .text_color(t.success)
@@ -338,6 +366,7 @@ impl Report {
                         let select = report.selected == Some(i);
                         let mut line = row()
                             .px_1()
+                            .w_full()
                             .h(px(32.))
                             .rounded_md()
                             .when(select, |s| s.bg(t.bg_selected))
@@ -350,11 +379,30 @@ impl Report {
                             )
                             .child(
                                 div()
-                                    .text_color(if rec.success { t.success } else { t.danger })
+                                    .text_color(if rec.success {
+                                        t.success
+                                    } else if out.failure.as_ref().is_some_and(|f| f.name.is_some())
+                                    {
+                                        t.text_primary
+                                    } else {
+                                        t.danger
+                                    })
                                     .child(status),
                             )
-                            .when_some(out.failure, |line, label| {
-                                line.child(div().text_xs().text_color(t.danger).child(tr(label)))
+                            .when_some(out.failure.as_ref(), |line, failure| {
+                                let reason = tr(failure.reason);
+                                let label = match &failure.name {
+                                    Some(name) => format!("{reason}  {name}"),
+                                    None => reason.to_owned(),
+                                };
+                                line.child(
+                                    div()
+                                        .max_w(px(304.))
+                                        .truncate()
+                                        .text_xs()
+                                        .text_color(t.danger)
+                                        .child(label),
+                                )
                             })
                             .child(
                                 div()
@@ -367,7 +415,7 @@ impl Report {
                                     }))
                                     .child(format!("{}  {}", method(&req.method), req.name)),
                             )
-                            .child(format!("{} ms  ·  {} B", rec.elapsed_ms, rec.bytes));
+                            .child(format!("{} ms  {} B", rec.elapsed_ms, rec.bytes));
                         if report.selected.is_some() && !select && out.preview.is_some() {
                             line =
                                 line.child(
