@@ -309,3 +309,84 @@ mod tests {
         assert!(p.workspace.active_environment.is_some());
     }
 }
+
+#[cfg(test)]
+mod portable_tests {
+    use super::*;
+    use crate::workspace_view::portable::{encode, save};
+
+    #[test]
+    fn stable_redacted_collection_round_trips_through_the_importer() {
+        let mut group = Collection::new("Private Folder");
+        let mut r = transfer::blank();
+        r.name = "Private Request".into();
+        r.url = "https://person:pass@example.test/private?token=hidden".into();
+        r.method = SomniaMethod::Post;
+        r.headers.entries.push(Header {
+            name: "Authorization".into(),
+            value: "Bearer hidden".into(),
+            enabled: true,
+        });
+        r.query.push(QueryParam {
+            name: "private".into(),
+            value: "hidden".into(),
+            enabled: false,
+        });
+        r.body = Some(Body::Json(r#"{"value":"hidden"}"#.into()));
+        r.auth = Some(Auth::Basic {
+            username: "person".into(),
+            password: "hidden".into(),
+        });
+        let mut other = r.clone();
+        other.id = Uuid::new_v4();
+        other.body = Some(Body::Binary("C:/private/upload.txt".into()));
+        group.requests.push(other);
+        group.requests.push(r);
+        let mut nested = Collection::new("Data");
+        let mut var = transfer::blank();
+        var.url = "{{service_url}}".into();
+        nested.requests.push(var);
+        group.collections.push(nested);
+        let groups = [group];
+        let (bytes, n, omitted) = encode(&groups, false).unwrap();
+        assert_eq!((n, omitted), (2, 1));
+        assert_eq!(bytes, encode(&groups, false).unwrap().0);
+        let text = std::str::from_utf8(&bytes).unwrap();
+        for word in [
+            "person",
+            "private",
+            "Private",
+            "hidden",
+            "upload.txt",
+            "example.test",
+            "pass@",
+        ] {
+            assert!(!text.contains(word));
+        }
+        assert!(text.contains("{{service_url}}"));
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("collection.json");
+        save(&path, &bytes).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        let p = super::super::parse(&bytes).unwrap();
+        assert_eq!(p.requests, 2);
+        let root = &p.workspace.collections[0].collections[0];
+        let r = &root.requests[0];
+        assert_eq!(r.method, SomniaMethod::Post);
+        assert!(matches!(r.auth, Some(Auth::Basic { .. })));
+        assert!(matches!(r.body, Some(Body::Json(_))));
+        assert!(!r.query[0].enabled);
+        assert_eq!(root.collections[0].requests[0].url, "{{service_url}}");
+        assert!(
+            p.workspace.environments[0]
+                .variables
+                .values()
+                .all(|v| !v.enabled && v.value.is_empty())
+        );
+        assert!(
+            String::from_utf8(encode(&groups, true).unwrap().0)
+                .unwrap()
+                .contains("Private Folder")
+        );
+    }
+}
