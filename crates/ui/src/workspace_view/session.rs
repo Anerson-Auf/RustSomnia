@@ -40,6 +40,7 @@ pub(crate) struct Desktop {
     pub scenarios: HashMap<Uuid, runner::Scenario>,
     pub favorites: HashSet<Uuid>,
     pub keys: HashMap<String, String>,
+    pub openapi: HashMap<Uuid, migration::refresh::Source>,
     pub history: Vec<Arc<Recent>>,
     pub no_history: bool,
     pub no_restore: bool,
