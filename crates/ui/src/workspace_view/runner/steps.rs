@@ -1,6 +1,6 @@
 use super::*;
 use layout::{btn, column, row};
-use scenario::{Scenario, Step};
+use scenario::Step;
 
 const LABELS: [&str; 6] = [
     "Status",
@@ -153,6 +153,30 @@ fn positions(entries: &[Entry], p: &Scenario) -> Result<HashMap<Uuid, usize>, &'
 }
 
 impl InsomniaAppView {
+    pub(super) fn copy_rules(&mut self, cx: &mut Cx) {
+        let Some(r) = &mut self.runner else {
+            return;
+        };
+        let selected = r
+            .entries
+            .iter()
+            .filter(|e| e.selected)
+            .map(|e| &e.step)
+            .collect::<Vec<_>>();
+        let result = portable(&selected);
+        r.message = Some(
+            tr(match result {
+                Ok(json) => {
+                    cx.write_to_clipboard(ClipboardItem::new_string(json));
+                    "Copied step checks in selection order"
+                }
+                Err(error) => error,
+            })
+            .into(),
+        );
+        cx.notify();
+    }
+
     pub(super) fn scenario_action(&mut self, save: bool, w: &mut Window, cx: &mut Cx) {
         let Some(r) = &self.runner else { return };
         let key = r.preset;
@@ -286,4 +310,42 @@ impl InsomniaAppView {
         }
         true
     }
+}
+fn portable(selected: &[&Step]) -> Result<String, &'static str> {
+    for s in selected {
+        s.validate()?;
+        if !s.expected.is_empty() && s.reference().is_none() {
+            return Err("Replace literal expectations with variables before copying");
+        }
+    }
+    const LIMIT: &str = "Check list is empty or too large";
+    if selected.is_empty() {
+        return Err(LIMIT);
+    }
+    let mut buffer = vec![0; 1024 * 1024];
+    let mut cursor = std::io::Cursor::new(buffer.as_mut_slice());
+    serde_json::to_writer_pretty(&mut cursor, selected).map_err(|_| LIMIT)?;
+    let len = cursor.position() as usize;
+    buffer.truncate(len);
+    String::from_utf8(buffer).map_err(|_| LIMIT)
+}
+
+#[test]
+fn shared_checks_preserve_order_and_reject_literal_values() {
+    let first = Step {
+        pointer: "/id".into(),
+        capture: "order_id".into(),
+        ..Step::default()
+    };
+    let mut second = Step {
+        pointer: "/id".into(),
+        expected: "{{order_id}}".into(),
+        ..Step::default()
+    };
+    let text = portable(&[&first, &second]).unwrap();
+    let rules: Vec<Step> = serde_json::from_str(&text).unwrap();
+    assert!(rules == [first.clone(), second.clone()]);
+    second.expected = "private".into();
+    assert!(portable(&[&first, &second]).is_err());
+    assert!(serde_json::from_str::<Step>(r#"{"stauts":201}"#).is_err());
 }

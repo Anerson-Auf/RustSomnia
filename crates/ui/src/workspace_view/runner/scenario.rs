@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub(super) struct Step {
     pub status: Option<u16>,
     pub max_ms: Option<u64>,
@@ -10,13 +11,6 @@ pub(super) struct Step {
     pub pointer: String,
     pub expected: String,
     pub capture: String,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-pub(crate) struct Scenario {
-    pub(super) steps: Vec<(Uuid, Step, Option<String>)>,
-    pub(super) settings: [String; 6],
-    pub(super) stop: bool,
 }
 
 fn name_ok(s: &str) -> bool {
@@ -55,7 +49,7 @@ impl Step {
         Ok(())
     }
 
-    fn reference(&self) -> Option<&str> {
+    pub(super) fn reference(&self) -> Option<&str> {
         self.expected
             .strip_prefix("{{")?
             .strip_suffix("}}")

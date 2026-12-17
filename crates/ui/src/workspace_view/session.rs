@@ -37,7 +37,7 @@ pub(crate) struct Desktop {
     layout: Option<(bool, bool, f32, f32, u64)>,
     pub tools: Option<bool>,
     pub pinned: HashSet<Uuid>,
-    pub scenarios: HashMap<Uuid, runner::scenario::Scenario>,
+    pub scenarios: HashMap<Uuid, runner::Scenario>,
     pub favorites: HashSet<Uuid>,
     pub keys: HashMap<String, String>,
     pub history: Vec<Arc<Recent>>,

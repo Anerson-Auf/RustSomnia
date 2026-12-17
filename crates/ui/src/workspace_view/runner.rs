@@ -1,7 +1,6 @@
 mod engine;
 mod report;
-pub(crate) mod scenario;
-mod steps;
+mod scenario;
 mod view;
 use super::*;
 use engine::{Outcome, Plan, Target};
@@ -14,6 +13,15 @@ struct Entry {
     selected: bool,
     step: scenario::Step,
     delay: Option<Field>,
+}
+
+mod steps;
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Scenario {
+    steps: Vec<(Uuid, scenario::Step, Option<String>)>,
+    settings: [String; 6],
+    stop: bool,
 }
 
 struct Job {

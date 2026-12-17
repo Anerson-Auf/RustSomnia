@@ -15,6 +15,12 @@ pub(super) fn tr(text: &str) -> &str {
         "Check" => "Проверить",
         "Checks" => "Правила",
         "Step checks and outputs" => "Проверки шага и передача значения",
+        "Copy checks" => "Копировать проверки",
+        "Copied step checks in selection order" => "Проверки скопированы в порядке выбранных шагов",
+        "Replace literal expectations with variables before copying" => {
+            "Замените ожидаемые значения переменными перед копированием"
+        }
+        "Check list is empty or too large" => "Список проверок пуст или слишком велик",
         "Move up  Ctrl+↑" => "Выше  Ctrl+↑",
         "Move down  Ctrl+↓" => "Ниже  Ctrl+↓",
         "Save scenario" => "Сохранить сценарий",

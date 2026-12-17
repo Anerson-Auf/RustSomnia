@@ -129,6 +129,10 @@ impl Runner {
                     .on_click(cx.listener(move |v, _, w, cx| v.scenario_action(save, w, cx))),
             );
         }
+        tools = tools.child(
+            btn("copy-rules", tr("Copy checks"), "Copy checks")
+                .on_click(cx.listener(|v, _, _, cx| v.copy_rules(cx))),
+        );
         tools = tools.child(div().flex_1()).child(
             div()
                 .text_xs()
