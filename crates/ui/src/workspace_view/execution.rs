@@ -35,6 +35,7 @@ impl InsomniaAppView {
                             return false;
                         }
                         if v.panel.is_none()
+                            && v.browser.is_none()
                             && !v.runner_visible()
                             && !v.writing
                             && v.current().is_some_and(|t| t.running.is_none())

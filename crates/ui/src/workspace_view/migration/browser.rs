@@ -61,7 +61,7 @@ impl InsomniaAppView {
         self.persist(
             b.catalog.into_workspace(),
             move |v, w, cx| {
-                if v.tabs.iter().any(|t| t.dirty || t.running.is_some()) {
+                if v.runner_busy() || v.tabs.iter().any(|t| t.dirty || t.running.is_some()) {
                     v.note("Imported. Open the workspace from Switch.", false, cx)
                 } else {
                     v.switch_workspace(index, w, cx)
