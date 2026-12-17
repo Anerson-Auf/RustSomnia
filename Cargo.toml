@@ -1,5 +1,6 @@
 [workspace]
 resolver = "3"
+exclude = ["compat/ashpd"]
 members = [
     "crates/domain",
     "crates/advanced-auth",
@@ -31,3 +32,7 @@ insomnia-plugin-api = { path = "crates/plugin-api" }
 insomnia-plugin-host = { path = "crates/plugin-host" }
 insomnia-protocol-http = { path = "crates/protocol-http" }
 insomnia-ui = { path = "crates/ui" }
+
+[patch.crates-io]
+# gpui-base still requests ashpd 0.13 for the Linux reduced-motion preference.
+ashpd = { path = "compat/ashpd" }
