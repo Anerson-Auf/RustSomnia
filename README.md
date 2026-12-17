@@ -36,6 +36,8 @@ The report shows response times, including p95, and requests per second. CSV and
 
 ## Saving and sharing requests
 
+On startup, RustSomnia loads the last active workspace and lists the others by name. Use the workspace switcher to load another project. The previous workspace stays in memory for a quick switch back.
+
 Press `Ctrl+Shift+P` and choose `Copy redacted cURL` to share a request template. Check the URL path before sharing it.
 
 Saved requests live in SQLite. On Windows, the app protects authentication fields, headers and secret variables with DPAPI. URLs, query parameters and request bodies can still contain readable values.

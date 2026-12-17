@@ -41,10 +41,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .enable_all()
         .build()?;
 
-    let initial_workspaces = rt.block_on(container.ensure_default_workspace())?;
+    let services: insomnia_ui::bridge::SharedServices = container.clone();
+    let session = insomnia_ui::StartupSession::load(&services);
+    let initial = rt.block_on(container.startup(session.preferred_workspace()))?;
 
     let _guard = rt.enter();
     let platform = current_platform(false);
-    insomnia_ui::run_ui_with_platform(platform, container, initial_workspaces);
+    insomnia_ui::run_ui_with_platform(platform, services, initial, session);
     Ok(())
 }

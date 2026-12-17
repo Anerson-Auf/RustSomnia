@@ -200,7 +200,7 @@ impl InsomniaAppView {
         (
             self.revision,
             self.active,
-            self.workspace,
+            self.ws().id,
             self.sidebar,
             self.desktop.tools,
             self.stack,

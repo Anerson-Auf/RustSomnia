@@ -2,6 +2,26 @@ use uuid::Uuid;
 
 use crate::{Collection, Environment};
 
+#[derive(Clone, Debug)]
+pub struct WorkspaceSummary {
+    pub id: Uuid,
+    pub name: String,
+}
+
+impl From<&Workspace> for WorkspaceSummary {
+    fn from(workspace: &Workspace) -> Self {
+        Self {
+            id: workspace.id,
+            name: workspace.name.clone(),
+        }
+    }
+}
+
+pub struct WorkspaceStartup {
+    pub directory: Vec<WorkspaceSummary>,
+    pub active: Workspace,
+}
+
 #[derive(Debug, Clone)]
 pub struct Workspace {
     pub id: Uuid,

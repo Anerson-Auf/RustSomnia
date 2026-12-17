@@ -80,16 +80,23 @@ impl AppContainer {
         })
     }
 
-    pub async fn ensure_default_workspace(&self) -> Result<Vec<Workspace>, StorageError> {
-        let workspaces = self.storage.find_all().await?;
-        if !workspaces.is_empty() {
-            return Ok(workspaces);
-        }
-
-        let default_ws = CreateWorkspace::new(self.storage.clone())
-            .execute("Default Workspace")
-            .await?;
-        Ok(vec![default_ws])
+    pub async fn startup(
+        &self,
+        preferred: Option<Uuid>,
+    ) -> Result<insomnia_domain::WorkspaceStartup, StorageError> {
+        let mut directory = self.storage.workspace_directory().await?;
+        let active = if let Some(row) = directory
+            .iter()
+            .find(|row| Some(row.id) == preferred)
+            .or_else(|| directory.first())
+        {
+            self.load_workspace(row.id).await?
+        } else {
+            let ws = self.create_workspace().execute("Default Workspace").await?;
+            directory.push((&ws).into());
+            ws
+        };
+        Ok(insomnia_domain::WorkspaceStartup { directory, active })
     }
 
     pub fn execute_request(&self) -> ExecuteRequest<HttpExecutorAdapter> {
@@ -263,9 +270,13 @@ impl AppServices for AppContainer {
     ) -> BoxFuture<'_, Result<ApplyUpdate, String>> {
         Box::pin(crate::updates::prepare(version, progress))
     }
-    fn load_workspaces(&self) -> BoxFuture<'_, Result<Vec<Workspace>, StorageError>> {
-        let storage = self.storage.clone();
-        Box::pin(async move { GetWorkspaces::new(storage).execute().await })
+    fn load_workspace(&self, id: Uuid) -> BoxFuture<'_, Result<Workspace, StorageError>> {
+        Box::pin(async move {
+            self.storage
+                .find_by_id(id)
+                .await?
+                .ok_or_else(|| StorageError::Other("Workspace no longer exists".into()))
+        })
     }
 
     fn create_workspace(&self, name: String) -> BoxFuture<'_, Result<Workspace, StorageError>> {

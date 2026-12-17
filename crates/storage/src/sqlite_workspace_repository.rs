@@ -76,6 +76,25 @@ impl SqliteWorkspaceRepository {
         })
     }
 
+    pub async fn workspace_directory(
+        &self,
+    ) -> Result<Vec<insomnia_domain::WorkspaceSummary>, StorageError> {
+        self.run_blocking(|conn| {
+            let mut query = conn
+                .prepare_cached("SELECT id,name FROM workspaces ORDER BY created_at ASC,id ASC")?;
+            let mut rows = query.query([])?;
+            let mut entries = Vec::new();
+            while let Some(row) = rows.next()? {
+                entries.push(insomnia_domain::WorkspaceSummary {
+                    id: parse_uuid(&row.get::<_, String>(0)?, "workspaces.id")?,
+                    name: row.get(1)?,
+                });
+            }
+            Ok(entries)
+        })
+        .await
+    }
+
     pub fn open_in_memory() -> Result<Self, SqliteStorageError> {
         let mut conn = Connection::open_in_memory()?;
         apply_pragmas(&conn)?;
@@ -798,5 +817,32 @@ mod local_tests {
             .query_row("select payload from local_state", [], |r| r.get(0))
             .unwrap();
         assert!(!b.windows(12).any(|x| x == b"secret-draft"));
+    }
+}
+
+#[cfg(test)]
+mod directory_tests {
+    use super::*;
+    #[tokio::test]
+    async fn directory_and_selected_workspace_skip_unrelated_payloads() {
+        let db = SqliteWorkspaceRepository::open_in_memory().unwrap();
+        let first = Workspace::new("One");
+        let second = Workspace::new("Two");
+        db.save(&first).await.unwrap();
+        db.save(&second).await.unwrap();
+        db.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE workspaces SET active_environment_id='unreadable',created_at=1 WHERE id=?1",
+                [second.id.to_string()],
+            )
+            .unwrap();
+        let directory = db.workspace_directory().await.unwrap();
+        assert_eq!(directory.len(), 2);
+        assert_eq!(directory[0].id, second.id);
+        assert_eq!(directory[1].name, "One");
+        assert_eq!(db.find_by_id(first.id).await.unwrap().unwrap().name, "One");
+        assert!(db.find_by_id(second.id).await.is_err());
     }
 }
