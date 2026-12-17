@@ -57,6 +57,9 @@ impl Step {
         rec: &engine::Record,
         translate: fn(&str) -> &str,
     ) -> Option<String> {
+        if rec.skipped() {
+            return None;
+        }
         let issue = rec.issue?;
         Some(match (issue, self.status, rec.status, self.max_ms) {
             ("Step status mismatch", Some(want), Some(got), _) => format!(
@@ -229,6 +232,7 @@ pub(super) fn validate_steps(entries: &[Entry], parallel: usize) -> Result<bool,
 
 // Owned by a single invocation, never by the plan kept for retry or by the desktop.
 pub(super) struct Outputs {
+    round: std::sync::atomic::AtomicUsize,
     state: std::sync::Mutex<Option<serde_json::Value>>,
     id: Uuid,
     values: std::sync::Mutex<HashMap<String, Option<String>>>,
@@ -244,6 +248,7 @@ impl Outputs {
     pub(super) fn new() -> Self {
         Self {
             id: Uuid::new_v4(),
+            round: std::sync::atomic::AtomicUsize::new(usize::MAX),
             state: Default::default(),
             values: Default::default(),
         }
@@ -260,7 +265,8 @@ impl Outputs {
                 variables: HashMap::new(),
             });
             let mut vars = self.values.lock().unwrap_or_else(|e| e.into_inner());
-            if index % plan.targets.len() == 0 {
+            let round = index / plan.targets.len();
+            if self.round.swap(round, std::sync::atomic::Ordering::Relaxed) != round {
                 self.save_state(None);
                 vars.clear();
             }

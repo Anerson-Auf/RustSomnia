@@ -316,7 +316,8 @@ fn report(
     rows.sort_unstable_by_key(|r| r.number);
     let scripts = locations.len();
     let tests = requests + scripts;
-    let skipped = tests - rows.len();
+    let missing = tests - rows.len();
+    let skipped = missing + rows.iter().filter(|r| r.skipped()).count();
     let failures = rows.iter().filter(|r| !r.success).count();
     let mut junit = format!(
         "<testsuite name=\"RustSomnia\" tests=\"{tests}\" failures=\"{failures}\" skipped=\"{skipped}\">\n"
@@ -329,7 +330,9 @@ fn report(
             r.number,
             r.elapsed_ms as f64 / 1000.
         );
-        if !r.success {
+        if r.skipped() {
+            junit.push_str("<skipped message=\"Skipped by script\"/>");
+        } else if !r.success {
             let reason = targets[r.target]
                 .step
                 .failure_detail(&r, |s| s)
@@ -342,7 +345,7 @@ fn report(
         }
         junit.push_str("</testcase>\n");
     }
-    for number in tests - skipped + 1..=requests {
+    for number in tests - missing + 1..=requests {
         let _ = writeln!(
             junit,
             "  <testcase name=\"request-{number}\"><skipped message=\"Earlier step failed\"/></testcase>"
@@ -380,12 +383,14 @@ pub async fn run(
     let send = engine::run(services, Arc::new(plan), paused, tx);
     let receive = async move {
         let mut rows = Vec::with_capacity(total);
+        let mut extra = 0;
         while let Some(out) = rx.recv().await {
+            extra = out.extra;
             rows.push(out.record);
         }
-        rows
+        (rows, total + extra)
     };
-    let (result, rows) = tokio::join!(send, receive);
+    let (result, (rows, total)) = tokio::join!(send, receive);
     result?;
     if !complete(&rows, total, stop_on_error) {
         return Err("Incomplete run");

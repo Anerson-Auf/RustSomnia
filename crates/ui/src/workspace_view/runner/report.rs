@@ -34,6 +34,7 @@ struct CheckedRow<'a> {
     max_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     step_failure: Option<&'static str>,
+    skipped: bool,
 }
 
 fn export(rows: &[Record], json: bool, targets: &[engine::Target]) -> std::io::Result<Vec<u8>> {
@@ -44,7 +45,8 @@ fn export(rows: &[Record], json: bool, targets: &[engine::Target]) -> std::io::R
                 record,
                 expected_status: step.and_then(|s| s.status),
                 max_ms: step.and_then(|s| s.max_ms),
-                step_failure: record.issue,
+                step_failure: record.issue.filter(|_| !record.skipped()),
+                skipped: record.skipped(),
             }
         });
         let mut bytes = Vec::new();
@@ -53,7 +55,11 @@ fn export(rows: &[Record], json: bool, targets: &[engine::Target]) -> std::io::R
     }
     let mut csv = String::from("number,target,status,elapsed_ms,bytes,success\r\n");
     for r in rows {
-        let status = r.status.map_or_else(String::new, |s| s.to_string());
+        let status = if r.skipped() {
+            "skipped".to_owned()
+        } else {
+            r.status.map_or_else(String::new, |s| s.to_string())
+        };
         let _ = write!(
             csv,
             "{},{},{status},{},{},{}\r\n",

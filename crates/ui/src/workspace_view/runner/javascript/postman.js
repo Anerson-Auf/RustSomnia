@@ -7,7 +7,7 @@
         return () => "{}"
     }
     const timers = new Map(), listeners = new Map()
-    let sequence = 0, result, failed = false
+    let sequence = 0, result, failed = false, skip = false
     function add(f, ms, repeat, args) {
         if (timers.size >= 512) throw Error()
         ms = Math.max(0, Math.min(3000, Number(ms) || 0))
@@ -99,6 +99,7 @@
     }
     function dispatch(name, ...args) {
         switch (name) {
+            case "execution.skipRequest.r": skip = true; break
             case "initialize":
                 if (args[0]) throw Error()
                 break
@@ -149,7 +150,7 @@
         cursor: {iteration:info.iteration, cycles:info.iterationCount},
         legacy: {_itemId:info.requestId, _itemName:info.requestName, _itemPath:info.path,
             _eventItemName:info.requestName},
-        allowSkipRequest: false, resolvedPackages: input.packages
+        allowSkipRequest: !response, resolvedPackages: input.packages
     }
     const root = globalThis
     ;(0, eval)(code)
@@ -161,11 +162,18 @@
     }
     emit("initialize", {})
     const size = response ? "pm.response.responseSize = " + Number(response.size) + ";\n" : ""
-    const source = size + "const insomnia = pm, expect = pm.expect;\n" + input.source
+    const source = size + `
+        await (async (pm) => {
+            const insomnia = pm, expect = pm.expect
+            ${input.source}
+        })(Object.create(pm, {execution:{value:Object.create(pm.execution, {
+            skipRequest:{value:() => { pm.execution.skipRequest(); throw Error() }}
+        })}}))
+    `
     emit("execute", "r", {listen:info.eventName, script:{exec:[source]}}, context, options)
 
     function finish() {
-        if (Object.hasOwn(result.return, "nextRequest")) throw Error()
+        const next = result.return.nextRequest
         const serialized = result.toJSON()
         const globals = asMap(serialized.globals.values)
         const collectionVariables = asMap(serialized.collectionVariables.values)
@@ -199,7 +207,9 @@
             if (target !== request.url) url = target
             if (result.request.method !== request.method) throw Error()
         }
-        return JSON.stringify({changes, edits, body, url, visualizer: result.return.visualizer,
+        return JSON.stringify({changes, edits, body, url, skip,
+            next: next === undefined ? undefined : next === null ? "End" : {Request:next},
+            visualizer: result.return.visualizer,
             state:{globals, collectionVariables, local, shadow, jar, vault:Object.fromEntries(vault)}})
     }
     return () => {

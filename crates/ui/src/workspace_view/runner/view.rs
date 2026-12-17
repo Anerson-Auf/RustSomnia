@@ -374,7 +374,8 @@ impl Report {
         let t = Theme::default();
         let count = self.rows.len();
         let failed = self.failed;
-        let total = self.plan.order.len();
+        let total = self.plan.order.len() + self.extra;
+        let skipped = count - self.timings.len();
         let paused = job.is_some_and(|job| *job.pause.borrow());
         let status = match job {
             Some(_) if paused => "Paused",
@@ -401,13 +402,16 @@ impl Report {
                     .child(
                         div()
                             .text_color(t.success)
-                            .child(format!("✓ {}", count - failed)),
+                            .child(format!("✓ {}", count - failed - skipped)),
                     )
                     .child(
                         div()
                             .text_color(t.danger)
                             .child(format!("{} {failed}", tr("Errors"))),
                     )
+                    .when(skipped > 0, |r| {
+                        r.child(format!("{} {skipped}", tr("Skipped")))
+                    })
                     .child(div().text_xs().child(self.summary.clone())),
             )
             .child(
@@ -432,7 +436,9 @@ impl Report {
                     div()
                         .flex_1()
                         .max_w(px(12.))
-                        .bg(if out.record.success {
+                        .bg(if out.record.skipped() {
+                            t.border
+                        } else if out.record.success {
                             t.success
                         } else {
                             t.danger
@@ -454,9 +460,10 @@ impl Report {
                         let out = report.rows.get(i)?;
                         let rec = &out.record;
                         let req = &report.plan.targets[rec.target].request;
-                        let status = rec
-                            .status
-                            .map_or_else(|| tr("Error").to_owned(), |s| s.to_string());
+                        let status = rec.status.map_or_else(
+                            || tr(if rec.skipped() { "Skipped" } else { "Error" }).to_owned(),
+                            |s| s.to_string(),
+                        );
                         let select = report.selected == Some(i);
                         let mut line = row()
                             .px_1()
@@ -485,7 +492,9 @@ impl Report {
                             )
                             .child(
                                 div()
-                                    .text_color(if rec.success {
+                                    .text_color(if rec.skipped() {
+                                        t.text_primary
+                                    } else if rec.success {
                                         t.success
                                     } else if out.failure.as_ref().is_some_and(|f| f.name.is_some())
                                     {

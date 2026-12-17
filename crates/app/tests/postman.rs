@@ -87,6 +87,58 @@ impl Run {
 
 #[test]
 #[ignore = "Requires the pinned sandbox. See docs/javascript.md"]
+fn follows_ids_names_and_loops_and_marks_every_skipped_request() {
+    let run = Run::new();
+    let server = run.server(3);
+    let item = |id: &str, phase: &str, src: &str| {
+        json!({
+            "name":id.to_uppercase(),"id":id,
+            "request":{"method":"GET","url":format!("{{{{base_url}}}}/{id}")},
+            "event":[event(phase,src)]
+        })
+    };
+    let doc = json!({"info":{"name":"Flow"},"item":[
+        item("start","test",r#"
+            if (!pm.variables.has('again')) {
+                pm.variables.set('again','true')
+                pm.execution.setNextRequest('start')
+            } else pm.execution.setNextRequest('jump')
+        "#),
+        item("unused","prerequest","throw Error()"),
+        item("jump","prerequest","pm.execution.skipRequest(); pm.variables.set('late','bad')"),
+        item("finish","prerequest","pm.expect(pm.variables.has('late')).to.be.false; pm.execution.setNextRequest(null)"),
+        item("end","prerequest","throw Error()")
+    ]});
+    let stdout = run.run(doc, &["--junit", "result.xml"], 0);
+    assert!(stdout.contains("6 requests, 0 failed, 3 skipped"));
+    let junit = std::fs::read_to_string(run.dir.path().join("result.xml")).unwrap();
+    assert_eq!(junit.matches("Skipped by script").count(), 3);
+    for n in 1..=6 {
+        assert_eq!(junit.matches(&format!("name=\"request-{n}\"")).count(), 1);
+    }
+    let requests = server.join().unwrap();
+    assert_eq!(
+        requests
+            .iter()
+            .map(|s| s.split_ascii_whitespace().nth(1).unwrap())
+            .collect::<Vec<_>>(),
+        ["/start", "/start", "/finish"]
+    );
+}
+
+#[test]
+#[ignore = "Requires the pinned sandbox. See docs/javascript.md"]
+fn rejects_ambiguous_names_before_dispatch() {
+    let run = Run::new();
+    let item = json!({"name":"A","request":{"method":"GET","url":"{{base_url}}/one"},
+        "event":[event("prerequest","pm.execution.setNextRequest('A')")]});
+    let doc = json!({"info":{"name":"Flow"},"item":[item,item]});
+    run.run(doc, &[], 1);
+    assert!(run.listener.accept().is_err());
+}
+
+#[test]
+#[ignore = "Requires the pinned sandbox. See docs/javascript.md"]
 fn official_sdk_persists_scopes_and_checks_responses_without_changing_the_server() {
     let run = Run::new();
     let server = run.server(2);
