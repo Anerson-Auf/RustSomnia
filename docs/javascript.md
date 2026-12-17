@@ -53,6 +53,19 @@ To use `pm.require("npm:my-helper")`, pass `--postman-packages packages.json` wi
 {"npm:my-helper":"exports.next = n => n + 1"}
 ```
 
+### Additional HTTP requests
+
+```js
+const health = await pm.sendRequest("{{base_url}}/health")
+pm.expect(health.code).to.equal(200)
+const order = await pm.execution.runRequest("lookup-order", {variables:{id:"42"}})
+if (order) pm.expect(order.json()).to.have.property("id")
+```
+
+`pm.sendRequest` also accepts a request object and a callback. Runner resolves the URL and checks the origin, method and headers before sending. Write methods require `--allow-writes` in the CLI or confirmation of a desktop selection containing a write. These permissions also apply to edits of `pm.request.method`.
+
+`pm.execution.runRequest` runs a selected HTTP request with its own scripts. A skipped reference returns `null`. Overrides apply to that call. Script variable changes return to the caller. A reference can call `pm.sendRequest` but cannot start another reference. The step shares a budget of ten additional calls across both phases. Each response must fit in 512 KiB of UTF-8. Each worker has a 30-second wall clock limit including HTTP calls.
+
 ### Collection flow
 
 In a pre-request script, `pm.execution.skipRequest()` skips the current send and its tests. Use `pm.execution.setNextRequest("id-or-name")` in either phase to choose a request in the same selection and iteration. IDs take precedence over names. Unknown and ambiguous destinations fail the step. The last choice wins. Passing `null` finishes the current iteration.
@@ -74,6 +87,6 @@ The worker embeds [QuickJS](https://docs.rs/rquickjs/0.15.0/rquickjs/struct.Runt
 * `request.method`, template URL, `request.headers` with get, has, all, add, remove and upsert, `request.body.raw` and `request.body.update(text)`. Only before-request code can modify request data.
 * `variables`, `collectionVariables` and `environment` share a temporary dictionary with get, set, unset, has, toObject and replaceIn. `iterationData` is read-only. `info` contains requestName, requestId, eventName and iteration.
 
-This API omits package loading, callback tests, timers, additional network requests, files, shell access and dynamic scheduling. Only run code you trust. A worker is a separate process with the current user's OS privileges. It starts with an empty inherited environment and no JavaScript host bindings. The parent enforces a three-second timeout and cancels the worker if the run stops. Each evaluation has a 32 MiB engine heap, 384 KiB stack limit and a 500 ms interruption budget. The input and result limits are 8 MiB and 256 KiB. Source is limited to 128 KiB per step and 2 MiB per plan. Response scripts require a complete UTF-8 body within the step capture limit.
+This API omits package loading, callback tests, timers, additional network requests, files, shell access and dynamic scheduling. Only run code you trust. A worker is a separate process with the current user's OS privileges. It starts with an empty inherited environment and no JavaScript host bindings. The parent waits up to three seconds for worker output between calls and cancels the worker if the run stops. Each evaluation has a 32 MiB engine heap, 384 KiB stack limit and a 500 ms interruption budget. The input and result limits are 8 MiB and 256 KiB. Source is limited to 128 KiB per step and 2 MiB per plan. Response scripts require a complete UTF-8 body within the step capture limit.
 
-Both modes use one fixed HTTP origin. The server, method, Host, framing headers, `base_url` and row variables cannot be set by a script. File uploads are unavailable. Scripts cannot grant permission to perform writes. A script error fails the request in the report. Test names, script source, console output and exception text stay out of JUnit.
+Both modes use one fixed HTTP origin. The server, Host, framing headers, `base_url` and row variables cannot be set by a script. File uploads are unavailable. Scripts cannot grant permission to perform writes. A script error fails the request in the report. Test names, script source, console output and exception text stay out of JUnit.

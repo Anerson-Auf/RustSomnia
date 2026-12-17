@@ -103,6 +103,7 @@ async fn execute(
     }
     let scripts = &item.step.javascript;
     let mut js = javascript::Run {
+        services: Some(services.clone()),
         state: outputs.script_state(),
         ..Default::default()
     };

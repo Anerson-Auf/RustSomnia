@@ -1,5 +1,5 @@
 // Called once in a new QuickJS context. Only the pinned browser SDK runs at boot.
-((code, raw, wait) => {
+((code, raw, wait, exchange) => {
     const input = JSON.parse(raw)
     if (input.validate) {
         const AsyncFunction = (async () => {}).constructor
@@ -97,6 +97,18 @@
             emit(channel, id, null, value)
         }, 0)
     }
+    function http(channel, id, call) {
+        later(() => {
+            const reply = JSON.parse(exchange(JSON.stringify(call)))
+            if (!reply || reply.error) return emit(channel, id, Error("Script request failed"))
+            if (reply.state?.vault) {
+                vault.clear()
+                for (const [k,v] of Object.entries(reply.state.vault)) vault.set(k,v)
+            }
+            if (reply.state?.jar) jar.splice(0,jar.length,...reply.state.jar)
+            emit(channel, id, null, reply.response, reply.mutations ? {variableMutations:reply.mutations} : undefined)
+        }, 0)
+    }
     function dispatch(name, ...args) {
         switch (name) {
             case "execution.skipRequest.r": skip = true; break
@@ -112,6 +124,23 @@
                 if (args[0] || !args[1]) failed = true
                 else result = args[1]
                 break
+            case "execution.request.r": {
+                const [, , id, req] = args
+                http("execution.response.r", id, {op:"send",
+                    request: {...req.toJSON(),url:req.url.toString()}})
+                break
+            }
+            case "execution.run_collection_request.r": {
+                const [, , id, target, opts, scopes] = args
+                const plain = JSON.parse(JSON.stringify(scopes))
+                const globals = asMap(plain.globals), collectionVariables = asMap(plain.collectionVariables)
+                const env = asMap(plain.environment), local = {...asMap(plain._variables), ...opts.variables}
+                const variables = {...globals, ...collectionVariables, ...env, ...data, ...local}
+                const shadow = Object.fromEntries(Object.keys(variables).map(k => [k, Object.hasOwn(env,k) ? env[k] : null]))
+                http("execution.run_collection_request_response.r", id, {op:"run", id:target, variables,
+                    state:{globals, collectionVariables, local, shadow, jar, vault:Object.fromEntries(vault)}})
+                break
+            }
             case "execution.vault.r":
                 respond(name, args[0], () => {
                     const [, op, key, value] = args
@@ -166,14 +195,19 @@
         await (async (pm) => {
             const insomnia = pm, expect = pm.expect
             ${input.source}
-        })(Object.create(pm, {execution:{value:Object.create(pm.execution, {
+        })(Object.create(pm, {
+            sendRequest:{value:(request, callback) => {
+                const resolve = (_, v) => typeof v === "string" ? pm.variables.replaceIn(v) : v
+                return pm.sendRequest(JSON.parse(JSON.stringify(request),resolve),callback)
+            }},
+            execution:{value:Object.create(pm.execution, {
             skipRequest:{value:() => { pm.execution.skipRequest(); throw Error() }}
         })}}))
     `
     emit("execute", "r", {listen:info.eventName, script:{exec:[source]}}, context, options)
 
     function finish() {
-        const next = result.return.nextRequest
+        const next = input.nested ? undefined : result.return.nextRequest
         const serialized = result.toJSON()
         const globals = asMap(serialized.globals.values)
         const collectionVariables = asMap(serialized.collectionVariables.values)
@@ -190,7 +224,7 @@
             if (next !== underlying || Object.hasOwn(input.collection,k)) shadow[k] = underlying
         }
         const edits = []
-        let body, url
+        let body, url, method
         if (!response) {
             const headers = result.request.headers.toJSON().filter(h => !h.disabled)
             const keys = new Set([...request.headers, ...headers].map(h => h.key.toLowerCase()))
@@ -205,9 +239,11 @@
             if (rawBody != null && rawBody !== request.body) body = rawBody
             const target = result.request.url.toString()
             if (target !== request.url) url = target
-            if (result.request.method !== request.method) throw Error()
+            if (result.request.method !== request.method) method = result.request.method
         }
-        return JSON.stringify({changes, edits, body, url, skip,
+        const scopes = ["environment","collectionVariables","globals","_variables"]
+        const mutations = input.nested ? Object.fromEntries(scopes.map(k=>[k,serialized[k].mutations])) : undefined
+        return JSON.stringify({changes, edits, body, url, method, skip, mutations,
             next: next === undefined ? undefined : next === null ? "End" : {Request:next},
             visualizer: result.return.visualizer,
             state:{globals, collectionVariables, local, shadow, jar, vault:Object.fromEntries(vault)}})

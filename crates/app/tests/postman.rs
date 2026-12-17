@@ -87,6 +87,97 @@ impl Run {
 
 #[test]
 #[ignore = "Requires the pinned sandbox. See docs/javascript.md"]
+fn calls_same_origin_requests_and_runs_referenced_hooks_with_overrides() {
+    let run = Run::new();
+    let server = run.server(4);
+    let doc = json!({"info":{"name":"Parent"},"item":[
+        {"name":"Root","request":{"method":"GET","url":"{{base_url}}/root"},
+        "event":[event("prerequest",r#"
+            pm.environment.set('mode','promise')
+            const reply=await pm.sendRequest('{{base_url}}/{{mode}}')
+            pm.expect(reply.json().id).to.equal(42)
+            pm.sendRequest({url:'{{base_url}}/callback',header:[{key:'X-Test',value:'child'}]},
+                (err,res)=>{pm.expect(err).to.not.exist;pm.expect(res.code).to.equal(200)})
+            const nested=await pm.execution.runRequest('child-id',{variables:{item:'selected'}})
+            pm.expect(nested.json().id).to.equal(42)
+            pm.expect(pm.environment.get('returned')).to.equal('ok')
+            pm.execution.setNextRequest(null)
+        "#)]},
+        {"name":"Child","id":"child-id","request":{"method":"GET","url":"{{base_url}}/child"},
+        "event":[event("prerequest","pm.request.headers.add({key:'X-Override',value:pm.variables.get('item')})"),
+            event("test","pm.response.to.have.status(200);pm.environment.set('returned','ok')")]}
+    ]});
+    run.run(doc, &[], 0);
+    let requests = server.join().unwrap();
+    assert_eq!(requests.len(), 4);
+    assert!(requests[0].starts_with("GET /promise "));
+    assert!(requests[1].starts_with("GET /callback "));
+    assert!(requests[1].to_lowercase().contains("x-test: child"));
+    assert!(requests[2].starts_with("GET /child "));
+    assert!(requests[2].to_lowercase().contains("x-override: selected"));
+    assert!(requests[3].starts_with("GET /root "));
+}
+
+#[test]
+#[ignore = "Requires the pinned sandbox. See docs/javascript.md"]
+fn script_requests_enforce_destination_method_and_header_permissions() {
+    let run = Run::new();
+    let other = Run::new();
+    let before = format!(
+        r#"
+        const url=pm.variables.get('base_url')+'/private'
+        const blocked=[
+            {{url:'{}/other'}},{{url,method:'POST'}},
+            {{url,header:[{{key:'Host',value:'other.invalid'}}]}},
+            {{url,body:{{mode:'file',file:{{src:'private'}}}}}}
+        ]
+        for (const req of blocked) {{
+            let denied=false
+            try {{ await pm.sendRequest(req) }} catch {{ denied=true }}
+            pm.expect(denied).to.equal(true)
+        }}
+        let missing=false
+        try {{await pm.execution.runRequest('outside')}} catch {{missing=true}}
+        pm.expect(missing).to.equal(true)
+        pm.execution.skipRequest()
+    "#,
+        other.origin
+    );
+    let doc = json!({"info":{"name":"Permissions"},"item":[
+        {"name":"Root","request":{"method":"GET","url":"{{base_url}}/root"},
+        "event":[event("prerequest",&before)]}]});
+    assert!(run.run(doc, &[], 0).contains("1 skipped"));
+    assert!(run.listener.accept().is_err());
+    assert!(other.listener.accept().is_err());
+}
+
+#[test]
+#[ignore = "Requires the pinned sandbox. See docs/javascript.md"]
+fn explicitly_permitted_script_writes_and_skipped_references() {
+    let run = Run::new();
+    let server = run.server(2);
+    let doc = json!({"info":{"name":"Parent"},"item":[
+        {"name":"Root","request":{"method":"GET","url":"{{base_url}}/root"},
+        "event":[event("prerequest",r#"
+            pm.request.method='HEAD'
+            const none=await pm.execution.runRequest('child-id')
+            pm.expect(none).to.be.null
+            const reply=await pm.sendRequest({url:'{{base_url}}/write',method:'POST'})
+            pm.expect(reply.code).to.equal(200)
+            pm.execution.setNextRequest(null)
+        "#)]},
+        {"name":"Child","id":"child-id","request":{"method":"GET","url":"{{base_url}}/child"},
+        "event":[event("prerequest","pm.execution.skipRequest()")]}
+    ]});
+    run.run(doc, &["--allow-writes"], 0);
+    let requests = server.join().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].starts_with("POST /write "));
+    assert!(requests[1].starts_with("HEAD /root "));
+}
+
+#[test]
+#[ignore = "Requires the pinned sandbox. See docs/javascript.md"]
 fn follows_ids_names_and_loops_and_marks_every_skipped_request() {
     let run = Run::new();
     let server = run.server(3);
@@ -198,6 +289,7 @@ fn sdk_refuses_foreign_origins_and_failed_callback_tests_before_dispatch() {
         "pm.request.url.update('https://other.invalid/private')",
         "pm.test('bad',done=>setTimeout(()=>done(Error('fail')),5))",
         "pm.require('npm:missing')",
+        "pm.request.method='DELETE'",
         "require('fs')",
     ] {
         let doc = json!({"info":{"name":"Shop"},"item":[{"name":"One",
