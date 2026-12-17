@@ -21,6 +21,7 @@ image = { version = "0.25", default-features=false, features=["jpeg","png","webp
 base64="0.23"
 serde_json_path = { version = "0.7", default-features = false }
 serde_json = "1.0.157"
+jsonschema = { version = "0.66.1", default-features = false }
 uuid = { version = "1.26.1", features = ["v4","serde"] }
 gpui-component = { version = "=0.9.1", features = ["tree-sitter"] }
 tokio = { version = "1", features = ["rt", "time", "fs", "sync", "macros"] }
