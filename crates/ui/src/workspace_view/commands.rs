@@ -39,6 +39,7 @@ pub(super) enum Action {
     Cookies,
     Runner,
     Repeat,
+    Grpc,
     PreviewMedia,
     XPath,
     Query,
@@ -97,6 +98,7 @@ pub(super) const COMMANDS: &[(Action, &str, &str)] = &[
     (FormatBody, "Format JSON", "Ctrl+Shift+F"),
     (Runner, "Request Runner", "Ctrl+Shift+R"),
     (Repeat, "Start / stop periodic requests", ""),
+    (Grpc, "gRPC client…", ""),
     (PreviewMedia, "Open PDF or audio in default viewer…", ""),
     (XPath, "Query XML with XPath…", ""),
     (Query, "Query JSON response…", ""),
@@ -214,7 +216,13 @@ impl InsomniaAppView {
             w.prevent_default();
             return;
         }
-        if self.browser.is_some() {
+        if self.grpc.is_some() {
+            match key {
+                "escape" => self.close_rpc(w, cx),
+                "enter" if m.control || m.platform => self.rpc_call(w, cx),
+                _ => return,
+            }
+        } else if self.browser.is_some() {
             if !self.browser_key(key, m.control || m.platform, w, cx) {
                 return;
             }
@@ -304,6 +312,7 @@ impl InsomniaAppView {
             Environment => return self.show(Menu::Environments, w, cx),
             Cookies => return self.show(Menu::Cookies, w, cx),
             Workspace => return self.show(Menu::Workspaces, w, cx),
+            Grpc => return self.open_rpc(w, cx),
             PreviewMedia => return self.preview_media(w, cx),
             XPath => return self.form(Form::XPath, "/*", w, cx),
             Query => return self.form(Form::Query, "$", w, cx),
