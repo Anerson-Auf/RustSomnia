@@ -1,3 +1,4 @@
+mod live;
 use super::*;
 use gpui_component::Disableable;
 use insomnia_protocol_grpc as rpc;
@@ -21,6 +22,8 @@ pub(super) struct Client {
     input: Code,
     output: Code,
     job: Option<Job>,
+    log: Option<live::History>,
+    writer: Option<rpc::Writer>,
     message: String,
 }
 
@@ -64,6 +67,11 @@ impl Client {
         let theme = Theme::default();
         let size = w.viewport_size();
         let busy = self.job.is_some();
+        let streaming = self
+            .schema
+            .as_ref()
+            .and_then(|s| s.streaming(self.selected.as_deref()?))
+            .is_some_and(|(a, b)| a || b);
         let list = gpui::uniform_list(
             "rpc-methods",
             self.methods.len(),
@@ -95,6 +103,7 @@ impl Client {
                                         && r.job.is_none()
                                     {
                                         r.selected = Some(method.clone());
+                                        r.log = None;
                                         r.message.clear();
                                         r.output = code(String::new(), true, w, cx);
                                         cx.notify();
@@ -170,6 +179,7 @@ impl Client {
             .child(
                 column().flex_1().overflow_hidden().child(
                     Editor::new(&self.input)
+                        .readonly(busy && self.writer.is_none())
                         .aria_label(tr("Request JSON"))
                         .h(relative(1.)),
                 ),
@@ -178,7 +188,11 @@ impl Client {
                 row()
                     .flex_shrink_0()
                     .gap_2()
-                    .child(tr("Response"))
+                    .child(tr(if self.log.is_some() {
+                        "Messages"
+                    } else {
+                        "Response"
+                    }))
                     .child(
                         div()
                             .flex_1()
@@ -187,6 +201,23 @@ impl Client {
                             .text_color(theme.accent_hover)
                             .child(self.message.clone()),
                     )
+                    .when(self.writer.is_some(), |s| {
+                        s.child(
+                            btn("rpc-send", tr("Send"), "Send  Ctrl+Enter")
+                                .primary()
+                                .on_click(cx.listener(|v, _, w, cx| v.rpc_call(w, cx))),
+                        )
+                        .child(
+                            btn("rpc-finish", tr("Finish sending"), "Finish sending")
+                                .on_click(cx.listener(|v, _, _, cx| v.finish_sending(cx))),
+                        )
+                    })
+                    .when(streaming && !busy, |s| {
+                        s.child(
+                            btn("rpc-start", tr("Start stream"), "Start stream")
+                                .on_click(cx.listener(|v, _, w, cx| v.start_stream(w, cx))),
+                        )
+                    })
                     .when(busy, |s| {
                         s.child(
                             btn("rpc-cancel", tr("Cancel"), "Cancel")
@@ -203,12 +234,23 @@ impl Client {
                     }),
             )
             .child(
-                column().flex_1().overflow_hidden().child(
-                    Editor::new(&self.output)
-                        .aria_label("gRPC response")
-                        .readonly(true)
-                        .h(relative(1.)),
-                ),
+                row()
+                    .flex_1()
+                    .overflow_hidden()
+                    .when_some(self.log.as_ref(), |s, log| s.child(log.view(cx)))
+                    .child(
+                        column()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .overflow_hidden()
+                            .child(
+                                Editor::new(&self.output)
+                                    .aria_label("gRPC response")
+                                    .readonly(true)
+                                    .h(relative(1.)),
+                            ),
+                    ),
             );
         let card = column()
             .w(px((f32::from(size.width) - 32.).min(990.)))
@@ -272,6 +314,8 @@ impl InsomniaAppView {
             input: code("{}".into(), true, w, cx),
             output: code(String::new(), true, w, cx),
             job: None,
+            log: None,
+            writer: None,
             message: String::new(),
         });
         cx.notify();
@@ -284,6 +328,7 @@ impl InsomniaAppView {
     fn cancel_rpc(&mut self, cx: &mut Cx) {
         if let Some(r) = &mut self.grpc {
             r.job = None;
+            r.writer = None;
             r.message = tr("Request cancelled").into();
             cx.notify();
         }
@@ -307,6 +352,7 @@ impl InsomniaAppView {
                 .map_err(|_| "gRPC timeout".to_string())?
         });
         r.job = Some(Job(token, job.abort_handle()));
+        r.log = None;
         r.message = tr("Working…").into();
         r.output = code(String::new(), true, w, cx);
         cx.notify();
@@ -374,6 +420,9 @@ impl InsomniaAppView {
         let Some(r) = &mut self.grpc else {
             return;
         };
+        if r.job.is_some() {
+            return r.send_live(w, cx);
+        }
         let address = read(&r.address, cx);
         if r.remote.as_ref().is_some_and(|a| *a != address) {
             r.message = tr("Reload reflection for this server").into();
