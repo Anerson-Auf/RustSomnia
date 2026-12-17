@@ -2,6 +2,7 @@
 pub use super::javascript::datasets::Dataset;
 pub use super::javascript::events::KafkaScripts;
 pub use super::javascript::sandbox::{MAX_ARCHIVE, POSTMAN_BUNDLES, verify_postman};
+pub use super::javascript::visualizer::{Frame, Session};
 use super::*;
 use insomnia_application::{
     request_preparation::RequestPreparation, request_validation::RequestValidator,
@@ -35,6 +36,7 @@ pub struct Report {
     pub skipped: usize,
     pub junit: String,
     pub visualizations: Vec<(usize, String)>,
+    pub interactive: HashMap<usize, String>,
 }
 
 fn targets(groups: Vec<Collection>, out: &mut Vec<Target>) {
@@ -394,6 +396,7 @@ fn report(
         skipped: skipped - scripts,
         junit,
         visualizations: Vec::new(),
+        interactive: HashMap::new(),
     }
 }
 
@@ -414,16 +417,20 @@ pub async fn run(
         let mut rows = Vec::with_capacity(total);
         let mut extra = 0;
         let mut views = Vec::new();
+        let mut interactive = HashMap::new();
         while let Some(out) = rx.recv().await {
             extra = out.extra;
             if let Some(html) = out.html {
                 views.push((out.record.number, html));
+                if let Some(session) = out.interactive {
+                    interactive.insert(out.record.number, session);
+                }
             }
             rows.push(out.record);
         }
-        (rows, total + extra, views)
+        (rows, total + extra, views, interactive)
     };
-    let (result, (rows, total, mut views)) = tokio::join!(send, receive);
+    let (result, (rows, total, mut views, interactive)) = tokio::join!(send, receive);
     result?;
     if !complete(&rows, total, stop_on_error) {
         return Err("Incomplete run");
@@ -431,6 +438,7 @@ pub async fn run(
     let mut result = report(rows, total, &targets, scripts);
     views.sort_by_key(|(i, _)| *i);
     result.visualizations = views;
+    result.interactive = interactive;
     Ok(result)
 }
 

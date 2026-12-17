@@ -139,6 +139,120 @@ fn visualizer_renders_templates_and_local_scripts_without_active_content() {
     assert_eq!(file, std::fs::read_to_string(path).unwrap());
 }
 
+#[tokio::test]
+#[ignore = "Requires the verified Postman and HTML archives"]
+async fn live_html_requires_the_private_link_and_preserves_handler_state() {
+    use std::process::Stdio;
+    use tokio::{
+        io::{AsyncBufReadExt, BufReader},
+        time::timeout,
+    };
+    let run = Run::new();
+    let server = run.server(2);
+    let script = r#"pm.visualizer.set('<p id="count"></p><button>Increment</button><script>pm.getData((err,data)=>{let n=data.n;const p=document.querySelector("p");p.textContent=n;document.querySelector("button").addEventListener("click",()=>p.textContent=++n)})</script>', {n:pm.response.json().id})"#;
+    let doc = json!({"info":{"name":"Store"},"item":[
+        {"name":"live","request":{"method":"GET","url":"{{base_url}}/one"},"event":[event("test",script)]},
+        {"name":"static","request":{"method":"GET","url":"{{base_url}}/two"},"event":[event("test","pm.visualizer.set('<b>snapshot</b>',{})")]}
+    ]});
+    std::fs::write(run.dir.path().join("live.json"), doc.to_string()).unwrap();
+    let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_rustsomnia-run"));
+    #[cfg(windows)]
+    cmd.creation_flags(0x08000000);
+    let mut child = cmd
+        .current_dir(run.dir.path())
+        .args([
+            "live.json",
+            "--origin",
+            &run.origin,
+            "--allow-scripts",
+            "--live-html",
+        ])
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let link = timeout(Duration::from_secs(30), async {
+        while let Some(line) = lines.next_line().await.unwrap() {
+            if let Some(link) = line.strip_prefix("Private preview  ") {
+                return link.to_owned();
+            }
+        }
+        panic!("no private link");
+    })
+    .await
+    .unwrap();
+    let (url, key) = link.split_once("/#").unwrap();
+    assert!(url.starts_with("http://127.0.0.1:"));
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(8))
+        .build()
+        .unwrap();
+    let page = client.get(url).send().await.unwrap();
+    assert!(
+        page.headers()["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .contains("script-src 'sha256-")
+    );
+    let page = page.text().await.unwrap();
+    assert!(!page.contains(key) && !page.contains("Increment") && !page.contains("pm.getData"));
+    let post = |data: Value| {
+        client
+            .post(url)
+            .header("content-type", "application/json")
+            .body(data.to_string())
+    };
+    let first = json!({"index":0});
+    for denied in [
+        post(first.clone()).header("origin", url),
+        post(first.clone())
+            .header("origin", "http://example.invalid")
+            .header("x-rustsomnia", key),
+        post(first.clone())
+            .header("origin", url)
+            .header("x-rustsomnia", key)
+            .header("Host", "example.invalid"),
+    ] {
+        assert_eq!(denied.send().await.unwrap().status(), 403);
+    }
+    let request = |body: Value| post(body).header("origin", url).header("x-rustsomnia", key);
+    for (body, expected) in [
+        (first, "42"),
+        (json!({"index":0,"id":1}), "43"),
+        (json!({"index":0,"id":1}), "44"),
+        (json!({"index":1}), "snapshot"),
+        (json!({"index":0}), "42"),
+    ] {
+        let reply = request(body).send().await.unwrap();
+        assert_eq!(reply.status(), 200);
+        let value: Value = serde_json::from_slice(&reply.bytes().await.unwrap()).unwrap();
+        assert_eq!(value["total"], 2);
+        let html = value["frame"]["html"].as_str().unwrap();
+        assert!(
+            html.contains(expected) && !html.contains("<script"),
+            "{html}"
+        );
+    }
+    assert_eq!(
+        request(json!({"index":0,"close":true}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert!(
+        timeout(Duration::from_secs(3), child.wait())
+            .await
+            .unwrap()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(server.join().unwrap().len(), 2);
+}
+
 #[test]
 #[ignore = "Requires the pinned sandbox. See docs/javascript.md"]
 fn global_precedence_team_packages_and_vault_are_scoped() {
