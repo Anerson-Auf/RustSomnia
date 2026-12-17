@@ -9,6 +9,7 @@ rust-version.workspace = true
 gpui = { package = "gpui-pre", version = "=0.3.12" }
 insomnia-advanced-auth = { path = "../advanced-auth" }
 insomnia-application = { workspace = true }
+insomnia-mcp = { path = "../mcp" }
 insomnia-plugin-host = { workspace = true }
 insomnia-protocol-grpc = { path = "../protocol-grpc" }
 insomnia-domain = { workspace = true, features = ["serde"] }

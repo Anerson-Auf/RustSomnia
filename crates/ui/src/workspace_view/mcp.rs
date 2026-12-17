@@ -1,0 +1,380 @@
+use super::*;
+use gpui_component::Disableable;
+use insomnia_mcp::Session;
+use layout::{btn, column, row};
+use std::sync::Arc;
+
+pub(super) struct Tools {
+    address: Field,
+    filter: Field,
+    names: Vec<String>,
+    selected: Option<String>,
+    scroll: gpui::UniformListScrollHandle,
+    session: Option<Arc<Session>>,
+    schema: Code,
+    args: Code,
+    reply: Code,
+    job: Option<(Uuid, tokio::task::AbortHandle)>,
+    message: String,
+}
+
+impl Drop for Tools {
+    fn drop(&mut self) {
+        if let Some((_, job)) = self.job.take() {
+            job.abort();
+        }
+        if let Some(session) = self.session.take()
+            && let Ok(rt) = tokio::runtime::Handle::try_current()
+        {
+            rt.spawn(async move {
+                session.close().await;
+            });
+        }
+    }
+}
+
+fn display(value: &str) -> String {
+    if value.len() <= 16 * 1024
+        && let Ok(doc) = serde_json::from_str::<serde_json::Value>(value)
+    {
+        return format!("{doc:#}");
+    }
+    value.to_owned()
+}
+enum Data {
+    Connected(Session),
+    Reply(String),
+}
+
+impl Tools {
+    fn refresh(&mut self, cx: &App) {
+        let Some(session) = &self.session else {
+            return;
+        };
+        let filter = read(&self.filter, cx).to_ascii_lowercase();
+        self.names = session
+            .tools()
+            .filter(|n| n.to_ascii_lowercase().contains(&filter))
+            .map(str::to_owned)
+            .collect();
+        if !self.names.is_empty() {
+            self.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
+        }
+    }
+    fn pick(&mut self, name: String, w: &mut Window, cx: &mut Cx) {
+        if self.job.is_some() {
+            return;
+        }
+        let Some(def) = self.session.as_ref().and_then(|s| s.definition(&name)) else {
+            return;
+        };
+        self.schema = code(display(def), true, w, cx);
+        self.args = code("{}".into(), true, w, cx);
+        self.reply = code(String::new(), false, w, cx);
+        self.selected = Some(name);
+        self.message.clear();
+        cx.notify();
+    }
+    pub(super) fn view(&self, w: &Window, cx: &Cx) -> gpui::Div {
+        let t = Theme::default();
+        let size = w.viewport_size();
+        let busy = self.job.is_some();
+        let linked = self.session.is_some();
+        let tools = gpui::uniform_list(
+            "mcp-tools",
+            self.names.len(),
+            cx.processor(move |v, r: std::ops::Range<usize>, _, cx| {
+                let Some(m) = &v.mcp else { return vec![] };
+                r.filter_map(|i| {
+                    let name = m.names.get(i)?.clone();
+                    let selected = m.selected.as_ref() == Some(&name);
+                    Some(
+                        div()
+                            .id(("tool-name", i))
+                            .w_full()
+                            .h(px(32.))
+                            .px_2()
+                            .flex()
+                            .items_center()
+                            .text_xs()
+                            .rounded_md()
+                            .when(selected, |s| s.bg(t.bg_selected).text_color(t.accent_hover))
+                            .hover(|s| s.bg(t.bg_hover))
+                            .cursor_pointer()
+                            .child(div().truncate().child(name.clone()))
+                            .on_click(cx.listener(move |v, _, w, cx| {
+                                if let Some(m) = &mut v.mcp {
+                                    m.pick(name.clone(), w, cx)
+                                }
+                            })),
+                    )
+                })
+                .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(&self.scroll)
+        .size_full();
+        let top = row()
+            .flex_shrink_0()
+            .gap_2()
+            .child("MCP")
+            .child(
+                div().flex_1().child(
+                    Input::new(&self.address)
+                        .disabled(busy || linked)
+                        .small()
+                        .aria_label(tr("MCP endpoint")),
+                ),
+            )
+            .when(!linked, |s| {
+                s.child(
+                    btn("mcp-connect", tr("Connect"), "Connect")
+                        .disabled(busy)
+                        .on_click(cx.listener(|v, _, w, cx| v.connect_mcp(w, cx))),
+                )
+            })
+            .when(linked, |s| {
+                s.child(
+                    btn("mcp-disconnect", tr("Disconnect"), "Disconnect")
+                        .on_click(cx.listener(|v, _, w, cx| v.open_mcp(w, cx))),
+                )
+            })
+            .child(
+                btn("mcp-close", "×", "Close  Esc")
+                    .on_click(cx.listener(|v, _, w, cx| v.close_mcp(w, cx))),
+            );
+        let left = column()
+            .w(px(215.))
+            .gap_2()
+            .h_full()
+            .child(
+                Input::new(&self.filter)
+                    .small()
+                    .aria_label(tr("Filter tools")),
+            )
+            .child(column().flex_1().overflow_hidden().child(tools));
+        let content = column()
+            .flex_1()
+            .h_full()
+            .gap_2()
+            .child(
+                div().text_sm().truncate().child(
+                    self.selected
+                        .clone()
+                        .unwrap_or_else(|| tr("Select a tool to view its input schema").into()),
+                ),
+            )
+            .child(
+                column().flex_1().overflow_hidden().child(
+                    Editor::new(&self.schema)
+                        .aria_label(tr("Tool definition"))
+                        .readonly(true)
+                        .h(relative(1.)),
+                ),
+            )
+            .child(
+                row()
+                    .flex_shrink_0()
+                    .gap_2()
+                    .child(tr("JSON arguments"))
+                    .child(
+                        div()
+                            .flex_1()
+                            .truncate()
+                            .text_xs()
+                            .text_color(t.accent_hover)
+                            .child(self.message.clone()),
+                    )
+                    .child(
+                        btn("mcp-call", tr("Call tool"), "Call tool")
+                            .primary()
+                            .disabled(busy || self.selected.is_none())
+                            .on_click(cx.listener(|v, _, w, cx| v.confirm_mcp(w, cx))),
+                    ),
+            )
+            .child(
+                column().flex_1().overflow_hidden().child(
+                    Editor::new(&self.args)
+                        .readonly(busy)
+                        .aria_label(tr("JSON arguments"))
+                        .h(relative(1.)),
+                ),
+            )
+            .child(div().text_xs().child(tr("Tool result")))
+            .child(
+                column().flex_1().overflow_hidden().child(
+                    Editor::new(&self.reply)
+                        .readonly(true)
+                        .aria_label(tr("Tool result"))
+                        .h(relative(1.)),
+                ),
+            );
+        let card = column()
+            .w(px((f32::from(size.width) - 32.).min(990.)))
+            .h(px((f32::from(size.height) - 32.).min(720.)))
+            .p_4()
+            .gap_3()
+            .bg(t.bg_panel)
+            .text_color(t.text_primary)
+            .rounded_lg()
+            .border_1()
+            .border_color(t.border)
+            .child(top)
+            .child(
+                row()
+                    .flex_1()
+                    .overflow_hidden()
+                    .gap_3()
+                    .child(left)
+                    .child(content),
+            );
+        column()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .items_center()
+            .justify_center()
+            .bg(gpui::rgba(0x07070D99))
+            .child(card)
+    }
+}
+
+impl InsomniaAppView {
+    pub(super) fn open_mcp(&mut self, w: &mut Window, cx: &mut Cx) {
+        self.defer_restart();
+        let url = self
+            .mcp
+            .as_ref()
+            .map(|m| read(&m.address, cx))
+            .unwrap_or_else(|| "http://127.0.0.1:8000/mcp".into());
+        let address = field(&url, "https://example.com/mcp", false, w, cx);
+        let filter = field("", tr("Filter tools"), false, w, cx);
+        cx.subscribe(&filter, |v, _, ev: &InputEvent, cx| {
+            if matches!(ev, InputEvent::Change)
+                && let Some(m) = &mut v.mcp
+            {
+                m.refresh(cx);
+                cx.notify();
+            }
+        })
+        .detach();
+        focus(&address, w, cx);
+        self.mcp = Some(Tools {
+            address,
+            filter,
+            names: Vec::new(),
+            selected: None,
+            scroll: gpui::UniformListScrollHandle::new(),
+            session: None,
+            schema: code(String::new(), false, w, cx),
+            args: code("{}".into(), true, w, cx),
+            reply: code(String::new(), false, w, cx),
+            job: None,
+            message: String::new(),
+        });
+        cx.notify();
+    }
+    pub(super) fn close_mcp(&mut self, w: &mut Window, cx: &mut Cx) {
+        self.mcp = None;
+        w.focus(&self.root, cx);
+        cx.notify();
+    }
+
+    fn mcp_job(
+        &mut self,
+        w: &mut Window,
+        cx: &mut Cx,
+        task: impl Future<Output = Result<Data, &'static str>> + Send + 'static,
+    ) {
+        let Some(m) = &mut self.mcp else { return };
+        if m.job.is_some() {
+            return;
+        }
+        let id = Uuid::new_v4();
+        let limit = Duration::from_secs(self.timeout);
+        let job = tokio::spawn(async move {
+            tokio::time::timeout(limit, task)
+                .await
+                .map_err(|_| "MCP timeout")?
+        });
+        m.job = Some((id, job.abort_handle()));
+        m.message = tr("Waiting for MCP…").into();
+        m.reply = code(String::new(), false, w, cx);
+        cx.notify();
+        cx.spawn_in(w, async move |this, cx| {
+            let answer = job.await.unwrap_or(Err("MCP connection failed"));
+            let _ = this.update_in(cx, |v, w, cx| {
+                let Some(m) = v
+                    .mcp
+                    .as_mut()
+                    .filter(|m| m.job.as_ref().is_some_and(|job| job.0 == id))
+                else {
+                    return;
+                };
+                m.job = None;
+                match answer {
+                    Ok(Data::Connected(session)) => {
+                        m.session = Some(Arc::new(session));
+                        m.refresh(cx);
+                        m.message = format!("{} {}", tr("Tools"), m.names.len());
+                    }
+                    Ok(Data::Reply(text)) => {
+                        m.reply = code(display(&text), text.len() < 65536, w, cx);
+                        m.message.clear();
+                    }
+                    Err(e) => {
+                        m.message = tr(e).into();
+                        m.reply = code(m.message.clone(), false, w, cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    fn connect_mcp(&mut self, w: &mut Window, cx: &mut Cx) {
+        let Some(m) = &self.mcp else {
+            return;
+        };
+        let address = read(&m.address, cx);
+        let limit = Duration::from_secs(self.timeout);
+        self.mcp_job(w, cx, async move {
+            Session::connect(&address, limit).await.map(Data::Connected)
+        });
+    }
+    fn confirm_mcp(&mut self, w: &mut Window, cx: &mut Cx) {
+        let Some(m) = &self.mcp else { return };
+        let (Some(session), Some(name)) = (m.session.clone(), m.selected.clone()) else {
+            return;
+        };
+        if m.job.is_some() {
+            return;
+        }
+        let args = m.args.read(cx).value().to_string();
+        let details = format!("{}\n{}", session.endpoint(), name);
+        let prompt = w.prompt(
+            PromptLevel::Warning,
+            tr("Call this tool with the displayed arguments? It may change remote data."),
+            Some(&details),
+            &[tr("Cancel"), tr("Call tool")],
+            cx,
+        );
+        cx.spawn_in(w, async move |this, cx| {
+            if matches!(prompt.await, Ok(1)) {
+                let _ = this.update_in(cx, |v, w, cx| {
+                    if !v.mcp.as_ref().is_some_and(|m| {
+                        m.session.as_ref().is_some_and(|s| Arc::ptr_eq(s, &session))
+                            && m.selected.as_ref() == Some(&name)
+                            && m.args.read(cx).value().to_string() == args
+                    }) {
+                        return;
+                    }
+                    v.mcp_job(w, cx, async move {
+                        session.call(&name, &args).await.map(Data::Reply)
+                    });
+                });
+            }
+        })
+        .detach();
+    }
+}

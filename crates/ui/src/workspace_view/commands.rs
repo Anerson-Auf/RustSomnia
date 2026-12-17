@@ -16,6 +16,7 @@ pub(super) enum Action {
     Others,
     Favorite,
     Favorites,
+    Mcp,
     Zen,
     FullResponse,
     New,
@@ -77,6 +78,7 @@ pub(super) const COMMANDS: &[(Action, &str, &str)] = &[
     (Others, "Close other clean tabs", ""),
     (Favorite, "Add / remove favorite", ""),
     (Favorites, "Favorites", "Ctrl+Shift+B"),
+    (Mcp, "MCP tools…", ""),
     (Zen, "Toggle Zen mode", "F10"),
     (FullResponse, "Maximize / restore response", "F11"),
     (New, "New request", "Ctrl+N"),
@@ -246,6 +248,11 @@ impl InsomniaAppView {
             if !self.browser_key(key, m.control || m.platform, w, cx) {
                 return;
             }
+        } else if self.mcp.is_some() {
+            if key != "escape" {
+                return;
+            }
+            self.close_mcp(w, cx);
         } else if self.runner_visible() {
             if !self.runner_key(key, m.control, m.shift, w, cx) {
                 return;
@@ -312,6 +319,7 @@ impl InsomniaAppView {
             SingleAuth => return self.open_single(w, cx),
             Reopen => return self.reopen(w, cx),
             Favorites => return self.show(Menu::Favorites, w, cx),
+            Mcp => return self.open_mcp(w, cx),
             Zen => {
                 self.zen = !self.zen;
                 return cx.notify();

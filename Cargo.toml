@@ -7,6 +7,7 @@ members = [
     "crates/request-engine",
     "crates/sync",
     "crates/storage",
+    "crates/mcp",
     "crates/plugin-api",
     "crates/plugin-host",
     "crates/protocol-http",

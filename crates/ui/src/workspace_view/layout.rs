@@ -907,6 +907,8 @@ impl Render for InsomniaAppView {
             root = root.child(rpc.view(w, cx))
         } else if self.browser.is_some() {
             root = root.child(self.browser_view(w, cx))
+        } else if let Some(mcp) = &self.mcp {
+            root = root.child(mcp.view(w, cx))
         } else if self.runner_visible() {
             root = root.child(self.runner_view(w, cx))
         } else if let Some(sync) = self.git_sync.as_ref().filter(|s| s.visible) {

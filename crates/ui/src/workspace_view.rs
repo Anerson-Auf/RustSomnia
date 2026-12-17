@@ -50,6 +50,7 @@ use insomnia_application::{
 };
 use insomnia_domain::*;
 use panels::*;
+mod mcp;
 use std::{collections::HashSet, time::Duration};
 use tab::*;
 use updates::UpdatePhase;
@@ -146,6 +147,7 @@ pub struct InsomniaAppView {
     zen: bool,
     full_response: bool,
     timeout: u64,
+    mcp: Option<mcp::Tools>,
     update: Option<String>,
     checking: bool,
     update_phase: UpdatePhase,
@@ -210,6 +212,7 @@ impl InsomniaAppView {
             zen: false,
             full_response: false,
             timeout: 30,
+            mcp: None,
             update: None,
             checking: false,
             update_phase: UpdatePhase::Idle,
