@@ -59,14 +59,31 @@ pub(in crate::workspace_view) fn encode_v5(
     workspace: Uuid,
     groups: &[Collection],
     names: bool,
+    links: Option<Arc<V5Ids>>,
 ) -> Result<(Vec<u8>, usize, usize), &'static str> {
+    let root = links.as_ref().and_then(|ids| ids.root);
+    let environment = links
+        .as_ref()
+        .and_then(|ids| ids.environment)
+        .unwrap_or(workspace);
+    let workspace = links
+        .as_ref()
+        .and_then(|ids| ids.workspace)
+        .unwrap_or(workspace);
     let mut export = Export {
+        links,
         names,
         insomnia: true,
         items: 2,
         ..Default::default()
     };
-    let collection = export.folders(groups, 1)?;
+    let mut collection = export.folders(groups, 1)?;
+    if groups.len() == 1 && Some(groups[0].id) == root && collection.len() == 1 {
+        collection = match collection.pop().unwrap()["children"].take() {
+            Value::Array(items) => items,
+            _ => return Err("Invalid imported folder"),
+        };
+    }
     if export.count == 0 {
         return Err("No saved HTTP requests to export");
     }
@@ -79,7 +96,7 @@ pub(in crate::workspace_view) fn encode_v5(
         "type":"collection.insomnia.rest/5.0","schema_version":"5.1",
         "name":"HTTP collection","meta":{"id":format!("wrk_{}",workspace.simple())},
         "collection":collection,
-        "environments":{"name":"Base Environment","meta":{"id":format!("env_{}",workspace.simple())},"data":vars}
+        "environments":{"name":"Base Environment","meta":{"id":format!("env_{}",environment.simple())},"data":vars}
     });
     let text = serde_yaml_ng::to_string(&doc).map_err(|_| "Could not export collection")?;
     if text.len() > 16 * 1024 * 1024 {

@@ -35,7 +35,7 @@ fn export_round_trip_redacts_literals_and_maintains_stable_ids() {
     child.requests.push(skipped);
     group.collections.push(child);
     let groups = [group];
-    let (bytes, count, omitted) = encode_v5(id, &groups, false).unwrap();
+    let (bytes, count, omitted) = encode_v5(id, &groups, false, None).unwrap();
     assert_eq!((count, omitted), (1, 1));
     let text = std::str::from_utf8(&bytes).unwrap();
     for word in [
@@ -53,7 +53,7 @@ fn export_round_trip_redacts_literals_and_maintains_stable_ids() {
         format!("req_{}", key.simple())
     );
     assert_eq!(doc["environments"]["data"]["filter"], "");
-    assert_eq!(bytes, encode_v5(id, &groups, false).unwrap().0);
+    assert_eq!(bytes, encode_v5(id, &groups, false, None).unwrap().0);
     let imported = parse(&bytes).unwrap();
     assert_eq!((imported.requests, imported.skipped), (1, 0));
     let request = &imported.workspace.collections[0].collections[0].collections[0].requests[0];
@@ -66,8 +66,36 @@ fn export_round_trip_redacts_literals_and_maintains_stable_ids() {
     ));
     assert!(matches!(request.body, Some(Body::Json(_))));
     assert_eq!(request.query[0].value, "{{filter}}");
+    assert_ne!(key, request.id);
+    let saved = serde_json::to_vec(&imported.v5_ids.unwrap()).unwrap();
+    let links: portable::V5Ids = serde_json::from_slice(&saved).unwrap();
+    let (again, _, _) = encode_v5(
+        imported.workspace.id,
+        &imported.workspace.collections,
+        false,
+        Some(std::sync::Arc::new(links)),
+    )
+    .unwrap();
+    let reloaded: Value = serde_yaml_ng::from_slice(&again).unwrap();
+    assert_eq!(doc["meta"], reloaded["meta"]);
+    assert_eq!(
+        doc["environments"]["meta"],
+        reloaded["environments"]["meta"]
+    );
+    assert_eq!(
+        doc["collection"][0]["meta"],
+        reloaded["collection"][0]["meta"]
+    );
+    assert_eq!(
+        doc["collection"][0]["children"][0]["children"][0]["meta"],
+        reloaded["collection"][0]["children"][0]["children"][0]["meta"]
+    );
+    assert!(
+        portable::V5Ids::source(&serde_json::json!({"meta":{"id":"req_private"}}), "req_")
+            .is_none()
+    );
     assert!(!request.headers.entries[0].enabled);
-    let text = String::from_utf8(encode_v5(id, &groups, true).unwrap().0).unwrap();
+    let text = String::from_utf8(encode_v5(id, &groups, true, None).unwrap().0).unwrap();
     assert!(text.contains("Private Folder") && text.contains("Private Request"));
     assert!(!text.contains("private.example"));
 }

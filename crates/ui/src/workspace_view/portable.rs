@@ -2,13 +2,36 @@ use super::*;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 mod v5;
+use std::sync::Arc;
 pub(super) use v5::encode_v5;
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct V5Ids {
+    pub root: Option<Uuid>,
+    pub workspace: Option<Uuid>,
+    pub environment: Option<Uuid>,
+    entities: std::collections::HashMap<Uuid, Uuid>,
+}
+impl V5Ids {
+    // Foreign resource IDs never become local database keys.
+    pub(super) fn source(node: &Value, prefix: &str) -> Option<Uuid> {
+        let value = node["meta"]["id"].as_str()?.strip_prefix(prefix)?;
+        let id = Uuid::parse_str(value).ok()?;
+        (value == id.simple().to_string() && !id.is_nil()).then_some(id)
+    }
+    pub(super) fn remember(&mut self, node: &Value, prefix: &str, local: Uuid) {
+        if let Some(id) = Self::source(node, prefix) {
+            self.entities.insert(local, id);
+        }
+    }
+}
 
 #[derive(Default)]
 struct Export {
     vars: BTreeSet<String>,
     names: bool,
     insomnia: bool,
+    links: Option<Arc<V5Ids>>,
     count: usize,
     items: usize,
     omitted: usize,
@@ -25,6 +48,13 @@ fn placeholder(s: &str) -> Option<&str> {
 }
 
 impl Export {
+    fn original(&self, id: Uuid) -> Uuid {
+        self.links
+            .as_ref()
+            .and_then(|map| map.entities.get(&id))
+            .copied()
+            .unwrap_or(id)
+    }
     fn slot(&mut self, source: &str, fallback: String) -> String {
         let key = placeholder(source).unwrap_or(&fallback);
         self.vars.insert(key.to_owned());
@@ -55,7 +85,7 @@ impl Export {
             self.omitted += 1;
             return Ok(None);
         }
-        let id = format!("r_{}", &r.id.simple().to_string()[..16]);
+        let id = format!("r_{}", &self.original(r.id).simple().to_string()[..16]);
         let name = self.label(&r.name, format!("{} {}", method(&r.method), id));
         let raw = self.slot(&r.url, format!("{id}_url"));
         if r.query.len() + r.headers.entries.len() > 1024 {
@@ -132,7 +162,7 @@ impl Export {
             for r in &group.requests {
                 if let Some(item) = self.item(r)? {
                     items.push(if self.insomnia {
-                        v5::request(r.id, item)
+                        v5::request(self.original(r.id), item)
                     } else {
                         item
                     });
@@ -145,9 +175,12 @@ impl Export {
             if !items.is_empty() {
                 let name = self.label(
                     &group.name,
-                    format!("Folder {}", &group.id.simple().to_string()[..12]),
+                    format!(
+                        "Folder {}",
+                        &self.original(group.id).simple().to_string()[..12]
+                    ),
                 );
-                out.push(if self.insomnia{json!({"name":name,"meta":{"id":format!("fld_{}",group.id.simple())},"children":items})}else{json!({"name":name,"item":items})});
+                out.push(if self.insomnia{json!({"name":name,"meta":{"id":format!("fld_{}",self.original(group.id).simple())},"children":items})}else{json!({"name":name,"item":items})});
             }
         }
         Ok(out)
@@ -204,6 +237,7 @@ impl InsomniaAppView {
         }
         let choice=w.prompt(PromptLevel::Info,tr("Export saved HTTP templates?"),Some(tr("Literal values become variables. Streams and file requests are omitted. Include names only after checking them for sensitive text.")),&[tr("Cancel"),tr("Hide names"),tr("Include names")],cx);
         let id = self.ws().id;
+        let links = self.desktop.insomnia_ids.get(&id).cloned();
         cx.spawn_in(w, async move |this, cx| {
             let Ok(which @ (1 | 2)) = choice.await else {
                 return;
@@ -215,7 +249,7 @@ impl InsomniaAppView {
             };
             let data = tokio::task::spawn_blocking(move || {
                 if insomnia {
-                    encode_v5(id, &groups, which == 2)
+                    encode_v5(id, &groups, which == 2, links)
                 } else {
                     encode(&groups, which == 2)
                 }

@@ -7,6 +7,7 @@ struct Import {
     skipped: usize,
     local: HashMap<String, EnvironmentValue>,
     ids: HashSet<String>,
+    links: portable::V5Ids,
 }
 
 fn scalar(v: &Value) -> Option<String> {
@@ -109,6 +110,7 @@ impl Import {
         }
         self.visit(node)?;
         let mut folder = Collection::new(node["name"].as_str().unwrap_or("Imported"));
+        self.links.remember(node, "fld_", folder.id);
         let mut vars = HashMap::new();
         for (k, v) in node["environment"].as_object().into_iter().flatten() {
             if let Some(value) = scalar(v) {
@@ -138,6 +140,7 @@ impl Import {
             self.visit(child)?;
             if let Some(r) = self.http(child, parents, bindings)? {
                 self.requests += 1;
+                self.links.remember(child, "req_", r.id);
                 folder.requests.push(r);
             } else {
                 self.skipped += 1;
@@ -330,12 +333,14 @@ pub(super) fn parse(data: &Value) -> Result<Preview, String> {
         skipped: 0,
         local: HashMap::new(),
         ids: HashSet::new(),
+        links: Default::default(),
     };
     let root = import.folder(data, list, &mut Vec::new(), &mut Vec::new())?;
     if import.requests == 0 {
         return Err("No supported HTTP requests found".into());
     }
     let mut workspace = Workspace::new(format!("{} (imported)", root.name));
+    import.links.root = Some(root.id);
     workspace.collections.push(root);
     let mut base = Environment::new("Base");
     base.variables = std::mem::take(&mut import.local);
@@ -345,7 +350,10 @@ pub(super) fn parse(data: &Value) -> Result<Preview, String> {
     } else if !env.is_null() {
         return Err("Invalid Insomnia environment".into());
     }
+    import.links.workspace = portable::V5Ids::source(data, "wrk_");
+    import.links.environment = portable::V5Ids::source(env, "env_");
     Ok(Preview {
+        v5_ids: Some(import.links),
         workspace,
         requests: import.requests,
         skipped: import.skipped,

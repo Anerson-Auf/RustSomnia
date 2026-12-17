@@ -218,6 +218,7 @@ pub(super) fn parse(
     ws.environments.push(env);
     ws.collections = groups.into_values().collect();
     Ok(Preview {
+        v5_ids: None,
         workspace: ws,
         requests,
         skipped,
