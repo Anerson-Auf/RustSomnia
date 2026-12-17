@@ -409,6 +409,7 @@ impl InsomniaAppView {
             return false;
         }
         if self.editing_panel()
+            || self.contract.as_ref().is_some_and(|s| s.dirty)
             || (self.tabs.iter().any(|t| t.dirty)
                 && (self.desktop.no_restore || self.recovery_error || self.desktop.no_drafts))
         {

@@ -88,11 +88,8 @@ impl InsomniaAppView {
         if save
             && let Some(review) = &b.catalog.review
             && (review.workspace != self.ws().id
-                || self.runner_busy()
-                || self
-                    .tabs
-                    .iter()
-                    .any(|t| t.dirty || t.running.is_some() || t.live.is_some()))
+                || !self.can_switch()
+                || self.tabs.iter().any(|t| t.live.is_some()))
         {
             return self.note(
                 tr("Finish requests and save drafts before updating"),
@@ -150,7 +147,7 @@ impl InsomniaAppView {
             move |v, w, cx| {
                 v.desktop.openapi.extend(links);
                 v.revision += 1;
-                if v.runner_busy() || v.tabs.iter().any(|t| t.dirty || t.running.is_some()) {
+                if !v.can_switch() {
                     v.note("Imported. Open the workspace from Switch.", false, cx)
                 } else {
                     v.switch_workspace(index, w, cx)

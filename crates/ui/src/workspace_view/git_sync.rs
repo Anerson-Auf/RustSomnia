@@ -487,15 +487,12 @@ impl InsomniaAppView {
         w: &mut Window,
         cx: &mut Cx,
     ) {
-        if self.writing
+        if !self.can_switch()
             || self.runner.is_some()
             || self.browser.is_some()
             || self.panel.is_some()
             || self.repeat.is_some()
-            || self
-                .tabs
-                .iter()
-                .any(|t| t.dirty || t.running.is_some() || t.live.is_some())
+            || self.tabs.iter().any(|t| t.live.is_some())
             || !encode(&self.ws().collections).is_ok_and(|b| fingerprint(&b) == original)
         {
             self.git_sync.as_mut().unwrap().message =

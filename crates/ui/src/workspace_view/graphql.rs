@@ -63,6 +63,7 @@ impl InsomniaAppView {
         static KEYS: std::sync::LazyLock<RandomState> = std::sync::LazyLock::new(RandomState::new);
         let mut h = KEYS.build_hasher();
         self.profile_key(t.id).hash(&mut h);
+        (self.auth_policy(t.id) as u8).hash(&mut h);
         t.folder.hash(&mut h);
         (t.auth as u8).hash(&mut h);
         for f in [
@@ -87,8 +88,13 @@ impl InsomniaAppView {
             automation::chain(&self.ws().collections, id, &mut ids);
         }
         for id in ids.into_iter().chain([t.id]) {
-            let options = self.desktop.profiles.get(&self.profile_key(id));
-            if let Ok(bytes) = serde_json::to_vec(&(self.desktop.defaults.get(&id), options)) {
+            let key = self.profile_key(id);
+            let options = self.desktop.profiles.get(&key);
+            let source = self.desktop.shared_logins.get(&key);
+            let shared = source.and_then(|id| self.desktop.profiles.get(&self.profile_key(*id)));
+            if let Ok(bytes) =
+                serde_json::to_vec(&(self.desktop.defaults.get(&id), options, source, shared))
+            {
                 h.write(&bytes)
             }
         }
