@@ -1,5 +1,6 @@
 pub mod adapters;
 pub mod bootstrap;
+pub mod cloud;
 mod oauth;
 mod streams;
 mod updates;

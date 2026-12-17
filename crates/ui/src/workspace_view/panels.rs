@@ -851,6 +851,7 @@ impl InsomniaAppView {
         self.runner = None;
         self.repeat = None;
         self.git_sync = None;
+        self.postman = None;
         self.tabs.clear();
         self.active = None;
 

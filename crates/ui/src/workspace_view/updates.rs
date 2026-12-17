@@ -95,6 +95,7 @@ impl InsomniaAppView {
 
     fn ready_to_restart(&self) -> bool {
         self.can_restart()
+            && self.postman.is_none()
             && !self
                 .git_sync
                 .as_ref()
@@ -110,6 +111,7 @@ impl InsomniaAppView {
     pub(super) fn can_switch(&self) -> bool {
         !self.writing
             && self.login_pending.is_none()
+            && !self.postman.as_ref().is_some_and(|s| s.blocks_switch())
             && !self.runner_busy()
             && self.single.is_none()
             && self.grpc.is_none()
