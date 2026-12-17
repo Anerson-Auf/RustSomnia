@@ -7,6 +7,7 @@ Open `Assets` on the latest release, download `Rustsomnia-<version>-windows-x64-
 ## Features
 
 - Send HTTP requests, exchange WebSocket messages and follow server-sent events.
+- Load a service definition in the [gRPC client](docs/grpc.md) and invoke a method with JSON.
 - Organize requests in nested folders. Switch environments without editing URLs, inherit folder settings and preview the resolved URL with `Ctrl+Shift+L`.
 - Run a request or a folder with configurable concurrency and delays. Retry failures and export timings and statuses to CSV or JSON.
 - Compare responses with history, query JSON with JSONPath or XML with XPath, and capture a response value for the next request.

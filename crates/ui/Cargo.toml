@@ -9,6 +9,7 @@ rust-version.workspace = true
 gpui = { package = "gpui-pre", version = "=0.3.12" }
 insomnia-application = { workspace = true }
 insomnia-plugin-host = { workspace = true }
+insomnia-protocol-grpc = { path = "../protocol-grpc" }
 insomnia-domain = { workspace = true, features = ["serde"] }
 serde = { version="1", features=["derive","rc"] }
 time = {version = "0.3", features = ["formatting"]}

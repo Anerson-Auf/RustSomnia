@@ -45,6 +45,7 @@ use std::{collections::HashSet, time::Duration};
 use tab::*;
 use updates::UpdatePhase;
 use uuid::Uuid;
+mod grpc;
 
 type Cx<'a> = Context<'a, InsomniaAppView>;
 fn folder_mut(nodes: &mut [Collection], id: Uuid) -> Option<&mut Collection> {
@@ -134,6 +135,7 @@ pub struct InsomniaAppView {
     checking: bool,
     update_phase: UpdatePhase,
     held: Option<String>,
+    grpc: Option<grpc::Client>,
     runner: Option<runner::Runner>,
     browser: Option<migration::Browser>,
     repeat: Option<(Uuid, Uuid, Duration)>,
@@ -198,6 +200,7 @@ impl InsomniaAppView {
             checking: false,
             update_phase: UpdatePhase::Idle,
             held: None,
+            grpc: None,
             runner: None,
             browser: None,
             repeat: None,

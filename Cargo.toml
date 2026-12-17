@@ -8,6 +8,7 @@ members = [
     "crates/plugin-api",
     "crates/plugin-host",
     "crates/protocol-http",
+    "crates/protocol-grpc",
     "crates/ui",
     "crates/app",
 ]
