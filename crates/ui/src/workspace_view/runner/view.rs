@@ -319,7 +319,7 @@ impl Report {
     fn view(&self, job: Option<&Job>, cx: &Cx) -> gpui::Div {
         let t = Theme::default();
         let count = self.rows.len();
-        let failed = self.rows.iter().filter(|o| !o.record.success).count();
+        let failed = self.failed;
         let total = self.plan.order.len();
         let paused = job.is_some_and(|job| *job.pause.borrow());
         let status = match job {
@@ -354,7 +354,7 @@ impl Report {
                             .text_color(t.danger)
                             .child(format!("{} {failed}", tr("Errors"))),
                     )
-                    .child(div().text_xs().child(self.stats())),
+                    .child(div().text_xs().child(self.summary.clone())),
             )
             .child(
                 div().h(px(3.)).w_full().bg(t.border).child(
