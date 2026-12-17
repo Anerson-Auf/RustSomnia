@@ -317,7 +317,15 @@ pub(super) fn tr(text: &str) -> &str {
         }
         "MCP reply exceeds 1 MiB" => "Ответ MCP превышает 1 МиБ",
         "Invalid MCP response" => "Некорректный ответ MCP",
-        "Filter tools" => "Фильтр инструментов",
+        "Filter catalog" => "Фильтр каталога",
+        "Refresh catalog" => "Обновить каталог",
+        "Read resource" => "Прочитать ресурс",
+        "Get prompt" => "Получить шаблон",
+        "Catalog" => "Каталог",
+        "Select an item to inspect its definition" => "Выберите элемент для просмотра",
+        "Send this request to the connected MCP server?" => {
+            "Отправить этот запрос подключённому серверу MCP?"
+        }
         "Select a tool to view its input schema" => "Выберите инструмент для просмотра схемы",
         "Tool definition" => "Описание инструмента",
         "JSON arguments" => "Аргументы JSON",

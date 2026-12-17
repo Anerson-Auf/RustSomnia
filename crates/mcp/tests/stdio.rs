@@ -47,6 +47,30 @@ async fn start(peer: &Peer, mode: &str) -> Result<Session, &'static str> {
 }
 
 #[tokio::test]
+async fn resource_and_prompt_only_server_receives_exactly_the_selected_operations() {
+    let peer = peer();
+    let s = start(&peer, "catalog").await.unwrap();
+    assert_eq!(s.tools().count(), 0);
+    assert_eq!(s.entries().count(), 2);
+    assert!(s.call("Prompt draft", "{}").await.is_err());
+    assert!(s.inspect("Resource file:///unlisted", "{}").await.is_err());
+    assert!(s.inspect("Prompt draft", r#"{"title":1}"#).await.is_err());
+    assert!(
+        s.inspect("Resource file:///sample", "{}")
+            .await
+            .unwrap()
+            .contains("from server")
+    );
+    assert!(
+        s.inspect("Prompt draft", r#"{"title":"hello"}"#)
+            .await
+            .unwrap()
+            .contains("drafted")
+    );
+    s.close().await;
+}
+
+#[tokio::test]
 async fn stdio_lists_calls_and_refreshes_in_one_process() {
     let peer = peer();
     let s = start(&peer, "change").await.unwrap();

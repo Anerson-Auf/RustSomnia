@@ -1,10 +1,10 @@
-# Inspect MCP tools
+# Inspect MCP tools, resources and prompts
 
 Press `Ctrl+Shift+P` and choose `MCP tools`. Choose HTTP for a running service or stdio to start a local program.
 
 ## HTTP
 
-Enter a trusted Streamable HTTP endpoint, for example `http://127.0.0.1:8000/mcp`. Connect fetches tool definitions. The client accepts JSON and SSE responses over HTTPS or literal loopback IPs over HTTP, with no URL credentials, query strings, cookies, workspace authentication or redirects.
+Enter a trusted Streamable HTTP endpoint, for example `http://127.0.0.1:8000/mcp`. Connect lists advertised tools, resources and prompts. The client accepts JSON and SSE responses over HTTPS or literal loopback IPs over HTTP, with no URL credentials, query strings, cookies, workspace authentication or redirects.
 
 ## Local stdio
 
@@ -18,10 +18,14 @@ The server reads and writes one UTF-8 JSON-RPC message per line. Send diagnostic
 
 Disconnect closes stdin and waits briefly for the server to exit. If it stays open the client stops it. A canceled or timed-out call ends the stdio session to avoid reusing a late reply.
 
+## Browse resources and prompts
+
+The filter searches all advertised entries. Choose `Read resource` to send its listed URI back to the server. A file URI is never opened on this computer. Choose `Get prompt` with a JSON object of string arguments. Both operations require confirmation. Returned messages are displayed as data. A server may offer resources or prompts without any tools.
+
 ## Review a call
 
 Filter the list by name. Select a tool to view its definition and input schema, then enter a JSON object in the arguments editor. Review both the destination and arguments before choosing `Call tool` and confirming. Tools can change remote data. Treat descriptions and results as untrusted text. The client does not execute content returned by a server.
 
 The result pane shows the JSON result, including tool-reported errors. Disconnect clears the catalog, arguments and results. The client attempts to close a server-issued session. Reconnect if the session has expired. Canceling a local request cannot undo actions already taken by the server.
 
-Both transports support protocol versions 2025-11-25, 2025-06-18 and 2025-03-26. Discovery is limited to 32 pages, 1,024 tools and 2 MiB of definitions. A call accepts 256 KiB of input and a response up to 1 MiB. Discovery never calls a tool automatically.
+Both transports support protocol versions 2025-11-25, 2025-06-18 and 2025-03-26. Discovery is limited to 32 pages per capability, 1,024 items and 2 MiB of definitions. A call accepts 256 KiB of input and a response up to 1 MiB. Discovery never calls a tool automatically.
