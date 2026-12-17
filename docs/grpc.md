@@ -45,4 +45,18 @@ JSON reports include message counts, time to the first reply and the sample flag
 
 Each call accepts up to 128 messages each way, 1 MiB total input and 4 MiB total JSON output. The earlier of the call deadline and Runner timeout takes effect. Stopping a run cancels active calls. Pause holds new steps while in-flight streams continue. Use the interactive gRPC client to send individual messages manually.
 
-gRPC steps are temporary. Save the original call in the gRPC client to reopen it. Runner supports JSON pointers, schema, numeric ranges and elapsed time on these steps. Datasets, variable outputs, actions and scenario export require HTTP steps.
+gRPC steps are temporary. Save the original call in the gRPC client to reopen it. Runner supports JSON pointers, schema, numeric ranges and elapsed time on these steps. Runner data files, declarative captures, actions and scenario export require HTTP steps.
+
+## Postman scripts
+
+Install the [optional sandbox](javascript.md#postman-sandbox). In Runner set concurrency to 1, open Checks for the gRPC step and choose Before request JS, On message JS or After response JS. The prompts and origin restrictions also apply to any HTTP calls a script sends. Outgoing gRPC messages and metadata are read-only.
+
+```js
+pm.test("Serving", () => pm.expect(pm.message.data.status).to.equal(1))
+```
+
+This On message example checks each health reply as it arrives. A failing script cancels the stream. When waiting for each reply, the next request message stays queued until the script completes. Include script time in the call deadline.
+
+Use `pm.request.methodPath`, `pm.request.metadata` and `pm.request.messages` to inspect outgoing data. The On message hook receives `pm.message.data` and a Date in `pm.message.timestamp`. After a successful call, `pm.response` provides messages, metadata, trailers, response time and status code. A sampled stream has no final status code. Use `pm.response.messages.idx(0).data` for the first reply. The script input limit also applies to the combined messages.
+
+To run the health hook test, build `rustsomnia-run`, set `RUSTSOMNIA_TEST_RUNNER` to its absolute path and run `cargo test --locked -p insomnia-ui --lib runs_postman_scripts -- --ignored`.

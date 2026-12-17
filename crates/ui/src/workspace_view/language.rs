@@ -66,8 +66,8 @@ pub(super) fn tr(text: &str) -> &str {
         "gRPC steps are temporary. Save the call in the gRPC client." => {
             "Шаги gRPC временные. Сохраните вызов в клиенте gRPC."
         }
-        "gRPC supports JSON checks and time limits only" => {
-            "Для gRPC доступны только проверки JSON и времени"
+        "Use JSON checks, scripts or time limits with gRPC" => {
+            "Для gRPC доступны проверки JSON, скрипты и лимиты времени"
         }
         "gRPC call failed" => "Не удалось выполнить вызов gRPC",
         "gRPC call timed out" => "Истекло время вызова gRPC",
@@ -667,6 +667,18 @@ pub(super) fn tr(text: &str) -> &str {
             "Для сохранения исходного кода скриптов используйте экспорт сценария"
         }
         "Before request JS" => "JS до запроса",
+        "On message JS" => "JS при получении сообщения",
+        "On-message JavaScript failed" => "Ошибка JavaScript при получении сообщения",
+        "On-message scripts require gRPC" => "Скрипты для отдельных сообщений доступны в gRPC",
+        "Install the Postman sandbox to run gRPC scripts" => {
+            "Для скриптов gRPC установите Postman Sandbox"
+        }
+        "Skipped" => "Пропущено",
+        "Script write denied" => "Скрипту запрещён запрос с записью",
+        "Postman loop limit exceeded" => "Превышен лимит повторов Postman",
+        "Ambiguous next request" => "Следующему запросу соответствуют несколько шагов",
+        "Invalid next request" => "Некорректный переход к следующему запросу",
+        "Next request is outside the selection" => "Следующий запрос отсутствует в выбранных шагах",
         "After response JS" => "JS после ответа",
         "Import scripts into Runner" => "Импортировать скрипты в Runner",
         "JavaScript excluded by default" => "По умолчанию JavaScript отключён",
@@ -677,8 +689,8 @@ pub(super) fn tr(text: &str) -> &str {
             "Внешние или некорректные скрипты импортировать нельзя"
         }
         "Omissions before script import" => "Пропуски до импорта скриптов",
-        "JavaScript can read enabled variables and responses and change outgoing data. Run only trusted scripts." => {
-            "JavaScript может читать активные переменные и ответы, изменять отправляемые данные. Запускайте только доверенные скрипты."
+        "JavaScript can read enabled variables, metadata and responses and send additional requests to this server. Selecting a write also allows script writes. Run only trusted scripts." => {
+            "JavaScript может читать активные переменные, метаданные и ответы, отправлять дополнительные запросы на этот сервер. Если выбран запрос с записью, скриптам тоже разрешена запись. Запускайте только доверенные скрипты."
         }
         "Allow JavaScript for this run?" => "Разрешить JavaScript для этого запуска?",
         "JavaScript requires one fixed HTTP origin without Host overrides" => {

@@ -13,6 +13,8 @@ pub use worker::run_script_worker;
 pub(crate) struct Scripts {
     pub before: String,
     pub after: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub location: Option<Location>,
 }
@@ -52,10 +54,12 @@ impl Profile {
 }
 impl Scripts {
     pub(crate) fn empty(&self) -> bool {
-        self.before.trim().is_empty() && self.after.trim().is_empty()
+        self.before.trim().is_empty()
+            && self.after.trim().is_empty()
+            && self.message.trim().is_empty()
     }
     pub(crate) fn validate(&self) -> Result<(), &'static str> {
-        if self.before.len() + self.after.len() > 128 * 1024 {
+        if self.before.len() + self.after.len() + self.message.len() > 128 * 1024 {
             return Err("JavaScript exceeds 128 KiB per step");
         }
         if self.location.as_ref().is_some_and(|l| {
@@ -126,7 +130,14 @@ pub(super) fn enabled(items: &[Target], env: Option<&Environment>) -> Result<boo
         if origin(&item.request, env)? != first {
             return Err(DEST);
         }
-        size += item.step.javascript.before.len() + item.step.javascript.after.len();
+        let js = &item.step.javascript;
+        if item.rpc.is_none() && !js.message.is_empty() {
+            return Err("On-message scripts require gRPC");
+        }
+        if item.rpc.is_some() && !js.empty() && sandbox::installed()?.is_none() {
+            return Err("Install the Postman sandbox to run gRPC scripts");
+        }
+        size += js.before.len() + js.after.len() + js.message.len();
         if size > 2 * 1024 * 1024 {
             return Err("JavaScript exceeds 2 MiB per run");
         }
@@ -137,7 +148,13 @@ pub(super) async fn preflight(plan: &Plan) -> Result<(), &'static str> {
     let sources: Vec<_> = plan
         .targets
         .iter()
-        .flat_map(|i| [&i.step.javascript.before, &i.step.javascript.after])
+        .flat_map(|i| {
+            [
+                &i.step.javascript.before,
+                &i.step.javascript.after,
+                &i.step.javascript.message,
+            ]
+        })
         .filter(|s| !s.trim().is_empty())
         .collect();
     if !sources.is_empty() {
@@ -209,6 +226,7 @@ struct Delta {
 
 #[derive(Default)]
 pub(super) struct Run {
+    pub grpc: Option<serde_json::Value>,
     pub services: Option<SharedServices>,
     pub nested: bool,
     pub calls: Arc<std::sync::atomic::AtomicUsize>,
@@ -280,10 +298,19 @@ impl Run {
                 }
             }
         }
-        let input = json!({"source":source,"variables":variables,"response":response,
+        let grpc_reply = self.grpc.as_ref().is_some_and(|v| !v["response"].is_null());
+        let message = self.grpc.as_ref().is_some_and(|v| !v["message"].is_null());
+        let event = if message {
+            "message"
+        } else if reply.is_some() || grpc_reply {
+            "test"
+        } else {
+            "prerequest"
+        };
+        let input = json!({"grpc":self.grpc,"source":source,"variables":variables,"response":response,
             "state":self.state,"collection":plan.profile.collection,"overrides":plan.profile.overrides,
             "datasets":plan.profile.datasets,"nested":self.nested, "packages":plan.profile.packages, "origin":fixed, "host":server.host_str(),"cookies":cookies,
-            "info":{"requestName":req.name,"requestId":id,"path":path,"iteration":index/steps,"iterationCount":plan.order.len().div_ceil(steps),"eventName":if reply.is_some(){"test"}else{"prerequest"}},
+            "info":{"requestName":req.name,"requestId":id,"path":path,"iteration":index/steps,"iterationCount":plan.order.len().div_ceil(steps),"eventName":event},
             "request":{"method":method(&req.method),"url":req.url,"body":body,
                 "headers":req.headers.entries.iter().filter(|h|h.enabled).map(|h|json!({"key":h.name,"value":h.value})).collect::<Vec<_>>()}});
         let host = self.services.as_ref().map(|services| requests::Host {
@@ -304,8 +331,11 @@ impl Run {
         })?;
         if delta.edits.len() > 128
             || delta.changes.len() > 128
-            || reply.is_some()
-                && (!delta.edits.is_empty() || delta.body.is_some() || delta.url.is_some())
+            || (reply.is_some() || self.grpc.is_some())
+                && (delta.method.is_some()
+                    || !delta.edits.is_empty()
+                    || delta.body.is_some()
+                    || delta.url.is_some())
         {
             return Err("Invalid JavaScript output");
         }
@@ -331,7 +361,7 @@ impl Run {
                 return Err(DEST);
             }
         }
-        if delta.skip && reply.is_some() {
+        if delta.skip && event != "prerequest" {
             return Err("Cannot skip a completed request");
         }
         self.skip = delta.skip;
@@ -344,7 +374,7 @@ impl Run {
             }
         }
         self.state = delta.state;
-        if reply.is_some()
+        if (reply.is_some() || grpc_reply)
             && let Some(data) = delta.visualizer
         {
             // Keep templates inert. Never run HTML or script from a response in the desktop.

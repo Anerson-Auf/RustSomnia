@@ -67,6 +67,9 @@ impl Host<'_> {
                     }
                     let index = Next::Request(id).resolve(self.plan, self.index)?;
                     let item = &self.plan.targets[self.plan.order[index]];
+                    if item.rpc.is_some() {
+                        return Err(BLOCKED);
+                    }
                     let e = env.get_or_insert_with(|| Environment::new("Runner"));
                     for (name, value) in variables {
                         if name == "base_url"

@@ -25,7 +25,7 @@ pub(super) struct Editor {
     i: usize,
     fields: [Field; 7],
     advanced: Code,
-    scripts: [Code; 2],
+    scripts: [Code; 3],
     location: Option<javascript::Location>,
     page: usize,
 }
@@ -44,8 +44,12 @@ impl Editor {
             i,
             page: 0,
             location: s.javascript.location.clone(),
-            scripts: [&s.javascript.before, &s.javascript.after]
-                .map(|s| code(s.clone(), false, w, cx)),
+            scripts: [
+                &s.javascript.before,
+                &s.javascript.after,
+                &s.javascript.message,
+            ]
+            .map(|s| code(s.clone(), false, w, cx)),
             advanced: code(
                 if s.rules.empty() {
                     String::new()
@@ -71,7 +75,7 @@ impl Editor {
         } else {
             serde_json::from_str(&text).map_err(|_| "Invalid JSON rules")?
         };
-        let [before, after] = self
+        let [before, after, message] = self
             .scripts
             .each_ref()
             .map(|f| f.read(cx).value().to_string());
@@ -79,6 +83,7 @@ impl Editor {
             javascript: javascript::Scripts {
                 before,
                 after,
+                message,
                 location: self.location.clone(),
             },
             rules,
@@ -128,7 +133,13 @@ impl Editor {
             "JSON rules (schema, numbers, captures)",
             "Before request JS",
             "After response JS",
+            "On message JS",
         ];
+        let labels = &labels[..if r.entries[self.i].rpc.is_some() {
+            4
+        } else {
+            3
+        }];
         let editor = if self.page == 0 {
             &self.advanced
         } else {
