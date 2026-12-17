@@ -1,10 +1,12 @@
 //! Interactive MCP tool discovery and explicit calls over Streamable HTTP and stdio.
+mod scripting;
 mod stdio;
 use reqwest::{
     Client, Response,
     header::{ACCEPT, CONTENT_TYPE, HeaderValue},
     redirect::Policy,
 };
+pub use scripting::Connection;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::{
@@ -16,7 +18,7 @@ pub use stdio::Launch;
 use url::Url;
 
 const LIMIT: usize = 1024 * 1024;
-const VERSION: &str = "2025-11-25";
+pub const VERSION: &str = "2025-11-25";
 const SESSION: &str = "mcp-session-id";
 const PROTOCOL: &str = "mcp-protocol-version";
 const INVALID: &str = "Invalid MCP response";
@@ -40,6 +42,7 @@ enum Transport {
 }
 
 pub struct Session {
+    info: Arc<Value>,
     transport: Arc<Transport>,
     next: Arc<AtomicU64>,
     generation: u64,
@@ -249,7 +252,7 @@ impl Session {
     }
 
     pub async fn connect(address: &str, timeout: Duration) -> Result<Self> {
-        Self::connect_inner(endpoint(address)?, timeout, None).await
+        Connection::new(address)?.connect(timeout).await
     }
 
     pub async fn connect_oauth<F, Fut>(
@@ -262,15 +265,19 @@ impl Session {
         F: Fn() -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<String>> + Send + 'static,
     {
-        let url = endpoint(address)?;
-        if url.origin().ascii_serialization() != origin {
-            return Err("OAuth login belongs to another origin");
-        }
-        Self::connect_inner(url, timeout, Some(Arc::new(move || Box::pin(access())))).await
+        Connection::new(address)?
+            .connect_oauth(timeout, origin, access)
+            .await
     }
 
-    async fn connect_inner(url: Url, timeout: Duration, access: Option<Access>) -> Result<Self> {
+    async fn connect_inner(
+        connection: Connection,
+        timeout: Duration,
+        access: Option<Access>,
+    ) -> Result<Self> {
+        let Connection { url, headers } = connection;
         let http = Client::builder()
+            .default_headers(headers)
             .no_proxy()
             .redirect(Policy::none())
             .referer(false)
@@ -335,6 +342,7 @@ impl Session {
             }
         }
         Self {
+            info: Arc::new(info),
             transport: Arc::new(transport),
             advertised,
             next: Arc::new(AtomicU64::new(2)),
@@ -348,6 +356,7 @@ impl Session {
 
     pub async fn refresh(&self) -> Result<Self> {
         Self {
+            info: self.info.clone(),
             transport: self.transport.clone(),
             advertised: self.advertised,
             next: self.next.clone(),

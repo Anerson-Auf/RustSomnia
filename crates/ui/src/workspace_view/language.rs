@@ -420,6 +420,24 @@ pub(super) fn tr(text: &str) -> &str {
         "JSON arguments" => "Аргументы JSON",
         "Call tool" => "Вызвать инструмент",
         "Tool result" => "Результат вызова",
+        "Scripts" => "Скрипты",
+        "Disconnected" => "Соединение закрыто",
+        "Before connect" => "До подключения",
+        "After connect" => "После подключения",
+        "After response" => "После ответа",
+        "After disconnect" => "После отключения",
+        "Enable scripts" => "Включить скрипты",
+        "Use trusted scripts only. Scripts can read session data and send HTTP requests to this server. Closing this dialog clears the scripts." => {
+            "Используйте доверенные скрипты. Они могут читать данные сеанса и отправлять HTTP-запросы этому серверу. При закрытии окна скрипты удаляются."
+        }
+        "Install the Postman sandbox to run MCP scripts" => {
+            "Для скриптов MCP установите Postman Sandbox"
+        }
+        "MCP script failed" => "Ошибка скрипта MCP",
+        "MCP connection skipped" => "Скрипт отменил подключение MCP",
+        "Invalid MCP script connection" => "Скрипт задал недопустимые параметры MCP",
+        "MCP script state exceeds its limit" => "Превышен лимит данных скрипта MCP",
+        "Invalid MCP arguments" => "Недопустимые аргументы MCP",
         "Waiting for MCP…" => "Ожидание ответа MCP…",
         "MCP timeout" => "Время ожидания MCP истекло",
         "MCP connection failed" => "Ошибка подключения к MCP",
