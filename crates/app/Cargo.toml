@@ -7,9 +7,10 @@ license.workspace = true
 rust-version.workspace = true
 
 [features]
-kafka = ["dep:aws-credential-types", "dep:aws-sigv4", "dep:chrono", "dep:rskafka", "dep:rustls-native-certs"]
+kafka = ["dep:aws-credential-types", "dep:aws-sigv4", "dep:chrono", "dep:rskafka", "dep:rustls-native-certs", "dep:url", "reqwest/form"]
 
 [dependencies]
+url = { version = "2", optional = true }
 aws-credential-types = { version = "1", optional = true }
 aws-sigv4 = { version = "1", optional = true }
 chrono = { version = "0.4", optional = true }
