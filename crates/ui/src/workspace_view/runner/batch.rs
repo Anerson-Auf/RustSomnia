@@ -1,7 +1,7 @@
 //! Run a trusted Postman collection with the desktop HTTP scheduler, without a window.
 pub use super::javascript::datasets::Dataset;
 pub use super::javascript::events::KafkaScripts;
-pub use super::javascript::sandbox::{MAX_ARCHIVE, POSTMAN_BUNDLES};
+pub use super::javascript::sandbox::{MAX_ARCHIVE, POSTMAN_BUNDLES, verify_postman};
 use super::*;
 use insomnia_application::{
     request_preparation::RequestPreparation, request_validation::RequestValidator,
@@ -47,23 +47,30 @@ fn targets(groups: Vec<Collection>, out: &mut Vec<Target>) {
     }
 }
 
+impl Options {
+    pub fn validate_settings(&self) -> Result<Url, &'static str> {
+        if !(1..=32).contains(&self.concurrency) || !(1..=3600).contains(&self.timeout_seconds) {
+            return Err("Check file size, timeout and concurrency");
+        }
+        let origin = Url::parse(&self.origin).map_err(|_| "Invalid origin")?;
+        if !matches!(origin.scheme(), "http" | "https")
+            || !origin.username().is_empty()
+            || origin.password().is_some()
+            || origin.path() != "/"
+            || origin.query().is_some()
+            || origin.fragment().is_some()
+        {
+            return Err("Use a server origin without credentials or path");
+        }
+        Ok(origin)
+    }
+}
+
 fn prepare(bytes: &[u8], mut options: Options) -> Result<(Plan, Vec<String>), &'static str> {
-    if bytes.len() > 16 * 1024 * 1024
-        || !(1..=32).contains(&options.concurrency)
-        || !(1..=3600).contains(&options.timeout_seconds)
-    {
+    if bytes.len() > 16 * 1024 * 1024 {
         return Err("Check file size, timeout and concurrency");
     }
-    let origin = Url::parse(&options.origin).map_err(|_| "Invalid origin")?;
-    if !matches!(origin.scheme(), "http" | "https")
-        || !origin.username().is_empty()
-        || origin.password().is_some()
-        || origin.path() != "/"
-        || origin.query().is_some()
-        || origin.fragment().is_some()
-    {
-        return Err("Use a server origin without credentials or path");
-    }
+    let origin = options.validate_settings()?;
     let (mut ws, scripts, mut imported) =
         migration::batch_collection(bytes, options.skip_postman_scripts, options.allow_scripts)?;
     let mut env = ws

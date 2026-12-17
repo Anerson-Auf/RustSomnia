@@ -31,13 +31,27 @@ impl View {
         }
         Ok(Self {
             alias: alias.into(),
-            dataset: dataset.into(),
+            dataset: dataset.to_ascii_lowercase(),
             name: name.into(),
         })
     }
 
-    pub async fn load(&self, program: &Path) -> Result<Dataset> {
-        if !program.is_absolute() || !program.is_file() {
+    pub fn validate(
+        views: &[Self],
+        program: &Path,
+        datasets: &std::collections::HashMap<String, Dataset>,
+    ) -> Result<()> {
+        for (i, view) in views.iter().enumerate() {
+            if datasets.contains_key(&view.alias)
+                || views[..i].iter().any(|prev| {
+                    prev.alias == view.alias
+                        && (prev.dataset != view.dataset || prev.name == view.name)
+                })
+            {
+                return Err("Use distinct view names from one dataset per alias");
+            }
+        }
+        if !program.is_absolute() {
             return Err(FAIL);
         }
         #[cfg(windows)]
@@ -48,6 +62,13 @@ impl View {
         {
             return Err(FAIL);
         }
+        if !program.is_file() {
+            return Err(FAIL);
+        }
+        Ok(())
+    }
+
+    pub async fn load(&self, program: &Path, dataset: &mut Dataset) -> Result<()> {
         let mut cmd = Command::new(program);
         #[cfg(windows)]
         cmd.creation_flags(0x08000000);
@@ -104,8 +125,22 @@ impl View {
         })
         .await
         .map_err(|_| "Postman view timed out")??;
-        Dataset::from_view(&self.name, &bytes)
+        dataset.add_view(&self.name, &bytes)
     }
+}
+
+#[test]
+fn rejects_alias_collisions_before_launching_the_cli() {
+    let path = std::env::current_exe().unwrap();
+    let mut existing = std::collections::HashMap::new();
+    let order = || View::parse("shop=00000000-0000-4000-abcd-000000000001/orders").unwrap();
+    let product = || View::parse("shop=00000000-0000-4000-abcd-000000000001/products").unwrap();
+    let other = View::parse("shop=00000000-0000-4000-abcd-000000000002/items").unwrap();
+    assert!(View::validate(&[order(), product()], &path, &existing).is_ok());
+    assert!(View::validate(&[order(), order()], &path, &existing).is_err());
+    assert!(View::validate(&[order(), other], &path, &existing).is_err());
+    existing.insert("shop".to_owned(), Dataset::default());
+    assert!(View::validate(&[order()], &path, &existing).is_err());
 }
 
 #[test]
