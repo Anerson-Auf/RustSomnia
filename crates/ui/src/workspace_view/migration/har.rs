@@ -97,6 +97,7 @@ pub(super) fn parse(entries: &Value) -> Result<Preview, String> {
         workspace,
         requests,
         skipped: entries.len() - requests,
+        scripts: vec![],
     })
 }
 

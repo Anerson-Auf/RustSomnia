@@ -111,6 +111,8 @@ fn postman_scripts_require_consent_and_remain_visible_in_junit() {
     let xml = std::fs::read_to_string(dir.path().join("result.xml")).unwrap();
     assert!(xml.contains("tests=\"3\" failures=\"0\" skipped=\"2\""));
     assert_eq!(xml.matches("<skipped ").count(), 2);
+    assert!(xml.contains("request test /item/0/item/0/event/0"));
+    assert!(xml.contains("request prerequest /item/0/item/0/event/1"));
     assert!(!xml.contains("private"));
     assert!(String::from_utf8_lossy(&out.stderr).contains("Skipped 2"));
 }

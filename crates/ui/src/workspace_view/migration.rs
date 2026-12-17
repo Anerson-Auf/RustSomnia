@@ -16,27 +16,27 @@ struct Preview {
     workspace: Workspace,
     requests: usize,
     skipped: usize,
+    scripts: Vec<String>,
 }
 pub(super) fn batch_collection(
     bytes: &[u8],
     skip_scripts: bool,
-) -> Result<(Workspace, usize), &'static str> {
+) -> Result<(Workspace, Vec<String>), &'static str> {
     let data: Value = serde_json::from_slice(bytes).map_err(|_| "Invalid collection JSON")?;
     if !data["info"].is_object() {
         return Err("Expected Postman v2 JSON");
     }
-    let (preview, scripts) =
-        postman::parse_with_scripts(&data).map_err(|_| "Cannot read collection")?;
+    let preview = postman::parse(&data).map_err(|e| match e.as_str() {
+        postman::SCRIPT_LIMIT_ERROR => postman::SCRIPT_LIMIT_ERROR,
+        _ => "Cannot read collection",
+    })?;
     if preview.skipped != 0 {
         return Err("Unsupported request in collection");
     }
-    if scripts > 10_000 {
-        return Err("Too many Postman scripts");
-    }
-    if scripts != 0 && !skip_scripts {
+    if !preview.scripts.is_empty() && !skip_scripts {
         return Err("Unsupported Postman scripts. Review them before using --skip-postman-scripts");
     }
-    Ok((preview.workspace, scripts))
+    Ok((preview.workspace, preview.scripts))
 }
 fn string(v: &Value, key: &str) -> String {
     v[key]
@@ -242,6 +242,7 @@ fn parse_linked(
         workspace,
         requests,
         skipped,
+        scripts: vec![],
     })
 }
 impl InsomniaAppView {
