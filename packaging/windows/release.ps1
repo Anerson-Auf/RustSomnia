@@ -78,7 +78,7 @@ function Build-RustsomniaRelease {
         }
     } finally { $process.Dispose() }
     & "$PSScriptRoot\package.ps1" -CheckOnly -Binary "$output\$target\release\insomnia-app.exe"
-    Write-Output 'Commit the release changes including Cargo.toml and Cargo.lock, push main, then run release.ps1 -Publish.'
+    Write-Output 'If there are release changes, commit them including Cargo.toml and Cargo.lock and push main. Then run release.ps1 -Publish.'
 }
 
 function Assert-ReleaseTarget([string]$Commit, [version]$ReleaseVersion) {
@@ -92,11 +92,14 @@ function Assert-ReleaseTarget([string]$Commit, [version]$ReleaseVersion) {
     if ("$Commit$([char]9)refs/heads/main" -notin $refs -or (Invoke-ReleaseGit rev-parse HEAD) -ne $Commit) {
         throw 'HEAD must match the pushed origin/main commit.'
     }
+    $tagRef = "$Commit$([char]9)refs/tags/v$ReleaseVersion"
     foreach ($ref in $refs) {
+        if ($ref -ceq $tagRef) { continue }
         if ($ref -match 'refs/tags/v(\d+\.\d+\.\d+)$' -and [version]$Matches[1] -ge $ReleaseVersion) {
             throw "Remote tag v$($Matches[1]) already exists. Choose a newer version."
         }
     }
+    return $tagRef -cin $refs
 }
 
 if (!$Publish -and (!$Build -or $Next -or $Version)) {
@@ -135,13 +138,18 @@ if (!$PSCmdlet.ShouldProcess("$repo $tag", 'Package, sign and publish as Latest'
 $check = @{ CheckOnly = $true }
 if ($PSBoundParameters.ContainsKey('Binary')) { $check.Binary = $Binary }
 & "$PSScriptRoot\package.ps1" @check
-Assert-ReleaseTarget $commit $current
+$tagExists = Assert-ReleaseTarget $commit $current
 if (!(Get-Command gh -ErrorAction SilentlyContinue)) { throw 'Install GitHub CLI first.' }
 $permission = & gh repo view $repo --json viewerPermission --jq '.viewerPermission'
 if ($LASTEXITCODE -ne 0 -or $permission -notin @('WRITE','MAINTAIN','ADMIN')) {
     throw "Check gh auth status and write access to $repo."
 }
 
+if ($tagExists) {
+    $releases = @(& gh release list --repo $repo --limit 100 --json tagName --jq '.[].tagName')
+    if ($LASTEXITCODE -ne 0) { throw 'Could not verify existing releases.' }
+    if ($tag -cin $releases) { throw "Release $tag already exists. Inspect it before publishing another version." }
+}
 $options = @{}
 foreach ($key in 'Binary','KeyPath','Compiler') {
     if ($PSBoundParameters.ContainsKey($key)) { $options[$key] = $PSBoundParameters[$key] }
@@ -152,8 +160,11 @@ foreach ($file in $files) {
 }
 
 # Pin the release to the checked commit even if main advances during upload.
-Assert-ReleaseTarget $commit $current
-& gh release create $tag @files --repo $repo --target $commit --title "Rustsomnia $tag" --generate-notes --latest
+if ((Assert-ReleaseTarget $commit $current) -ne $tagExists) {
+    throw 'The remote tag changed during packaging. Verify it and retry.'
+}
+[string[]]$targetArgs = if ($tagExists) { '--verify-tag' } else { '--target', $commit }
+& gh release create $tag @files --repo $repo @targetArgs --title "Rustsomnia $tag" --generate-notes --latest
 if ($LASTEXITCODE -ne 0) { throw "Release failed. Inspect GitHub Releases for an incomplete draft of $tag." }
 $json = & gh release view --repo $repo --json tagName,isDraft,isPrerelease,assets,url
 if ($LASTEXITCODE -ne 0) { throw "Published $tag but could not verify Latest." }
