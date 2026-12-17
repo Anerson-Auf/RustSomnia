@@ -16,6 +16,8 @@ Open `Assets` on the latest release, download `Rustsomnia-<version>-windows-x64-
 
 Press `Ctrl+N` for a new request or `Ctrl+Shift+V` to import a cURL command from the clipboard. Review the URL and headers, then press `Ctrl+Enter` to send. Save with `Ctrl+S` and reopen by name with `Ctrl+P`.
 
+For OAuth 2.0, open the request tools and enter your provider’s settings. Complete sign-in in the browser. If you close the browser tab early, choose `Cancel sign-in` in the status bar to stop waiting and try again. A refusal from the provider ends the attempt immediately.
+
 To try the same request against two servers, press `Ctrl+E` and define `base_url` in each environment. Use `{{base_url}}/v1/orders` in the URL field and switch environments in the top right.
 
 ![A POST request with a JSON order on the left and the local server’s HTTP 201 response on the right](docs/order.jpg)

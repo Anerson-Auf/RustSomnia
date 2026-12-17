@@ -837,10 +837,16 @@ impl Render for InsomniaAppView {
                 })
                 .child(center),
         );
-        let (msg, error) = self
-            .message
-            .clone()
-            .unwrap_or_else(|| (if self.writing { "Saving…" } else { "Ready" }.into(), false));
+        let (msg, error) = self.message.clone().unwrap_or_else(|| {
+            let state = if self.writing {
+                "Saving…"
+            } else if self.login_pending.is_some() {
+                "Waiting for sign-in in your browser…"
+            } else {
+                "Ready"
+            };
+            (state.into(), false)
+        });
         root = root.child(
             row()
                 .px_2()
@@ -856,6 +862,13 @@ impl Render for InsomniaAppView {
                         .text_color(if error { t.danger } else { t.text_secondary })
                         .child(tr(&msg).to_owned()),
                 )
+                .when(self.login_pending.is_some(), |s| {
+                    s.child(
+                        btn("cancel-login", tr("Cancel sign-in"), "Cancel sign-in")
+                            .secondary()
+                            .on_click(cx.listener(|v, _, _, cx| v.cancel_login(cx))),
+                    )
+                })
                 .when(self.zen, |s| s.child(command(Action::Zen, "Exit Zen", cx)))
                 .when(self.full_response, |s| {
                     s.child(
