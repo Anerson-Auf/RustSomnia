@@ -6,6 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+ammonia = "4.2"
 gpui = { package = "gpui-pre", version = "=0.3.12" }
 insomnia-advanced-auth = { path = "../advanced-auth" }
 insomnia-application = { workspace = true }

@@ -81,7 +81,9 @@ fn worker(input: String) -> Option<String> {
         .spawn(move || {
             super::datasets::limit_worker()?;
             let code = super::sandbox::load(std::path::Path::new(&path)).ok()?;
-            evaluate(&input, Some(code))
+            let output = evaluate(&input, Some(code))?;
+            super::visualizer::render(output, std::path::Path::new(&path))
+                .filter(|s| s.len() <= OUTPUT)
         })
         .ok()?
         .join()

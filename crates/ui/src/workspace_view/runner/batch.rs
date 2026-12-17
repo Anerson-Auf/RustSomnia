@@ -1,7 +1,7 @@
 //! Run a trusted Postman collection with the desktop HTTP scheduler, without a window.
 pub use super::javascript::datasets::Dataset;
 pub use super::javascript::events::KafkaScripts;
-pub use super::javascript::sandbox::{MAX_ARCHIVE, POSTMAN_ARCHIVE, install_postman};
+pub use super::javascript::sandbox::{MAX_ARCHIVE, POSTMAN_BUNDLES};
 use super::*;
 use insomnia_application::{
     request_preparation::RequestPreparation, request_validation::RequestValidator,
@@ -34,6 +34,7 @@ pub struct Report {
     pub failures: usize,
     pub skipped: usize,
     pub junit: String,
+    pub visualizations: Vec<(usize, String)>,
 }
 
 fn targets(groups: Vec<Collection>, out: &mut Vec<Target>) {
@@ -385,6 +386,7 @@ fn report(
         failures,
         skipped: skipped - scripts,
         junit,
+        visualizations: Vec::new(),
     }
 }
 
@@ -404,18 +406,25 @@ pub async fn run(
     let receive = async move {
         let mut rows = Vec::with_capacity(total);
         let mut extra = 0;
+        let mut views = Vec::new();
         while let Some(out) = rx.recv().await {
             extra = out.extra;
+            if let Some(html) = out.html {
+                views.push((out.record.number, html));
+            }
             rows.push(out.record);
         }
-        (rows, total + extra)
+        (rows, total + extra, views)
     };
-    let (result, (rows, total)) = tokio::join!(send, receive);
+    let (result, (rows, total, mut views)) = tokio::join!(send, receive);
     result?;
     if !complete(&rows, total, stop_on_error) {
         return Err("Incomplete run");
     }
-    Ok(report(rows, total, &targets, scripts))
+    let mut result = report(rows, total, &targets, scripts);
+    views.sort_by_key(|(i, _)| *i);
+    result.visualizations = views;
+    Ok(result)
 }
 
 fn complete(rows: &[engine::Record], total: usize, stop_on_error: bool) -> bool {

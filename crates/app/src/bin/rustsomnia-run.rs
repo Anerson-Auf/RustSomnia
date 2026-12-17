@@ -14,7 +14,7 @@ mod kafka;
 mod cloud;
 #[path = "rustsomnia-run/views.rs"]
 mod views;
-const USAGE: &str = "rustsomnia-run --postman-cloud MANIFEST.json --origin URL [OPTIONS]\nrustsomnia-run --install-postman-sandbox\nrustsomnia-run COLLECTION.json --origin URL [--env-file FILE] [--postman-globals FILE] [--vault-env NAME=VARIABLE] [--postman-packages FILE] [--postman-datasets FILE] [--postman-cli PATH --postman-view ALIAS=DATASET_ID/VIEW] [--checks FILE | --scenario FILE] [--junit FILE] [--status 2xx] [--content-type MIME] [--timeout SECONDS] [--concurrency N] [--allow-writes] [--allow-actions] [--allow-scripts | --skip-postman-scripts]";
+const USAGE: &str = "rustsomnia-run --postman-cloud MANIFEST.json --origin URL [OPTIONS]\nrustsomnia-run --install-postman-sandbox\nrustsomnia-run COLLECTION.json --origin URL [--env-file FILE] [--postman-globals FILE] [--vault-env NAME=VARIABLE] [--postman-packages FILE] [--postman-datasets FILE] [--postman-cli PATH --postman-view ALIAS=DATASET_ID/VIEW] [--checks FILE | --scenario FILE] [--junit FILE] [--visualizer FILE] [--status 2xx] [--content-type MIME] [--timeout SECONDS] [--concurrency N] [--allow-writes] [--allow-actions] [--allow-scripts | --skip-postman-scripts]";
 
 fn read(path: &str, max: u64) -> Result<Vec<u8>, &'static str> {
     let mut bytes = Vec::new();
@@ -26,28 +26,39 @@ fn read(path: &str, max: u64) -> Result<Vec<u8>, &'static str> {
     }
     Ok(bytes)
 }
+fn write_html(file: &mut impl Write, previews: &[(usize, String)]) -> std::io::Result<()> {
+    writeln!(
+        file,
+        r#"<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'"><title>RustSomnia</title>
+<style>body{{font:16px/1.5 system-ui,sans-serif;max-width:68rem;margin:2rem auto;padding:0 1rem;overflow-wrap:anywhere;color-scheme:light dark}}table{{border-collapse:collapse}}td,th{{border:1px solid #8888;padding:.35rem .7rem;text-align:left}}pre{{white-space:pre-wrap}}section{{margin-bottom:3rem}}</style>"#
+    )?;
+    for (number, html) in previews {
+        writeln!(file, "<section><h2>Request {number}</h2>{html}</section>")?;
+    }
+    Ok(())
+}
+
 async fn install() -> Result<bool, &'static str> {
     let error = "Cannot download the Postman sandbox from npm";
-    let mut response = reqwest::Client::builder()
+    let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(30))
         .build()
-        .map_err(|_| error)?
-        .get(batch::POSTMAN_ARCHIVE)
-        .send()
-        .await
         .map_err(|_| error)?;
-    if !response.status().is_success() {
-        return Err(error);
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| error)? {
-        if chunk.len() > batch::MAX_ARCHIVE - bytes.len() {
+    for bundle in batch::POSTMAN_BUNDLES {
+        let mut response = client.get(bundle.url).send().await.map_err(|_| error)?;
+        if !response.status().is_success() {
             return Err(error);
         }
-        bytes.extend_from_slice(&chunk);
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| error)? {
+            if chunk.len() > batch::MAX_ARCHIVE - bytes.len() {
+                return Err(error);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        bundle.install(&bytes)?;
     }
-    batch::install_postman(&bytes)?;
     println!("Postman sandbox installed for this user");
     Ok(true)
 }
@@ -96,6 +107,7 @@ async fn run() -> Result<bool, &'static str> {
         None
     };
     let mut junit = None;
+    let mut visualizer = None;
     let mut seen = std::collections::HashSet::new();
     let mut cli = None;
     let mut views = Vec::new();
@@ -154,6 +166,7 @@ async fn run() -> Result<bool, &'static str> {
                     .map_err(|_| "Expected package names mapped to JavaScript source strings")?;
             }
             "--junit" => junit = Some(value),
+            "--visualizer" => visualizer = Some(value),
             "--scenario" => options.scenario = Some(read(&value, 5 * 1024 * 1024)?),
             "--checks" => options.rules = Some(read(&value, 1024 * 1024)?),
             "--status" => options.status = value,
@@ -209,6 +222,11 @@ async fn run() -> Result<bool, &'static str> {
     } else {
         read(&path, 16 * 1024 * 1024)?
     };
+    if let Some(path) = &visualizer
+        && (Some(path) == junit.as_ref() || std::path::Path::new(path).try_exists().unwrap_or(true))
+    {
+        return Err("Choose an unused path for the HTML preview");
+    }
     if let Some(path) = &junit
         && std::path::Path::new(path).try_exists().unwrap_or(true)
     {
@@ -223,6 +241,15 @@ async fn run() -> Result<bool, &'static str> {
         file.write_all(result.junit.as_bytes())
             .and_then(|_| file.sync_all())
             .map_err(|_| "Cannot write JUnit report")?;
+    }
+    if let Some(path) = visualizer {
+        if result.visualizations.is_empty() {
+            return Err("No HTML previews. Check pm.visualizer.set and --install-postman-sandbox");
+        }
+        let mut file = std::fs::File::create_new(path).map_err(|_| "Cannot create HTML preview")?;
+        write_html(&mut file, &result.visualizations)
+            .and_then(|_| file.sync_all())
+            .map_err(|_| "Cannot write HTML preview")?;
     }
     println!(
         "{} requests, {} failed, {} skipped",

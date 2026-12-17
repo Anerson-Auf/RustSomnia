@@ -6,6 +6,7 @@ pub(super) mod datasets;
 pub(in crate::workspace_view) mod events;
 mod requests;
 pub(super) mod sandbox;
+mod visualizer;
 mod worker;
 pub use worker::run_script_worker;
 
@@ -249,6 +250,7 @@ pub(super) struct Run {
     pub changes: HashMap<String, Option<String>>,
     pub state: Option<serde_json::Value>,
     pub visualizer: Option<String>,
+    pub html: Option<String>,
 }
 fn request_auth(auth: &Auth) -> serde_json::Value {
     match auth {
@@ -459,8 +461,12 @@ impl Run {
         if (reply.is_some() || grpc_reply)
             && let Some(data) = delta.visualizer
         {
-            // Keep templates inert. Never run HTML or script from a response in the desktop.
-            self.visualizer = serde_json::to_string_pretty(&data).ok();
+            if let Some(html) = data.get("html").and_then(|v| v.as_str()) {
+                // Even a compromised worker can only send a bounded, inert document.
+                self.html = Some(visualizer::sanitize(html).ok_or("Invalid visualizer output")?);
+            } else {
+                self.visualizer = serde_json::to_string_pretty(&data).ok();
+            }
         }
         for (name, value) in delta.edits {
             if name.is_empty()

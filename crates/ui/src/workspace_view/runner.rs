@@ -56,6 +56,7 @@ struct Report {
     stopped: bool,
     selected: Option<usize>,
     detail: Option<Code>,
+    show_html: bool,
 }
 
 pub(super) struct Runner {
@@ -738,6 +739,7 @@ impl InsomniaAppView {
             stopped: false,
             selected: None,
             detail: None,
+            show_html: false,
         });
         r.message = None;
         cx.notify();

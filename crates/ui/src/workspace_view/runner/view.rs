@@ -589,14 +589,54 @@ impl Report {
         .size_full();
         body = body.child(column().flex_1().overflow_hidden().child(list));
         if let Some(editor) = &self.detail {
-            body = body.child(
-                column().flex_1().overflow_hidden().child(
+            let mut pane = column().flex_1().overflow_hidden();
+            let html = self
+                .selected
+                .and_then(|i| self.rows.get(i))
+                .and_then(|out| out.html.as_ref());
+            if html.is_some() {
+                let label = if self.show_html {
+                    tr("View response")
+                } else {
+                    "HTML"
+                };
+                pane = pane.child(
+                    row().flex_shrink_0().child(
+                        btn("runner-view-html", label, label)
+                            .secondary()
+                            .on_click(cx.listener(|v, _, _, cx| {
+                                if let Some(report) =
+                                    v.runner.as_mut().and_then(|r| r.report.as_mut())
+                                {
+                                    report.show_html = !report.show_html;
+                                    cx.notify();
+                                }
+                            })),
+                    ),
+                );
+            }
+            if self.show_html
+                && let Some(html) = html
+            {
+                pane = pane.child(
+                    div()
+                        .id("runner-visualizer")
+                        .flex_1()
+                        .overflow_y_scroll()
+                        .child(
+                            gpui_component::text::TextView::html("runner-html", html.clone())
+                                .selectable(true),
+                        ),
+                );
+            } else {
+                pane = pane.child(
                     Editor::new(editor)
                         .readonly(true)
                         .h(relative(1.))
                         .aria_label(tr("View response")),
-                ),
-            );
+                );
+            }
+            body = body.child(pane);
         }
         let mut actions = row().flex_wrap().flex_shrink_0();
         if let Some(job) = job {

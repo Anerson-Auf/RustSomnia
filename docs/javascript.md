@@ -41,7 +41,7 @@ rustsomnia-run --install-postman-sandbox
 rustsomnia-run collection.json --origin http://127.0.0.1:8080 --allow-scripts
 ```
 
-The installer fetches the 6.9.0 npm archive without running package scripts. For an offline installation, point `RUSTSOMNIA_POSTMAN_SANDBOX` to an absolute path to the same unmodified [npm archive](https://registry.npmjs.org/postman-sandbox/-/postman-sandbox-6.9.0.tgz). Runner verifies SHA-256 before reading the browser bundle. An invalid archive stops the run before the first send. No Node installation or Postman sign-in is required.
+The installer downloads Postman Sandbox 6.9.0, Handlebars 4.7.10 and LinkeDOM 0.18.15 from npm without running package scripts. For an offline installation, point `RUSTSOMNIA_POSTMAN_SANDBOX` to an absolute path to the same unmodified [npm archive](https://registry.npmjs.org/postman-sandbox/-/postman-sandbox-6.9.0.tgz). Runner verifies SHA-256 before reading the browser bundle. An invalid archive stops the run before the first send. No Node installation or Postman sign-in is required.
 
 The SDK supplies request and response objects, Chai assertions, JSON Schema checks, callback tests, timers, legacy scripts and bundled modules such as `require("lodash")`. Use `pm.request.url.addQueryParams("page=2")` to change the query on the approved origin. `pm.info` includes the iteration count. Imported IDs and collection paths are available through `pm.info.requestId` and `pm.execution.location`.
 
@@ -53,7 +53,26 @@ The SDK includes structured query parameters in `pm.request.url.query`. Use `ups
 
 Local, data, environment, collection and global variables have separate scopes. Runner keeps changes, the script cookie jar and `pm.vault` in memory for the iteration. When the SDK runs scripts, requests in the same iteration share a temporary HTTP client. This includes auxiliary and referenced requests. Use `pm.cookies` to read the matching cookies at the start of a hook. Use `pm.cookies.jar()` to set, get, remove or clear cookies for the approved host. Changes apply to the next HTTP send. Saved workspace cookies stay separate. Each iteration starts with an empty jar.
 
-The vault starts empty unless you supply [explicit environment bindings](postman-cloud.md). It has no direct connection to Postman Local Vault or the OS credential store. The desktop preview shows visualizer templates and data as plain text. It never executes embedded HTML.
+The vault starts empty unless you supply [explicit environment bindings](postman-cloud.md). It has no direct connection to Postman Local Vault or the OS credential store.
+
+## HTML previews
+
+In a post-response script, build a view from the response.
+
+```js
+pm.visualizer.set(
+  '<table>{{#each items}}<tr><td>{{name}}</td><td>{{price}}</td></tr>{{/each}}</table>',
+  pm.response.json()
+)
+```
+
+Open the row in Runner to see the table. Use View response to switch back to the original body. Diff compares the original responses. In the CLI, add `--visualizer orders.html` to save previews in request order. Choose a new file and keep it private. Rendered data may contain sensitive response values. JUnit excludes the previews.
+
+Runner compiles Handlebars and runs inline JavaScript from the template in a separate worker context. Use `pm.getData((err, data) => { ... })` and DOM methods to populate the view. Data fields cannot introduce executable scripts. `pm.visualizer.clear()` removes the preview. The final snapshot supports text formatting, lists and tables. It strips attributes, styles, external resources and executable content. There is no browser, canvas, remote library loading or continued interaction after rendering. Each preview is limited to 128 KiB and shares the 8 MiB Runner preview budget with responses.
+
+For an offline install place [handlebars-4.7.10.tgz](https://registry.npmjs.org/handlebars/-/handlebars-4.7.10.tgz) and [linkedom-0.18.15.tgz](https://registry.npmjs.org/linkedom/-/linkedom-0.18.15.tgz) next to the sandbox archive. Runner verifies both before use. With only the older sandbox installed Runner shows the template and data as text.
+
+## Packages and datasets
 
 To use `pm.require("npm:my-helper")`, pass `--postman-packages packages.json` with reviewed CommonJS source. Runner only loads modules you supply and the SDK's built-ins. The package file limit is 1 MiB.
 
