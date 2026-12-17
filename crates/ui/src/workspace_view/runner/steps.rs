@@ -173,6 +173,7 @@ impl Runner {
         }
         self.settings = p.settings.each_ref().map(|s| field(s, "", false, w, cx));
         self.stop_on_error = p.stop;
+        self.dataset = dataset::Picker::default();
         self.cursor = 0;
         self.scroll.scroll_to_item(0, gpui::ScrollStrategy::Nearest);
         focus(&self.settings[0], w, cx);
@@ -190,7 +191,83 @@ fn positions(entries: &[Entry], p: &Scenario) -> Result<HashMap<Uuid, usize>, &'
     Ok(positions)
 }
 
+fn scenario_name(s: &str) -> Result<&str, &'static str> {
+    let s = s.trim();
+    if s.chars().count() > 80 || s.chars().any(char::is_control) {
+        return Err("Use a scenario name of up to 80 characters");
+    }
+    Ok(s)
+}
+impl Desktop {
+    fn save_scenario(&mut self, folder: Uuid, name: &str, preset: Scenario) {
+        if name.is_empty() {
+            self.scenarios.insert(folder, preset);
+        } else {
+            self.named_scenarios
+                .entry(folder)
+                .or_default()
+                .insert(name.to_owned(), preset);
+        }
+    }
+    fn scenario(&self, folder: Uuid, name: &str) -> Option<&Scenario> {
+        if name.is_empty() {
+            self.scenarios.get(&folder)
+        } else {
+            self.named_scenarios.get(&folder)?.get(name)
+        }
+    }
+    fn next_name(&self, folder: Uuid, current: &str) -> Option<String> {
+        let names = self.named_scenarios.get(&folder)?;
+        names
+            .range((
+                std::ops::Bound::Excluded(current.to_owned()),
+                std::ops::Bound::Unbounded,
+            ))
+            .next()
+            .or_else(|| names.first_key_value())
+            .map(|(name, _)| name.clone())
+    }
+}
+#[test]
+fn named_scenarios_are_scoped_and_survive_session_round_trip() {
+    let mut d = Desktop::default();
+    let a = Uuid::new_v4();
+    let b = Uuid::new_v4();
+    let first = Uuid::new_v4();
+    let second = Uuid::new_v4();
+    let scenario = |id| Scenario {
+        steps: vec![(id, Step::default(), None)],
+        settings: Default::default(),
+        stop: false,
+    };
+    d.save_scenario(a, "", scenario(second));
+    d.save_scenario(a, "orders", scenario(first));
+    d.save_scenario(a, "items", scenario(second));
+    d.save_scenario(b, "orders", scenario(second));
+    let bytes = serde_json::to_vec(&d).unwrap();
+    let d: Desktop = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(d.scenario(a, "orders").unwrap().steps[0].0, first);
+    assert_eq!(d.scenario(b, "orders").unwrap().steps[0].0, second);
+    assert_eq!(d.scenario(a, "").unwrap().steps[0].0, second);
+    assert_eq!(d.next_name(a, "orders").as_deref(), Some("items"));
+    assert_eq!(d.next_name(a, "items").as_deref(), Some("orders"));
+    assert!(d.scenario(b, "items").is_none());
+    assert!(scenario_name("a\nb").is_err());
+}
 impl InsomniaAppView {
+    pub(super) fn next_scenario(&mut self, w: &mut Window, cx: &mut Cx) {
+        let Some(r) = &mut self.runner else { return };
+        if let Some(name) = self
+            .desktop
+            .next_name(r.preset, read(&r.scenario_name, cx).trim())
+        {
+            r.scenario_name.update(cx, |x, cx| x.set_value(name, w, cx));
+            r.message = Some(tr("Choose Load scenario to apply").to_owned());
+        } else {
+            r.message = Some(tr("No saved scenario here").to_owned());
+        }
+        cx.notify();
+    }
     pub(super) fn copy_rules(&mut self, cx: &mut Cx) {
         let Some(r) = &mut self.runner else {
             return;
@@ -218,6 +295,14 @@ impl InsomniaAppView {
     pub(super) fn scenario_action(&mut self, save: bool, w: &mut Window, cx: &mut Cx) {
         let Some(r) = &self.runner else { return };
         let key = r.preset;
+        let raw = read(&r.scenario_name, cx);
+        let name = match scenario_name(&raw) {
+            Ok(name) => name,
+            Err(e) => {
+                self.runner.as_mut().unwrap().message = Some(tr(e).to_owned());
+                return cx.notify();
+            }
+        };
         let result = if save {
             self.plan(r, cx)
                 .and_then(|_| {
@@ -230,11 +315,11 @@ impl InsomniaAppView {
                     Ok(r.preset_data(cx))
                 })
                 .map(|preset| {
-                    self.desktop.scenarios.insert(key, preset);
+                    self.desktop.save_scenario(key, name, preset);
                     self.revision += 1;
                     "Saved locally"
                 })
-        } else if let Some(preset) = self.desktop.scenarios.get(&key) {
+        } else if let Some(preset) = self.desktop.scenario(key, name) {
             self.runner
                 .as_mut()
                 .unwrap()
