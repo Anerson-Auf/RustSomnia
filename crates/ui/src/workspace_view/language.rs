@@ -37,6 +37,40 @@ pub(super) fn tr(text: &str) -> &str {
         "Reset data" => "Сбросить данные",
         "Mock data cleared" => "Данные мока удалены",
 
+        "Open in Runner" => "Открыть в Runner",
+        "Close the current Runner first" => "Сначала закройте текущий запуск Runner",
+        "All" => "Все",
+        "Client stream" => "Клиентский поток",
+        "Server stream" => "Серверный поток",
+        "Bidirectional stream" => "Двунаправленный поток",
+        "Wait for each reply" => "Ждать ответ на каждое сообщение",
+        "Message interval, ms" => "Интервал сообщений, мс",
+        "First replies (blank for all)" => "Первые ответы (пусто для всех)",
+        "Sample 1 to 128 replies from a server stream" => {
+            "Выберите от 1 до 128 ответов из серверного потока"
+        }
+        "Use a message interval from 0 to 60000 ms" => {
+            "Укажите интервал сообщений от 0 до 60000 мс"
+        }
+        "Reply pacing requires bidirectional streaming" => {
+            "Ожидание каждого ответа доступно для двунаправленных потоков"
+        }
+        "Stream ended before the requested sample" => {
+            "Поток завершился до получения нужного числа ответов"
+        }
+        "Incomplete gRPC message exchange" => "Обмен сообщениями gRPC не завершён",
+        "gRPC response limit exceeded" => "Превышен лимит ответа gRPC",
+        "Sample" => "Выборка",
+        "First reply" => "Первый ответ",
+        "Sent / received" => "Отправлено / получено",
+        "gRPC steps are temporary. Save the call in the gRPC client." => {
+            "Шаги gRPC временные. Сохраните вызов в клиенте gRPC."
+        }
+        "gRPC supports JSON checks and time limits only" => {
+            "Для gRPC доступны только проверки JSON и времени"
+        }
+        "gRPC call failed" => "Не удалось выполнить вызов gRPC",
+        "gRPC call timed out" => "Истекло время вызова gRPC",
         "Open scenario file" => "Открыть файл сценария",
         "Export scenario" => "Экспорт сценария",
         "Export scenario as plain JSON?" => "Экспортировать сценарий в открытом виде?",

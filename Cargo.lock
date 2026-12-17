@@ -3498,6 +3498,9 @@ dependencies = [
  "tempfile",
  "time",
  "tokio",
+ "tokio-stream",
+ "tonic",
+ "tonic-health",
  "url",
  "uuid",
 ]
