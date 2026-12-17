@@ -121,6 +121,7 @@ pub struct InsomniaAppView {
     notice_id: u64,
     message: Option<(String, bool)>,
     writing: bool,
+    saved_revision: u64,
     git_sync: Option<git_sync::Client>,
     sidebar: bool,
     stack: bool,
@@ -180,6 +181,7 @@ impl InsomniaAppView {
             notice_id: 0,
             message: None,
             writing: false,
+            saved_revision: 0,
             git_sync: None,
             sidebar: true,
             stack: false,
@@ -438,6 +440,7 @@ impl InsomniaAppView {
                 v.writing = false;
                 match result {
                     Ok(value) => {
+                        v.saved_revision = v.saved_revision.wrapping_add(1);
                         v.note("Saved", false, cx);
                         after(v, value, w, cx);
                     }
@@ -550,6 +553,7 @@ impl InsomniaAppView {
                 if let Some(parent) = folder_mut(&mut v.workspaces[v.workspace].collections, folder)
                     && let Some(old) = parent.requests.iter_mut().find(|x| x.id == id)
                 {
+                    v.saved_revision = v.saved_revision.wrapping_add(1);
                     *old = r
                 }
                 v.saved(id, folder, rev, close, w, cx);
