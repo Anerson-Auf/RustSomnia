@@ -170,6 +170,9 @@ pub fn default_database_path() -> PathBuf {
 }
 
 impl AppServices for AppContainer {
+    fn mcp_access(&self, grant: Uuid) -> BoxFuture<'_, Result<String, String>> {
+        Box::pin(crate::oauth::access(&self.storage, grant))
+    }
     fn login(
         &self,
         config: insomnia_ui::bridge::Login,

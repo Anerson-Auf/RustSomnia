@@ -57,6 +57,7 @@ pub struct Login {
     pub issuer: String,
 }
 pub trait AppServices: Send + Sync + 'static {
+    fn mcp_access(&self, grant: Uuid) -> BoxFuture<'_, Result<String, String>>;
     fn login(
         &self,
         config: Login,

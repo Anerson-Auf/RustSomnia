@@ -4,7 +4,9 @@ use insomnia_mcp::{Launch, Session};
 use layout::{btn, column, row};
 use std::sync::Arc;
 
+mod connections;
 pub(super) struct Tools {
+    profile: Field,
     local: bool,
     executable: Field,
     parameters: Field,
@@ -271,6 +273,7 @@ impl Tools {
             .border_1()
             .border_color(t.border)
             .child(top)
+            .child(self.connection_controls(cx))
             .when(self.local,|s|s.child(row().gap_2().flex_shrink_0()
                 .child(div().text_xs().child(tr("Server arguments")))
                 .child(div().flex_1().child(Input::new(&self.parameters).disabled(busy||linked)
@@ -330,6 +333,7 @@ impl InsomniaAppView {
         .detach();
         focus(if local { &executable } else { &address }, w, cx);
         self.mcp = Some(Tools {
+            profile: field("", tr("Connection name"), false, w, cx),
             local,
             executable,
             parameters,
