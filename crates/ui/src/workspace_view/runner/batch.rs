@@ -20,6 +20,8 @@ pub struct Options {
     pub allow_scripts: bool,
     pub allow_actions: bool,
     pub variables: HashMap<String, String>,
+    pub globals: HashMap<String, String>,
+    pub vault: HashMap<String, String>,
     pub packages: HashMap<String, String>,
     pub datasets: HashMap<String, Dataset>,
     pub rules: Option<Vec<u8>>,
@@ -70,9 +72,22 @@ fn prepare(bytes: &[u8], mut options: Options) -> Result<(Plan, Vec<String>), &'
     let mut profile = javascript::Profile::from_collection(Some(&env));
     profile.writes = options.allow_writes;
     profile.overrides = options.variables.keys().cloned().collect();
-    if !options.packages.is_empty() || !options.datasets.is_empty() {
+    for (name, value) in &options.globals {
+        env.variables
+            .entry(name.clone())
+            .or_insert_with(|| EnvironmentValue {
+                value: value.clone(),
+                enabled: true,
+                secret: true,
+            });
+    }
+    profile.globals = options.globals;
+    profile.vault = options.vault;
+    if !options.packages.is_empty() || !options.datasets.is_empty() || !profile.vault.is_empty() {
         if !options.allow_scripts || javascript::sandbox::installed()?.is_none() {
-            return Err("Postman packages and datasets require the sandbox and --allow-scripts");
+            return Err(
+                "Postman packages, datasets and vault bindings require the sandbox and --allow-scripts",
+            );
         }
         profile.datasets = options.datasets;
         profile.packages = options

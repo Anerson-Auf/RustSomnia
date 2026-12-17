@@ -43,7 +43,7 @@
     }
 
     const state = input.state || {}
-    const vault = new Map(Object.entries(state.vault || {}))
+    const vault = new Map(Object.entries(state.vault || input.vault || {}))
     const jar = state.jar || []
     const {info, request, response} = input
     const host = input.host
@@ -53,7 +53,7 @@
         .filter(([k]) => k.startsWith("row.")).map(([k,v]) => [k.slice(4), v]))
     const environment = Object.assign(Object.create(null), input.variables)
     const collection = Object.assign(Object.create(null), state.collectionVariables || input.collection)
-    for (const name in input.collection) {
+    for (const name of new Set([...Object.keys(input.collection), ...Object.keys(input.globals || {})])) {
         if (name !== "base_url" && !input.overrides.includes(name)) delete environment[name]
     }
     for (const [k,v] of Object.entries(state.shadow || {})) {
@@ -184,7 +184,7 @@
     const context = {
         request: req, data, cookies: input.cookies,
         environment: vars(environment), collectionVariables: vars(collection),
-        globals: vars(state.globals || {}), _variables: vars(state.local || {})
+        globals: vars(state.globals || input.globals || {}), _variables: vars(state.local || {})
     }
     if (response) context.response = {
         code: response.status, body: response.body, header: response.headers,

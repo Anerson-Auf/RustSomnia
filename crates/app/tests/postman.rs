@@ -34,6 +34,7 @@ impl Run {
             cmd.creation_flags(0x08000000);
         }
         let output = cmd
+            .env("RUSTSOMNIA_TEST_VAULT_VALUE", "fixture-only")
             .current_dir(self.dir.path())
             .args([
                 "collection.json",
@@ -83,6 +84,54 @@ impl Run {
             requests
         })
     }
+}
+
+#[test]
+#[ignore = "Requires the pinned sandbox. See docs/javascript.md"]
+fn global_precedence_team_packages_and_vault_are_scoped() {
+    let run = Run::new();
+    let server = run.server(1);
+    for (name, file) in [
+        (
+            "globals.json",
+            json!({"values":[{"key":"tier","value":"global"},{"key":"shop","value":"42"}]}),
+        ),
+        ("environment.json", json!({"tier":"local"})),
+        (
+            "packages.json",
+            json!({"@shop/price":"exports.total=n=>n+1"}),
+        ),
+    ] {
+        std::fs::write(run.dir.path().join(name), file.to_string()).unwrap();
+    }
+    let doc = json!({"info":{"name":"Store"},"item":[
+        {"name":"Inspect","request":{"method":"GET","url":"{{base_url}}/{{shop}}/{{tier}}"},
+            "event":[event("prerequest",r#"
+                pm.expect(pm.globals.get("tier")).to.eql("global")
+                pm.expect(pm.environment.has("shop")).to.be.false
+                pm.expect(pm.variables.get("tier")).to.eql("local")
+                pm.expect(pm.require("@shop/price").total(3)).to.eql(4)
+                pm.expect(await pm.vault.get("demo")).to.eql("fixture-only")
+                await pm.vault.unset("demo")
+            "#),event("test","pm.expect(await pm.vault.get('demo')).to.be.undefined")]}
+    ]});
+    run.run(
+        doc,
+        &[
+            "--env-file",
+            "environment.json",
+            "--postman-globals",
+            "globals.json",
+            "--vault-env",
+            "demo=RUSTSOMNIA_TEST_VAULT_VALUE",
+            "--postman-packages",
+            "packages.json",
+        ],
+        0,
+    );
+    let req = &server.join().unwrap()[0];
+    assert!(req.starts_with("GET /42/local "));
+    assert!(!req.contains("fixture-only"));
 }
 
 #[test]
