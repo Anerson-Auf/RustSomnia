@@ -101,7 +101,7 @@ pub(super) fn origin(request: &Request, env: Option<&Environment>) -> Result<Str
     let (_, authority) = url.split_once("://").ok_or(DEST)?;
     let server = authority.split(['/', '?', '#']).next().ok_or(DEST)?;
     let u = Url::parse(&url).map_err(|_| DEST)?;
-    let invalid_header = |s: &str| s.contains("{{") || s.trim().eq_ignore_ascii_case("host");
+    let invalid_header = |s: &str| s.contains("{{") || forbidden(s.trim());
     if !matches!(u.scheme(), "http" | "https")
         || !u.username().is_empty()
         || u.password().is_some()
@@ -209,6 +209,14 @@ impl Next {
     }
 }
 
+#[derive(Deserialize)]
+struct Parameter {
+    key: String,
+    value: Option<String>,
+    #[serde(default)]
+    disabled: bool,
+}
+
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Delta {
@@ -217,6 +225,8 @@ struct Delta {
     skip: bool,
     changes: HashMap<String, Option<String>>,
     edits: Vec<(String, Option<String>)>,
+    params: Option<Vec<Parameter>>,
+    auth: Option<serde_json::Value>,
     body: Option<String>,
     url: Option<String>,
     method: Option<String>,
@@ -344,6 +354,7 @@ impl Run {
             "datasets":plan.profile.datasets,"nested":self.nested, "packages":plan.profile.packages, "origin":fixed, "host":server.host_str(),"cookies":cookies,
             "info":{"requestName":req.name,"requestId":id,"path":path,"iteration":index/steps,"iterationCount":plan.order.len().div_ceil(steps),"eventName":event},
             "request":{"method":method(&req.method),"url":req.url,"body":body,
+                "query":req.query.iter().map(|q|json!({"key":q.name,"value":q.value,"disabled":!q.enabled})).collect::<Vec<_>>(),
                 "auth":req.auth.as_ref().map(request_auth),"form":req.body.as_ref().and_then(form_body),
                 "headers":req.headers.entries.iter().filter(|h|h.enabled).map(|h|json!({"key":h.name,"value":h.value})).collect::<Vec<_>>()}});
         let host = self.services.as_ref().map(|services| requests::Host {
@@ -368,6 +379,8 @@ impl Run {
                 && (delta.method.is_some()
                     || !delta.edits.is_empty()
                     || delta.body.is_some()
+                    || delta.params.is_some()
+                    || delta.auth.is_some()
                     || delta.url.is_some())
         {
             return Err("Invalid JavaScript output");
@@ -387,6 +400,28 @@ impl Run {
                 return Err("Script write denied");
             }
             req.method = selected;
+        }
+        if let Some(params) = delta.params {
+            if params.len() > 1024 {
+                return Err("Invalid JavaScript output");
+            }
+            req.query = params
+                .into_iter()
+                .map(|pair| QueryParam {
+                    name: pair.key,
+                    value: pair.value.unwrap_or_default(),
+                    enabled: !pair.disabled,
+                })
+                .collect();
+        }
+        if let Some(auth) = delta.auth {
+            if !auth["type"].is_string() {
+                return Err("Invalid JavaScript output");
+            }
+            req.auth = migration::postman::auth(&auth).ok_or("Invalid JavaScript output")?;
+            if origin(req, env.as_ref())? != fixed {
+                return Err(DEST);
+            }
         }
         if let Some(url) = delta.url {
             req.url = url;
