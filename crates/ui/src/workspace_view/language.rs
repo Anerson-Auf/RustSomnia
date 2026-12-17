@@ -273,6 +273,13 @@ pub(super) fn tr(text: &str) -> &str {
         "New run" => "Новый запуск",
         "Diff" => "Сравнить",
         "View response" => "Открыть ответ",
+        "Open web preview" => "Открыть веб-просмотр",
+        "Run trusted template scripts in a private WebView2 window" => {
+            "Запустить скрипты доверенного шаблона в отдельном окне WebView2"
+        }
+        "Could not open web preview. Check the WebView2 runtime and template" => {
+            "Не удалось открыть веб-просмотр. Проверьте WebView2 и шаблон"
+        }
         "Loading preview…" => "Загрузка предпросмотра…",
         "Visualizer input" => "Поле визуализатора",
         "Visualizer stopped or exceeded its limits" => {

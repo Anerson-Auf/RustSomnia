@@ -7,6 +7,8 @@ pub(in crate::workspace_view) mod events;
 mod requests;
 pub(super) mod sandbox;
 pub(super) mod visualizer;
+#[cfg(windows)]
+pub(super) mod web;
 mod worker;
 pub use worker::run_script_worker;
 
