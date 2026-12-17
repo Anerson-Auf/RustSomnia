@@ -121,7 +121,7 @@ pub struct InsomniaAppView {
     resize: Option<bool>,
     desktop: Desktop,
     closed: Vec<session::Opened>,
-    state_lock: std::sync::Arc<std::sync::Mutex<u64>>,
+    state_lock: std::sync::Arc<std::sync::Mutex<session::Writer>>,
     checkpoint: u64,
     last_stamp: Option<u64>,
     recovery_error: bool,

@@ -20,6 +20,8 @@ To try the same request against two servers, press `Ctrl+E` and define `base_url
 
 ![A POST request with a JSON order on the left and the local server’s HTTP 201 response on the right](docs/order.jpg)
 
+[Windows recovery](docs/recovery.md) stores drafts and history separately. Save important drafts before downgrading.
+
 ## Pick endpoints to import
 
 Open a file with `Ctrl+Shift+I` or import a specification by URL. All requests start selected. Filter by method, path, name or folder. For example, type `GET orders` and choose `Only matches`. Change the filter and choose `Add matches` to include another group.
