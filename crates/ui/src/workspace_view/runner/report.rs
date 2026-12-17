@@ -138,6 +138,7 @@ mod tests {
             status: None,
             elapsed_ms: 50,
             bytes: 0,
+            issue: None,
             success: false,
         }];
         assert!(

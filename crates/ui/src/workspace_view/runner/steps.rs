@@ -1,0 +1,289 @@
+use super::*;
+use layout::{btn, column, row};
+use scenario::{Scenario, Step};
+
+const LABELS: [&str; 6] = [
+    "Status",
+    "Max time, ms",
+    "Required header",
+    "JSON pointer",
+    "Equals",
+    "Pass as",
+];
+const HINTS: [&str; 6] = [
+    "201",
+    "800",
+    "X-Request-Id",
+    "/data/id",
+    "{{order_id}}",
+    "order_id",
+];
+
+pub(super) struct Editor {
+    i: usize,
+    fields: [Field; 6],
+}
+impl Editor {
+    fn new(i: usize, s: &Step, w: &mut Window, cx: &mut Cx) -> Self {
+        let values = [
+            s.status.map(|v| v.to_string()).unwrap_or_default(),
+            s.max_ms.map(|v| v.to_string()).unwrap_or_default(),
+            s.header.clone(),
+            s.pointer.clone(),
+            s.expected.clone(),
+            s.capture.clone(),
+        ];
+        Self {
+            i,
+            fields: std::array::from_fn(|j| field(&values[j], HINTS[j], false, w, cx)),
+        }
+    }
+
+    fn read(&self, cx: &App) -> Result<Step, &'static str> {
+        let [status, time, header, pointer, expected, capture] =
+            self.fields.each_ref().map(|f| read(f, cx));
+        let status = status.trim();
+        let time = time.trim();
+        let s = Step {
+            status: (!status.is_empty())
+                .then(|| status.parse())
+                .transpose()
+                .map_err(|_| "Use a status from 100 to 599")?,
+            max_ms: (!time.is_empty())
+                .then(|| time.parse())
+                .transpose()
+                .map_err(|_| "Use a positive time limit")?,
+            header: header.trim().into(),
+            pointer,
+            expected,
+            capture: capture.trim().into(),
+        };
+        s.validate()?;
+        Ok(s)
+    }
+    pub(super) fn view(&self, r: &Runner, cx: &Cx) -> gpui::Div {
+        let t = Theme::default();
+        let mut card = column()
+            .gap_3()
+            .child(div().truncate().child(r.entries[self.i].label.clone()))
+            .child(div().text_xs().text_color(t.text_secondary).child(tr(
+                "Step checks run in addition to the checks for all requests.",
+            )));
+        for range in [0..3, 3..4, 4..6] {
+            card = card.child(row().gap_2().children(range.map(|j| {
+                column()
+                    .flex_1()
+                    .gap_1()
+                    .text_xs()
+                    .child(tr(LABELS[j]))
+                    .child(
+                        Input::new(&self.fields[j])
+                            .small()
+                            .aria_label(tr(LABELS[j])),
+                    )
+            })));
+        }
+        card.child(div().text_xs().text_color(t.text_secondary).child(tr("A pointer checks existence. Pass as creates a temporary variable for later steps. Use concurrency 1.")))
+          .child(row().gap_2()
+            .child(btn("clear-step",tr("Clear rules"),"Clear rules").on_click(cx.listener(|v,_,w,cx|v.finish_step(true,w,cx))))
+            .child(div().flex_1())
+            .child(btn("cancel-step",tr("Cancel"),"Cancel").on_click(cx.listener(|v,_,w,cx|v.dismiss_step(w,cx))))
+            .child(btn("apply-step",tr("Apply"),"Apply").primary().on_click(cx.listener(|v,_,w,cx|v.finish_step(false,w,cx)))))
+    }
+}
+
+impl Runner {
+    pub(super) fn reorder(&mut self, i: usize, up: bool) {
+        if i >= self.entries.len() {
+            return;
+        }
+        self.cursor = if up {
+            i.saturating_sub(1)
+        } else {
+            (i + 1).min(self.entries.len() - 1)
+        };
+        self.entries.swap(i, self.cursor);
+        self.scroll
+            .scroll_to_item(self.cursor, gpui::ScrollStrategy::Nearest);
+    }
+
+    fn preset_data(&self, cx: &App) -> Scenario {
+        Scenario {
+            steps: self
+                .entries
+                .iter()
+                .filter(|e| e.selected)
+                .map(|e| (e.id, e.step.clone(), e.delay.as_ref().map(|d| read(d, cx))))
+                .collect(),
+            settings: self.settings.each_ref().map(|f| read(f, cx)),
+            stop: self.stop_on_error,
+        }
+    }
+
+    fn restore(&mut self, p: &Scenario, w: &mut Window, cx: &mut Cx) -> Result<(), &'static str> {
+        let positions = positions(&self.entries, p)?;
+        self.entries
+            .sort_by_key(|e| positions.get(&e.id).copied().unwrap_or(usize::MAX));
+        for (i, e) in self.entries.iter_mut().enumerate() {
+            e.selected = i < p.steps.len();
+            e.step = p.steps.get(i).map(|s| s.1.clone()).unwrap_or_default();
+            e.delay = p
+                .steps
+                .get(i)
+                .and_then(|s| s.2.as_ref())
+                .map(|s| field(s, "0", false, w, cx));
+        }
+        self.settings = p.settings.each_ref().map(|s| field(s, "", false, w, cx));
+        self.stop_on_error = p.stop;
+        self.cursor = 0;
+        self.scroll.scroll_to_item(0, gpui::ScrollStrategy::Nearest);
+        focus(&self.settings[0], w, cx);
+        Ok(())
+    }
+}
+fn positions(entries: &[Entry], p: &Scenario) -> Result<HashMap<Uuid, usize>, &'static str> {
+    let ids: HashSet<_> = entries.iter().map(|e| e.id).collect();
+    let mut positions = HashMap::new();
+    for (i, (id, ..)) in p.steps.iter().enumerate() {
+        if !ids.contains(id) || positions.insert(*id, i).is_some() {
+            return Err("Saved scenario has unavailable steps");
+        }
+    }
+    Ok(positions)
+}
+
+impl InsomniaAppView {
+    pub(super) fn scenario_action(&mut self, save: bool, w: &mut Window, cx: &mut Cx) {
+        let Some(r) = &self.runner else { return };
+        let key = r.preset;
+        let result = if save {
+            self.plan(r, cx)
+                .and_then(|_| {
+                    if r.entries
+                        .iter()
+                        .any(|e| e.selected && locate(&self.ws().collections, e.id).is_none())
+                    {
+                        return Err("Save the requests before saving a scenario");
+                    }
+                    Ok(r.preset_data(cx))
+                })
+                .map(|preset| {
+                    self.desktop.scenarios.insert(key, preset);
+                    self.revision += 1;
+                    "Saved locally"
+                })
+        } else if let Some(preset) = self.desktop.scenarios.get(&key) {
+            self.runner
+                .as_mut()
+                .unwrap()
+                .restore(preset, w, cx)
+                .map(|_| "Scenario loaded")
+        } else {
+            Err("No saved scenario here")
+        };
+        self.runner.as_mut().unwrap().message = Some(tr(result.unwrap_or_else(|e| e)).to_owned());
+        cx.notify();
+    }
+
+    pub(in crate::workspace_view) fn step_from_tree(
+        &mut self,
+        id: Uuid,
+        path: &str,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) {
+        if self.runner_busy() {
+            return self.note("Runner is busy", true, cx);
+        }
+        self.open_runner(None, w, cx);
+        let Some(r) = &mut self.runner else {
+            return;
+        };
+        let Some(i) = r.entries.iter().position(|e| e.id == id) else {
+            return;
+        };
+        let mut step = r.entries[i].step.clone();
+        step.pointer = path.to_owned();
+        self.edit_step(i, Some(step), w, cx);
+    }
+
+    pub(super) fn edit_step(&mut self, i: usize, step: Option<Step>, w: &mut Window, cx: &mut Cx) {
+        let Some(r) = &mut self.runner else { return };
+        let Some(e) = r.entries.get(i) else { return };
+        r.cursor = i;
+        let first = if step.is_some() { 5 } else { 0 };
+        let editor = Editor::new(i, step.as_ref().unwrap_or(&e.step), w, cx);
+        focus(&editor.fields[first], w, cx);
+        r.editor = Some(editor);
+        r.message = None;
+        cx.notify();
+    }
+
+    fn dismiss_step(&mut self, w: &mut Window, cx: &mut Cx) {
+        if let Some(r) = &mut self.runner {
+            r.editor = None;
+            r.message = None;
+        }
+        w.focus(&self.root, cx);
+        cx.notify();
+    }
+
+    fn finish_step(&mut self, clear: bool, w: &mut Window, cx: &mut Cx) {
+        let Some(r) = &mut self.runner else { return };
+        let Some(editor) = &r.editor else { return };
+        let value = if clear {
+            Ok(Step::default())
+        } else {
+            editor.read(cx)
+        };
+        match value {
+            Ok(step) => {
+                let entry = &mut r.entries[editor.i];
+                entry.step = step;
+                if !clear {
+                    entry.selected = true;
+                }
+                self.dismiss_step(w, cx);
+            }
+            Err(error) => {
+                r.message = Some(tr(error).to_string());
+                cx.notify();
+            }
+        }
+    }
+
+    pub(super) fn step_key(
+        &mut self,
+        key: &str,
+        ctrl: bool,
+        shift: bool,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) -> bool {
+        match key {
+            "escape" => self.dismiss_step(w, cx),
+            "enter" if ctrl => self.finish_step(false, w, cx),
+            "tab" => {
+                let fields = &self
+                    .runner
+                    .as_ref()
+                    .unwrap()
+                    .editor
+                    .as_ref()
+                    .unwrap()
+                    .fields;
+                let i = fields
+                    .iter()
+                    .position(|f| f.read(cx).focus_handle(cx).is_focused(w))
+                    .unwrap_or_default();
+                focus(
+                    &fields[if shift { (i + 5) % 6 } else { (i + 1) % 6 }],
+                    w,
+                    cx,
+                );
+            }
+            _ => return false,
+        }
+        true
+    }
+}

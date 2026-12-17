@@ -1,5 +1,7 @@
 mod engine;
 mod report;
+pub(crate) mod scenario;
+mod steps;
 mod view;
 use super::*;
 use engine::{Outcome, Plan, Target};
@@ -10,6 +12,7 @@ struct Entry {
     id: Uuid,
     label: String,
     selected: bool,
+    step: scenario::Step,
     delay: Option<Field>,
 }
 
@@ -38,6 +41,8 @@ pub(super) struct Runner {
     visible: bool,
     confirming: bool,
     entries: Vec<Entry>,
+    preset: Uuid,
+    editor: Option<steps::Editor>,
     cursor: usize,
     scroll: gpui::UniformListScrollHandle,
     settings: [Field; 6],
@@ -106,6 +111,9 @@ impl InsomniaAppView {
         if r.confirming {
             return false;
         }
+        if r.editor.is_some() {
+            return self.step_key(key, ctrl, shift, w, cx);
+        }
         if key == "escape" {
             self.close_runner(w, cx);
         } else if key == "enter" && ctrl && shift {
@@ -149,6 +157,11 @@ impl InsomniaAppView {
             focus(field, w, cx);
             cx.notify();
         } else if matches!(key, "up" | "down") || ctrl && key == "space" {
+            if ctrl && key != "space" {
+                r.reorder(r.cursor, key == "up");
+                cx.notify();
+                return true;
+            }
             match key {
                 "up" => r.cursor = r.cursor.saturating_sub(1),
                 "down" => r.cursor = (r.cursor + 1).min(r.entries.len() - 1),
@@ -226,6 +239,7 @@ impl InsomniaAppView {
             entries.push(Entry {
                 id,
                 label,
+                step: scenario::Step::default(),
                 selected: if folder.is_some() {
                     inside
                 } else {
@@ -291,6 +305,8 @@ impl InsomniaAppView {
             visible: true,
             confirming: false,
             entries,
+            preset: folder.unwrap_or(self.ws().id),
+            editor: None,
             settings,
             stop_on_error: false,
             job: None,
@@ -307,6 +323,8 @@ impl InsomniaAppView {
         let parallel = number(parallel, 1, 32, "Concurrency must be 1–32", cx)? as usize;
         let interval = delay(interval, cx)?;
         let timeout = Duration::from_secs(number(limit, 1, 3600, "Timeout must be 1–3600 s", cx)?);
+        let chained = scenario::validate_steps(&runner.entries, parallel)?;
+        let mut env = self.environment().cloned();
         let selected = runner.entries.iter().filter(|item| item.selected);
         let order = order(selected.clone().count(), iterations)?;
         fn index<'a>(nodes: &'a [Collection], saved: &mut HashMap<Uuid, (Uuid, &'a Request)>) {
@@ -330,7 +348,13 @@ impl InsomniaAppView {
             if request.method.is_stream() || request.url.trim().is_empty() {
                 return Err("Check selected HTTP request URLs");
             }
+            if !entry.step.capture.is_empty()
+                && let Some(env) = &mut env
+            {
+                env.variables.remove(&entry.step.capture);
+            }
             targets.push(Target {
+                step: entry.step.clone(),
                 request,
                 options: self.desktop.profiles.get(&self.profile_key(id)).cloned(),
                 delay: entry
@@ -344,19 +368,23 @@ impl InsomniaAppView {
         Ok(Plan {
             checks: Arc::new(checks),
             workspace: self.ws().id,
-            env: self.environment().cloned(),
+            env,
+            chained,
             targets: Arc::new(targets),
             order,
             parallel,
             interval,
             timeout,
-            stop_on_error: runner.stop_on_error,
+            stop_on_error: chained || runner.stop_on_error,
         })
     }
 
     pub(super) fn start_runner(&mut self, retry: bool, w: &mut Window, cx: &mut Cx) {
         let Some(r) = &self.runner else { return };
         if self.runner_busy() || !r.visible {
+            return;
+        }
+        if r.editor.is_some() {
             return;
         }
         if self.writing {
@@ -368,6 +396,11 @@ impl InsomniaAppView {
                 return;
             }
             let mut plan = (*report.plan).clone();
+            if plan.chained {
+                self.runner.as_mut().unwrap().message =
+                    Some(tr("Review the full scenario before running it again").into());
+                return cx.notify();
+            }
             if plan.env.as_ref().map(|e| e.id) != self.scope().1 {
                 self.runner.as_mut().unwrap().message =
                     Some(tr("Restore the original environment to retry").into());
