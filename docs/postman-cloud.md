@@ -21,6 +21,12 @@ rustsomnia-run --postman-sync cloud.json shop.json --apply --allow-writes
 rustsomnia-run --postman-sync cloud.json shop.json --apply --allow-writes --watch 300
 ```
 
+To resolve each conflict independently, repeat `--resolve` with `collection`, `environment`, `globals` or the package alias from the manifest. The following preview keeps local collection edits and cloud environment edits where both sides touched the same value. Unresolved conflicts block all writes. Use either one global choice or named choices. Watch mode requires manual conflict review.
+
+```powershell
+rustsomnia-run --postman-sync cloud.json shop.json --resolve collection=local --resolve environment=remote
+```
+
 Uploads require `--allow-writes`. Review removals before adding `--allow-deletions`. Sync updates existing resources only. It never deletes a cloud collection, workspace or environment. Team packages support changes to the script and description. The command does not upload Local Vault values, run-time edits made by scripts or dataset rows.
 
 Watch polls at the requested interval in seconds, from 30 to 86400. Stop with Ctrl+C. Errors or conflicts stop polling. A lock prevents two writers from syncing the same path. Each pass reads every selected resource. Uploads recheck the remote content, use a strong ETag when available and fetch the result again. Without a conditional write, a concurrent edit between the last read and write may still be lost. There is no transaction across Postman resources. After an interrupted pass review the plan again. The baseline advances only after every write has been confirmed.

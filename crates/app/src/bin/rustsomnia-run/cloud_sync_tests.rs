@@ -253,6 +253,66 @@ async fn stops_on_conflicts_removals_races_and_unconfirmed_writes() {
     );
 }
 
+#[tokio::test]
+async fn resolves_two_conflicts_independently_before_writing_either_resource() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mirror.json");
+    let cfg = Config::parse(br#"{"collection":"c","globals":"w"}"#).unwrap();
+    let options = |line: &str| Options::parse(line.split_whitespace().map(str::to_owned)).unwrap();
+    let global = |n: u32| json!({"values":[{"key":"tier","value":n}]});
+    let upload = collection("mine");
+    let cloud = collection("theirs");
+    let apply = options("--apply");
+    serve(
+        vec![
+            get(COLLECTION, &collection("original")),
+            get(GLOBALS, &global(0)),
+        ],
+        &cfg,
+        &apply,
+        &path,
+    )
+    .await
+    .unwrap();
+    let base = read(&path).unwrap().unwrap();
+    let mut local = base.clone();
+    local
+        .resources
+        .insert("collection".into(), upload["collection"].clone());
+    local.resources.insert("globals".into(), global(1));
+    save(&path, Some(&base), &local).unwrap();
+
+    let preview = || vec![get(COLLECTION, &cloud), get(GLOBALS, &global(2))];
+    let partial = options("--apply --allow-writes --resolve collection=local");
+    assert_eq!(
+        serve(preview(), &cfg, &partial, &path).await,
+        Err(merge::CONFLICT)
+    );
+    assert!(read(&path).unwrap() == Some(local));
+    assert!(read(&sibling(&path, ".base")).unwrap() == Some(base));
+    let unknown = options("--apply --resolve environment=local");
+    assert!(
+        serve(vec![], &cfg, &unknown, &path)
+            .await
+            .unwrap_err()
+            .contains("Unknown")
+    );
+
+    let both =
+        options("--apply --allow-writes --resolve collection=local --resolve globals=remote");
+    let mut calls = preview();
+    calls.extend([
+        get(COLLECTION, &cloud),
+        put(COLLECTION, &upload),
+        get(COLLECTION, &upload),
+    ]);
+    serve(calls, &cfg, &both, &path).await.unwrap();
+    let result = read(&path).unwrap().unwrap();
+    assert_eq!(result.resources["collection"], upload["collection"]);
+    assert_eq!(result.resources["globals"], global(2));
+    assert!(read(&sibling(&path, ".base")).unwrap() == Some(result));
+}
+
 #[test]
 fn rejects_unsafe_watch_options_and_masked_secrets() {
     for s in [
@@ -260,6 +320,11 @@ fn rejects_unsafe_watch_options_and_masked_secrets() {
         "--apply --watch 0",
         "--allow-deletions",
         "--apply --watch 30 --resolve remote",
+        "--apply --watch 30 --resolve collection=local",
+        "--resolve collection=local --resolve collection=remote",
+        "--resolve globals=remote --resolve local",
+        "--resolve local --resolve globals=remote",
+        "--resolve =local",
     ] {
         assert!(Options::parse(s.split_whitespace().map(str::to_owned)).is_err());
     }

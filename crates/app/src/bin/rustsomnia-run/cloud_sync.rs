@@ -17,7 +17,7 @@ use std::{
 mod merge;
 use merge::Choice;
 
-const USAGE: &str = "Use --postman-sync MANIFEST MIRROR [--apply] [--allow-writes] [--allow-deletions] [--resolve local|remote] [--watch SECONDS]";
+const USAGE: &str = "Use --postman-sync MANIFEST MIRROR [--apply] [--allow-writes] [--allow-deletions] [--resolve [RESOURCE=]local|remote] [--watch SECONDS]";
 const INVALID: &str = "Invalid mirror or Postman resource identity";
 const IO: &str = "Cannot access the Postman mirror or its state";
 const CHANGED: &str = "A local or remote document changed during sync. Review the new plan";
@@ -29,6 +29,7 @@ struct Options {
     writes: bool,
     deletions: bool,
     choice: Choice,
+    by_resource: BTreeMap<String, Choice>,
     interval: Option<u64>,
 }
 
@@ -41,10 +42,25 @@ impl Options {
                 "--allow-writes" if !o.writes => o.writes = true,
                 "--allow-deletions" if !o.deletions => o.deletions = true,
                 "--resolve" if o.choice == Choice::Stop => {
-                    o.choice = match args.next().as_deref() {
-                        Some("local") => Choice::Local,
-                        Some("remote") => Choice::Remote,
+                    let value = args.next().ok_or(USAGE)?;
+                    let (name, side) = value
+                        .rsplit_once('=')
+                        .map_or((None, value.as_str()), |(n, s)| (Some(n), s));
+                    let choice = match side {
+                        "local" => Choice::Local,
+                        "remote" => Choice::Remote,
                         _ => return Err(USAGE),
+                    };
+                    if let Some(name) = name {
+                        if name.is_empty()
+                            || o.by_resource.insert(name.to_owned(), choice).is_some()
+                        {
+                            return Err(USAGE);
+                        }
+                    } else if o.by_resource.is_empty() {
+                        o.choice = choice;
+                    } else {
+                        return Err(USAGE);
                     }
                 }
                 "--watch" if o.interval.is_none() => {
@@ -58,7 +74,8 @@ impl Options {
             }
         }
         if o.deletions && !o.writes
-            || o.interval.is_some() && (!o.apply || o.choice != Choice::Stop)
+            || o.interval.is_some()
+                && (!o.apply || o.choice != Choice::Stop || !o.by_resource.is_empty())
         {
             return Err(USAGE);
         }
@@ -467,14 +484,29 @@ async fn reconcile(api: &Api<'_>, cfg: &Config, opts: &Options, path: &Path) -> 
     };
     let mut pending = Vec::new();
     let mut deletions = false;
-    for resource in resources(cfg)? {
+    let mut conflicts = false;
+    let selected = resources(cfg)?;
+    if opts
+        .by_resource
+        .keys()
+        .any(|name| !selected.iter().any(|r| r.name == name))
+    {
+        return Err("Unknown Postman resource in --resolve");
+    }
+    for resource in selected {
         let (remote, _) = resource.fetch(api).await?;
         let name = resource.name;
         let original = base.as_ref().map(|b| &b.resources[name]);
         let edited = local.as_ref().map(|d| &d.resources[name]);
-        let candidate = merge::merge(original, edited, Some(&remote), "", opts.choice)
-            .inspect_err(|_| eprintln!("Conflict in {name}"))?
-            .ok_or(INVALID)?;
+        let choice = opts.by_resource.get(name).copied().unwrap_or(opts.choice);
+        let candidate = match merge::merge(original, edited, Some(&remote), "", choice) {
+            Err(merge::CONFLICT) => {
+                eprintln!("Conflict in {name}");
+                conflicts = true;
+                continue;
+            }
+            result => result?.ok_or(INVALID)?,
+        };
         resource.validate(&candidate)?;
         let upload = candidate != remote;
         let download = edited != Some(&candidate);
@@ -500,6 +532,9 @@ async fn reconcile(api: &Api<'_>, cfg: &Config, opts: &Options, path: &Path) -> 
             });
         }
         next.resources.insert(name.to_owned(), candidate);
+    }
+    if conflicts {
+        return Err(merge::CONFLICT);
     }
     if serde_json::to_vec_pretty(&next).map_err(|_| INVALID)?.len() > MAX {
         return Err(LIMIT);
