@@ -91,11 +91,11 @@ fn prepare(bytes: &[u8], options: Options) -> Result<Plan, &'static str> {
         }
         for (target, step) in requests.iter_mut().zip(steps) {
             step.validate()?;
-            if !step.capture.is_empty() {
-                if step.capture == "base_url" || !captures.insert(step.capture.clone()) {
+            for name in step.outputs() {
+                if name == "base_url" || !captures.insert(name.to_owned()) {
                     return Err("Use unique output names other than base_url");
                 }
-                env.variables.remove(&step.capture);
+                env.variables.remove(name);
             }
             target.step = step;
         }
@@ -150,9 +150,9 @@ fn prepare(bytes: &[u8], options: Options) -> Result<Plan, &'static str> {
             );
         }
         // A placeholder validates later templates without populating the real execution scope.
-        if !item.step.capture.is_empty() {
+        for name in item.step.outputs() {
             preflight.variables.insert(
-                item.step.capture.clone(),
+                name.to_owned(),
                 EnvironmentValue {
                     value: "1".into(),
                     enabled: true,

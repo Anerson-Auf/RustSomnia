@@ -16,3 +16,17 @@ Each iteration starts without the output names, even if they exist in the active
 Save scenario replaces the local preset for the current folder or workspace. It stores request IDs, order, delays, settings and rules in desktop state. Use variable references for sensitive expectations. The active environment, output values and response bodies are excluded. Load scenario resolves the current requests and refuses to load if a step is missing.
 
 Choose `Copy checks` to copy a JSON array in the order of the selected steps. Each entry describes one request. The array excludes request content, environment values and results. Replace literal expectations with variable references before copying. The file is limited to 1 MiB. Keep requests in the same order in the target collection.
+
+## Multiple checks and outputs
+
+In the step editor, paste the following object into JSON rules. For the CLI, put it under the step's `rules` key in the `--checks` file.
+
+```json
+{
+  "schema": {"type": "object", "required": ["id", "total", "currency"]},
+  "numbers": [{"pointer": "/total", "min": 0.01, "max": 500}],
+  "captures": {"order_id": "/id", "unit": "/currency"}
+}
+```
+
+All checks must pass before any output is published. A rule set accepts one offline JSON Schema, up to 32 inclusive numeric ranges and 16 named captures, within 64 KiB. Numeric comparisons use floating point and reject values beyond the safe integer range. Keep concurrency at 1 for outputs. A failed rule stops the chain. For privacy, Copy checks accepts structural schemas and rejects keywords such as `const` or `examples` that could carry literal data.

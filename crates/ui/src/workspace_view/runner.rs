@@ -364,10 +364,10 @@ impl InsomniaAppView {
             if request.method.is_stream() || request.url.trim().is_empty() {
                 return Err("Check selected HTTP request URLs");
             }
-            if !entry.step.capture.is_empty()
-                && let Some(env) = &mut env
-            {
-                env.variables.remove(&entry.step.capture);
+            if let Some(env) = &mut env {
+                for name in entry.step.outputs() {
+                    env.variables.remove(name);
+                }
             }
             targets.push(Target {
                 step: entry.step.clone(),

@@ -5,6 +5,12 @@ pub(super) fn tr(text: &str) -> &str {
         return text;
     }
     match text {
+        "JSON rules (schema, numbers, captures)" => "Правила JSON (schema, numbers, captures)",
+        "JSON Schema mismatch" => "Ответ не соответствует JSON Schema",
+        "JSON number outside range" => "Число в JSON вне диапазона",
+        "Expected a JSON number in range" => "Нужно число в допустимом диапазоне",
+        "Invalid JSON rules" => "Некорректные правила JSON",
+        "Invalid or external JSON Schema" => "Схема некорректна или содержит внешние ссылки",
         "Use an interval of 1 ms to 24 h" => "Задайте интервал от 1 мс до 24 ч",
         "Repeat GET, HEAD or OPTIONS · 30s, 250ms, 1.5s, 2min" => {
             "Повтор GET, HEAD или OPTIONS · 30 с, 250 мс, 1,5 с, 2 мин"

@@ -85,7 +85,7 @@ async fn execute(
     let elapsed_ms = start.elapsed().as_millis() as u64;
     let rule = match &result {
         Ok(Ok(response)) => item.step.check(response, elapsed_ms, expected.as_deref()),
-        _ => Ok(None),
+        _ => Ok(Vec::new()),
     };
     let (status, bytes, body, failure) = match result {
         Ok(Ok(response)) => {
@@ -111,8 +111,10 @@ async fn execute(
         ),
     };
     let issue = match rule {
-        Ok(Some(value)) if failure.is_none() => {
-            outputs.put(&item.step.capture, value);
+        Ok(values) if failure.is_none() => {
+            for (key, value) in values {
+                outputs.put(&key, value);
+            }
             None
         }
         Err(msg) => Some(msg),

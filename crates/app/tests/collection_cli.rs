@@ -123,19 +123,20 @@ fn cli_passes_output_and_skips_failed_dependencies() {
     let dir = tempfile::tempdir().unwrap();
     fixture(
         &dir,
-        r#"{"request":{"method":"POST","url":"{{base_url}}/orders"}},{"request":{"method":"GET","url":"{{base_url}}/orders/{{order_id}}"}}"#,
+        r#"{"request":{"method":"POST","url":"{{base_url}}/orders"}},{"request":{"method":"GET","url":"{{base_url}}/orders/{{order_id}}?n={{count}}"}}"#,
     );
-    std::fs::write(dir.path().join("checks.json"),r#"[{"status":201,"pointer":"/id","capture":"order_id"},{"status":200,"pointer":"/id","expected":"{{order_id}}"}]"#).unwrap();
+    std::fs::write(dir.path().join("checks.json"),r#"[{"status":201,"rules":{"schema":{"type":"object","required":["count"]},"numbers":[{"pointer":"/count","min":1,"max":5}],"captures":{"order_id":"/id","count":"/count"}}},{"status":200,"pointer":"/id","expected":"{{order_id}}"}]"#).unwrap();
     std::fs::write(dir.path().join("vars.json"), r#"{"order_id":"stale"}"#).unwrap();
     let socket = TcpListener::bind("127.0.0.1:0").unwrap();
     socket.set_nonblocking(true).unwrap();
     let origin = format!("http://{}", socket.local_addr().unwrap());
     let server = std::thread::spawn(move || {
         for (verb, status, body) in [
-            ("POST /orders ", 201, r#"{"id":"sample-123"}"#),
-            ("GET /orders/sample-123 ", 200, r#"{"id":"sample-123"}"#),
+            ("POST /orders ", 201, r#"{"id":"sample-123","count":3}"#),
+            ("GET /orders/sample-123?n=3 ", 200, r#"{"id":"sample-123"}"#),
             ("POST /orders ", 201, "{}"),
-            ("POST /orders ", 409, r#"{"id":"sample-123"}"#),
+            ("POST /orders ", 201, r#"{"count":2}"#),
+            ("POST /orders ", 409, r#"{"id":"sample-123","count":3}"#),
         ] {
             let start = std::time::Instant::now();
             let mut socket = loop {
@@ -165,7 +166,12 @@ fn cli_passes_output_and_skips_failed_dependencies() {
             write!(socket,"HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
         }
     });
-    for (name, expected) in [("ok.xml", 0), ("skip.xml", 1), ("status.xml", 1)] {
+    for (name, expected) in [
+        ("ok.xml", 0),
+        ("schema.xml", 1),
+        ("skip.xml", 1),
+        ("status.xml", 1),
+    ] {
         let out = run(
             &dir,
             &origin,
@@ -182,6 +188,7 @@ fn cli_passes_output_and_skips_failed_dependencies() {
         assert_eq!(out.status.code(), Some(expected), "{out:?}");
         let xml = std::fs::read_to_string(dir.path().join(name)).unwrap();
         assert_eq!(xml.contains("<skipped "), expected == 1);
+        assert_eq!(xml.contains("JSON Schema mismatch"), name == "schema.xml");
         assert_eq!(xml.contains("JSON field missing"), name == "skip.xml");
         assert_eq!(
             xml.contains("Expected HTTP 201, received HTTP 409"),
