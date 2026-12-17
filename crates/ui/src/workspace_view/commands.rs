@@ -20,6 +20,7 @@ pub(super) enum Action {
     FullResponse,
     New,
     Import,
+    SpecEditor,
     ImportUrl,
     Generate,
     Migrate,
@@ -85,6 +86,7 @@ pub(super) const COMMANDS: &[(Action, &str, &str)] = &[
     (Close, "Close tab", "Ctrl+W"),
     (Next, "Next tab", "Ctrl+Tab"),
     (Previous, "Previous tab", "Ctrl+Shift+Tab"),
+    (SpecEditor, "OpenAPI editor", ""),
     (Import, "Paste cURL", "Ctrl+Shift+V"),
     (
         Migrate,
@@ -214,6 +216,14 @@ impl InsomniaAppView {
             w.prevent_default();
             return;
         }
+        if self.contract.as_ref().is_some_and(|s| s.visible) {
+            if key == "escape" {
+                self.hide_contract(cx);
+                cx.stop_propagation();
+                w.prevent_default();
+            }
+            return;
+        }
         if self.browser.is_some() {
             if !self.browser_key(key, m.control || m.platform, w, cx) {
                 return;
@@ -287,6 +297,7 @@ impl InsomniaAppView {
                 return cx.notify();
             }
             New => return self.draft(transfer::blank(), None, w, cx),
+            SpecEditor => return self.edit_contract(w, cx),
             ImportUrl => return self.form(Form::ImportUrl, "", w, cx),
             Generate => return self.show(Menu::Generate, w, cx),
             Migrate => return self.import_collection(w, cx),

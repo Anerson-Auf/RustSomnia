@@ -2,6 +2,7 @@ mod automation;
 mod commands;
 mod generate;
 pub(crate) mod session;
+mod spec_editor;
 use session::Desktop;
 mod duration;
 mod editor;
@@ -134,6 +135,7 @@ pub struct InsomniaAppView {
     update_phase: UpdatePhase,
     held: Option<String>,
     runner: Option<runner::Runner>,
+    contract: Option<spec_editor::Draft>,
     browser: Option<migration::Browser>,
     repeat: Option<(Uuid, Uuid, Duration)>,
 }
@@ -198,6 +200,7 @@ impl InsomniaAppView {
             update_phase: UpdatePhase::Idle,
             held: None,
             runner: None,
+            contract: None,
             browser: None,
             repeat: None,
         };

@@ -5,6 +5,21 @@ pub(super) fn tr(text: &str) -> &str {
         return text;
     }
     match text {
+        "OpenAPI editor" => "Редактор OpenAPI",
+        "Check active response" => "Проверить текущий ответ",
+        "Operation ID or METHOD /path" => "ID операции или МЕТОД /путь",
+        "Open file" => "Открыть файл",
+        "Validate and compare" => "Проверить и сравнить",
+        "Save a copy" => "Сохранить копию",
+        "Open a file or paste YAML or JSON" => "Откройте файл или вставьте YAML или JSON",
+        "Save a copy or clear the editor before opening another file" => {
+            "Сохраните копию или очистите редактор перед открытием другого файла"
+        }
+        "Send a request first. A complete response up to 4 MiB is required." => {
+            "Отправьте запрос. Нужен полный ответ до 4 МиБ."
+        }
+        "Copy saved" => "Копия сохранена",
+        "Checking…" => "Проверка…",
         "Use an interval of 1 ms to 24 h" => "Задайте интервал от 1 мс до 24 ч",
         "Repeat GET, HEAD or OPTIONS · 30s, 250ms, 1.5s, 2min" => {
             "Повтор GET, HEAD или OPTIONS · 30 с, 250 мс, 1,5 с, 2 мин"
