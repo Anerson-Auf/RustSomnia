@@ -187,6 +187,7 @@ fn imports_graphql_variables_and_exposes_the_transport_and_errors() {
         "body":{"mode":"graphql","graphql":{"query":"query Find($id: ID!) { item(id: $id) { id } }",
             "variables":"{\"id\":42}","operationName":"Find"}}},
         "event":[event("prerequest",r#"
+            pm.expect(pm.info.eventName).to.equal('beforeQuery')
             pm.expect(pm.request.auth.type).to.equal('bearer')
             pm.expect(pm.request.auth.parameters().get('token')).to.equal('{{key}}')
             pm.expect(pm.request.query).to.include('query Find')
@@ -194,7 +195,8 @@ fn imports_graphql_variables_and_exposes_the_transport_and_errors() {
         "#),event("test",after)]})
     };
     let doc = json!({"info":{"name":"GraphQL"},"variable":[{"key":"key","value":"fixture"}],"item":[
-        item(r#"pm.response.to.have.statusCode(200)
+        item(r#"pm.expect(pm.info.eventName).to.equal('afterResponse')
+            pm.response.to.have.statusCode(200)
             pm.response.to.have.header('Content-Type')
             pm.response.to.be.ok
             pm.expect(pm.response.data.id).to.equal(42)
@@ -392,6 +394,7 @@ fn official_sdk_persists_scopes_and_checks_responses_without_changing_the_server
     )
     .unwrap();
     let before = r#"
+        pm.expect(pm.info.eventName).to.equal('prerequest')
         pm.expect(pm.info.iterationCount).to.equal(1)
         pm.expect(pm.info.requestId).to.equal('first')
         pm.expect(Array.from(pm.execution.location)).to.eql(['Shop','Items','One'])
@@ -406,6 +409,7 @@ fn official_sdk_persists_scopes_and_checks_responses_without_changing_the_server
         pm.cookies.jar().set(pm.variables.get('base_url'),'session','fixture',err=>{if(err)throw err})
     "#;
     let after = r#"
+        pm.expect(pm.info.eventName).to.equal('test')
         pm.test('schema',()=>pm.response.to.have.jsonSchema({type:'object',required:['id']}))
         pm.test('timer',done=>setTimeout(done,5))
         pm.test.skip('pending')

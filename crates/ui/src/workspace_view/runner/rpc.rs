@@ -352,22 +352,24 @@ mod tests {
             };
             let mut step = scenario::Step::default();
             let scripts = &mut step.javascript;
-            scripts.before =
-                r#"pm.expect(pm.request.methodPath).to.match(/^grpc\.health\.v1\.Health\./)
+            scripts.before = r#"pm.expect(pm.info.eventName).to.equal("beforeInvoke")
+                pm.expect(pm.request.methodPath).to.match(/^grpc\.health\.v1\.Health\./)
                 pm.expect(pm.request.metadata.get('x-test')).to.equal('private')
                 pm.expect(pm.request.messages.idx(0).data).to.eql({})
                 pm.environment.set('count','0')"#
-                    .into();
+                .into();
             scripts.message = if fail {
                 "pm.test('bad',()=>pm.expect(pm.message.data.status).to.equal(999))"
             } else {
-                r#"pm.expect(pm.message.data.status).to.equal(1)
+                r#"pm.expect(pm.info.eventName).to.equal("onIncomingMessage")
+                  pm.expect(pm.message.data.status).to.equal(1)
                   pm.expect(pm.message.timestamp).to.be.instanceOf(Date)
                   pm.expect(pm.request.messages.idx(0).timestamp).to.be.instanceOf(Date)
                   pm.environment.set('count',String(+pm.environment.get('count')+1))"#
             }
             .into();
-            scripts.after=r#"pm.expect(pm.response.messages.idx(0).data.status).to.equal(1)
+            scripts.after=r#"pm.expect(pm.info.eventName).to.equal("afterResponse")
+                pm.expect(pm.response.messages.idx(0).data.status).to.equal(1)
                 pm.expect(pm.response.messages.idx(0).timestamp).to.be.instanceOf(Date)
                 pm.expect(pm.environment.get('count')).to.equal('1')
                 pm.expect(pm.response.statusCode).to.equal(pm.request.methodPath.endsWith('Watch') ? undefined : 0)

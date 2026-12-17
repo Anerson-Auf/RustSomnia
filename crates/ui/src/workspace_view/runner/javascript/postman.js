@@ -301,11 +301,12 @@
                 /^\s*(?:#.*\n\s*)*(?:query\b|mutation\b|subscription\b|fragment\b|\{)/.test(payload.query)
         } catch { return false }
     }
+    const graph = isGraph()
     const fields = input.grpc
         ? "(" + rpcFields.toString() + ")(pm,JSON.parse(" + JSON.stringify(JSON.stringify(input.grpc)) + "))"
         : input.kafka ? "(" + kafkaFields.toString() + ")(pm,JSON.parse(" + JSON.stringify(JSON.stringify(input.kafka)) + "))"
         : input.mcp ? "(" + mcpFields.toString() + ")(pm,JSON.parse(" + JSON.stringify(JSON.stringify(input.mcp)) + "))"
-        : isGraph() ? "(" + graphFields.toString() + ")(pm)" : "{}"
+        : graph ? "(" + graphFields.toString() + ")(pm)" : "{}"
     const source = size + `
         await (async (pm) => {
             const insomnia = pm, expect = pm.expect
@@ -320,7 +321,10 @@
             skipRequest:{value:() => { pm.execution.skipRequest(); throw Error() }}
         })}}))
     `
-    emit("execute", "r", {listen:info.eventName, script:{exec:[source]}}, context, options)
+    const eventName = input.grpc
+        ? input.grpc.message ? "onIncomingMessage" : input.grpc.response ? "afterResponse" : "beforeInvoke"
+        : graph ? response ? "afterResponse" : "beforeQuery" : info.eventName
+    emit("execute", "r", {listen:eventName, script:{exec:[source]}}, context, options)
 
     function finish() {
         const next = input.nested ? undefined : result.return.nextRequest

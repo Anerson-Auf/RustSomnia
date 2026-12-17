@@ -45,6 +45,8 @@ The installer fetches the 6.9.0 npm archive without running package scripts. For
 
 The SDK supplies request and response objects, Chai assertions, JSON Schema checks, callback tests, timers, legacy scripts and bundled modules such as `require("lodash")`. Use `pm.request.url.addQueryParams("page=2")` to change the query on the approved origin. `pm.info` includes the iteration count. Imported IDs and collection paths are available through `pm.info.requestId` and `pm.execution.location`.
 
+The SDK follows [Postman event names](https://learning.postman.com/docs/tests-and-scripts/write-scripts/postman-sandbox-reference/pm-info/). Use `pm.info.eventName` to distinguish `beforeInvoke`, `onIncomingMessage` and `afterResponse` for gRPC. GraphQL uses `beforeQuery` and `afterResponse`. HTTP keeps `prerequest` and `test`.
+
 The SDK includes structured query parameters in `pm.request.url.query`. Use `upsert`, `add` or `remove` to edit the outgoing query without changing the saved request. Scripts can update `pm.request.auth.parameters()` for Basic, Bearer and API key credentials. Host and framing headers stay protected.
 
 Local, data, environment, collection and global variables have separate scopes. Runner keeps changes, the script cookie jar and `pm.vault` in memory for the iteration. The vault starts empty. It has no connection to Postman Vault or the OS credential store. The desktop preview shows visualizer templates and data as plain text. It never executes embedded HTML.
