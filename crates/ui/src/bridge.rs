@@ -57,6 +57,13 @@ pub struct Login {
     pub issuer: String,
 }
 pub trait AppServices: Send + Sync + 'static {
+    fn temporary_http(&self) -> SharedServices;
+    fn script_cookies(
+        &self,
+        origin: &str,
+        method: &str,
+        args: &serde_json::Value,
+    ) -> Result<serde_json::Value, &'static str>;
     fn edit_workspace(
         &self,
         workspace: Uuid,

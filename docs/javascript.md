@@ -51,7 +51,9 @@ The SDK follows [Postman event names](https://learning.postman.com/docs/tests-an
 
 The SDK includes structured query parameters in `pm.request.url.query`. Use `upsert`, `add` or `remove` to edit the outgoing query without changing the saved request. Scripts can update `pm.request.auth.parameters()` for Basic, Bearer and API key credentials. Host and framing headers stay protected.
 
-Local, data, environment, collection and global variables have separate scopes. Runner keeps changes, the script cookie jar and `pm.vault` in memory for the iteration. The vault starts empty. It has no connection to Postman Vault or the OS credential store. The desktop preview shows visualizer templates and data as plain text. It never executes embedded HTML.
+Local, data, environment, collection and global variables have separate scopes. Runner keeps changes, the script cookie jar and `pm.vault` in memory for the iteration. When the SDK runs scripts, requests in the same iteration share a temporary HTTP client. This includes auxiliary and referenced requests. Use `pm.cookies` to read the matching cookies at the start of a hook. Use `pm.cookies.jar()` to set, get, remove or clear cookies for the approved host. Changes apply to the next HTTP send. Saved workspace cookies stay separate. Each iteration starts with an empty jar.
+
+The vault starts empty. It has no connection to Postman Vault or the OS credential store. The desktop preview shows visualizer templates and data as plain text. It never executes embedded HTML.
 
 To use `pm.require("npm:my-helper")`, pass `--postman-packages packages.json` with reviewed CommonJS source. Runner only loads modules you supply and the SDK's built-ins. The package file limit is 1 MiB.
 

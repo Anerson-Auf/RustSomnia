@@ -24,15 +24,48 @@ use insomnia_storage::{SqliteStorageError, SqliteWorkspaceRepository};
 
 mod profiles;
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn script_sessions_never_share_or_publish_cookies() {
+        let app = AppContainer::in_memory().unwrap();
+        let first = app.temporary_http();
+        let next = app.temporary_http();
+        let origin = "https://example.test";
+        let args = json!([{"key":"sample","value":"1","domain":"example.test","path":"/"}]);
+        assert!(app.script_cookies(origin, "putCookie", &args).is_err());
+        first.script_cookies(origin, "putCookie", &args).unwrap();
+        assert_eq!(
+            first
+                .script_cookies(origin, "getAllCookies", &json!([]))
+                .unwrap()[0]["value"],
+            "1"
+        );
+        assert_eq!(
+            next.script_cookies(origin, "getAllCookies", &json!([]))
+                .unwrap(),
+            json!([])
+        );
+        assert!(app.sessions.lock().unwrap().is_empty());
+    }
+}
+
 pub struct AppContainer {
     pub storage: SqliteWorkspaceRepository,
     pub http_executor: HttpExecutorAdapter,
     sessions: Mutex<HashMap<SessionScope, Arc<RequestEngine>>>,
     profiles: profiles::Clients,
+    temporary: Option<Arc<RequestEngine>>,
 }
 
 impl AppContainer {
     fn session(&self, scope: SessionScope) -> Arc<RequestEngine> {
+        if let Some(engine) = &self.temporary {
+            return engine.clone();
+        }
         let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         sessions
             .entry(scope)
@@ -69,6 +102,7 @@ impl AppContainer {
             http_executor,
             sessions: Mutex::default(),
             profiles: Default::default(),
+            temporary: None,
         })
     }
 
@@ -82,6 +116,7 @@ impl AppContainer {
             http_executor,
             sessions: Mutex::default(),
             profiles: Default::default(),
+            temporary: None,
         })
     }
 
@@ -199,6 +234,28 @@ pub fn default_database_path() -> PathBuf {
 }
 
 impl AppServices for AppContainer {
+    fn temporary_http(&self) -> insomnia_ui::bridge::SharedServices {
+        Arc::new(Self {
+            storage: self.storage.clone(),
+            http_executor: self.http_executor.clone(),
+            sessions: Mutex::default(),
+            profiles: Default::default(),
+            temporary: Some(Arc::new(RequestEngine::new())),
+        })
+    }
+
+    fn script_cookies(
+        &self,
+        origin: &str,
+        method: &str,
+        args: &serde_json::Value,
+    ) -> Result<serde_json::Value, &'static str> {
+        self.temporary
+            .as_ref()
+            .ok_or("Missing temporary cookie jar")?
+            .cookies()
+            .script(origin, method, args)
+    }
     fn edit_workspace(
         &self,
         workspace: Uuid,

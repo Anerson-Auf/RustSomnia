@@ -19,6 +19,10 @@ pub(super) struct Host<'a> {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 enum Call {
+    Cookies {
+        method: String,
+        args: Value,
+    },
     Send {
         request: Value,
     },
@@ -39,10 +43,12 @@ impl Host<'_> {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value, &'static str>> + Send + 'a>>
     {
         Box::pin(async move {
-            if self.calls.fetch_add(1, Ordering::Relaxed) >= 10 {
+            let op: Call = serde_json::from_slice(line).map_err(|_| BLOCKED)?;
+            if !matches!(op, Call::Cookies { .. })
+                && self.calls.fetch_add(1, Ordering::Relaxed) >= 10
+            {
                 return Err(BLOCKED);
             }
-            let op: Call = serde_json::from_slice(line).map_err(|_| BLOCKED)?;
             let mut env = self.env.clone();
             let mut child = Run {
                 services: Some(self.services.clone()),
@@ -51,6 +57,10 @@ impl Host<'_> {
                 ..Default::default()
             };
             let (mut req, position) = match op {
+                Call::Cookies { method, args } => {
+                    let value = self.services.script_cookies(self.fixed, &method, &args)?;
+                    return Ok(json!({"value":value}));
+                }
                 Call::Send { request } => {
                     let req =
                         migration::postman::request(&json!({"request":request}), &Value::Null)

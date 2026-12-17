@@ -62,6 +62,11 @@
     }
 
     function store(method, args) {
+        if (input.managed) {
+            const out = JSON.parse(exchange(JSON.stringify({op:"cookies",method,args})))
+            if (!out || out.error) throw Error()
+            return out.value ?? undefined
+        }
         const [domain, path, key] = args
         const match = (c, d, p, k) => c.domain === d && c.path === p && c.key === k
         if (method === "putCookie" || method === "updateCookie") {

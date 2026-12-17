@@ -159,7 +159,8 @@ pub(super) async fn invoke<T: serde::de::DeserializeOwned>(
         stdin.write_all(&bytes).await?;
         stdin.write_all(b"\n").await?;
         let mut stdout = tokio::io::BufReader::new(child.stdout.take().unwrap());
-        for _ in 0..=10 {
+        // Cookie operations share the worker pipe. The host still caps HTTP calls separately.
+        for _ in 0..=128 {
             let mut line = Vec::new();
             tokio::time::timeout(
                 Duration::from_secs(3),
