@@ -135,6 +135,7 @@ fn cli_passes_output_and_skips_failed_dependencies() {
             ("POST /orders ", 201, r#"{"id":"sample-123"}"#),
             ("GET /orders/sample-123 ", 200, r#"{"id":"sample-123"}"#),
             ("POST /orders ", 201, "{}"),
+            ("POST /orders ", 409, r#"{"id":"sample-123"}"#),
         ] {
             let start = std::time::Instant::now();
             let mut socket = loop {
@@ -164,7 +165,7 @@ fn cli_passes_output_and_skips_failed_dependencies() {
             write!(socket,"HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
         }
     });
-    for (name, expected) in [("ok.xml", 0), ("skip.xml", 1)] {
+    for (name, expected) in [("ok.xml", 0), ("skip.xml", 1), ("status.xml", 1)] {
         let out = run(
             &dir,
             &origin,
@@ -181,7 +182,11 @@ fn cli_passes_output_and_skips_failed_dependencies() {
         assert_eq!(out.status.code(), Some(expected), "{out:?}");
         let xml = std::fs::read_to_string(dir.path().join(name)).unwrap();
         assert_eq!(xml.contains("<skipped "), expected == 1);
-        assert_eq!(xml.contains("JSON field missing"), expected == 1);
+        assert_eq!(xml.contains("JSON field missing"), name == "skip.xml");
+        assert_eq!(
+            xml.contains("Expected HTTP 201, received HTTP 409"),
+            name == "status.xml"
+        );
         assert!(!xml.contains("sample-123") && !xml.contains("stale"));
     }
     server.join().unwrap();

@@ -175,7 +175,7 @@ fn prepare(bytes: &[u8], options: Options) -> Result<Plan, &'static str> {
     })
 }
 
-fn report(mut rows: Vec<engine::Record>, tests: usize) -> Report {
+fn report(mut rows: Vec<engine::Record>, tests: usize, targets: &[engine::Target]) -> Report {
     rows.sort_unstable_by_key(|r| r.number);
     let skipped = tests - rows.len();
     let failures = rows.iter().filter(|r| !r.success).count();
@@ -191,11 +191,14 @@ fn report(mut rows: Vec<engine::Record>, tests: usize) -> Report {
             r.elapsed_ms as f64 / 1000.
         );
         if !r.success {
-            let reason = r.issue.map(str::to_owned).unwrap_or_else(|| {
-                r.status
-                    .map(|s| format!("HTTP {s} failed checks"))
-                    .unwrap_or_else(|| "Transport error or timeout".into())
-            });
+            let reason = targets[r.target]
+                .step
+                .failure_detail(&r, |s| s)
+                .unwrap_or_else(|| {
+                    r.status
+                        .map(|s| format!("HTTP {s} failed checks"))
+                        .unwrap_or_else(|| "Transport error or timeout".into())
+                });
             let _ = write!(junit, "<failure message=\"{reason}\"/>");
         }
         junit.push_str("</testcase>\n");
@@ -224,6 +227,7 @@ pub async fn run(
     let plan = prepare(bytes, options)?;
     let total = plan.order.len();
     let chained = plan.chained;
+    let targets = plan.targets.clone();
     let (_control, paused) = watch::channel(false);
     let (tx, mut rx) = mpsc::channel(128);
     let send = engine::run(services, Arc::new(plan), paused, tx);
@@ -241,5 +245,5 @@ pub async fn run(
     {
         return Err("Incomplete run");
     }
-    Ok(report(rows, total))
+    Ok(report(rows, total, &targets))
 }

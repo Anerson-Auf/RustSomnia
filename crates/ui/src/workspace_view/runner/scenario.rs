@@ -18,6 +18,32 @@ fn name_ok(s: &str) -> bool {
 }
 
 impl Step {
+    // Both the desktop and JUnit expose only numeric measurements and fixed messages.
+    pub(super) fn failure_detail(
+        &self,
+        rec: &engine::Record,
+        translate: fn(&str) -> &str,
+    ) -> Option<String> {
+        let issue = rec.issue?;
+        Some(match (issue, self.status, rec.status, self.max_ms) {
+            ("Step status mismatch", Some(want), Some(got), _) => format!(
+                "{} HTTP {want}, {} HTTP {got}",
+                translate("Expected"),
+                translate("received")
+            ),
+            ("Step too slow", _, _, Some(limit)) => format!(
+                "{} {limit} ms, {} {} ms",
+                translate("Time limit"),
+                translate("elapsed"),
+                rec.elapsed_ms
+            ),
+            ("JSON value mismatch", ..) => {
+                format!("{} ({})", translate(issue), translate("values hidden"))
+            }
+            _ => translate(issue).to_owned(),
+        })
+    }
+
     pub(super) fn validate(&self) -> Result<(), &'static str> {
         if self.status.is_some_and(|s| !(100..600).contains(&s)) {
             return Err("Use a status from 100 to 599");
@@ -217,6 +243,35 @@ mod tests {
             details: String::new(),
             full_body: None,
         }
+    }
+
+    #[test]
+    fn failure_details_show_measurements_but_never_templates_or_values() {
+        let step = Step {
+            status: Some(201),
+            max_ms: Some(75),
+            header: "private header".into(),
+            expected: "private literal".into(),
+            pointer: "/private".into(),
+            ..Step::default()
+        };
+        let mut row = engine::Record {
+            number: 1,
+            target: 0,
+            status: Some(409),
+            elapsed_ms: 91,
+            bytes: 1024,
+            issue: Some("Step status mismatch"),
+            success: false,
+        };
+        let detail = |r: &engine::Record| step.failure_detail(r, |text| text).unwrap();
+        assert_eq!(detail(&row), "Expected HTTP 201, received HTTP 409");
+        row.issue = Some("Step too slow");
+        assert_eq!(detail(&row), "Time limit 75 ms, elapsed 91 ms");
+        row.issue = Some("JSON value mismatch");
+        assert_eq!(detail(&row), "JSON value mismatch (values hidden)");
+        row.issue = None;
+        assert!(step.failure_detail(&row, |text| text).is_none());
     }
 
     #[test]

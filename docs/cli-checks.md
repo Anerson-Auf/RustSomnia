@@ -20,3 +20,5 @@ rustsomnia-run collection.json --origin http://127.0.0.1:8080 --allow-writes --c
 Each rule supports an exact `status`, a positive time limit in `max_ms`, a required `header`, a JSON `pointer`, an `expected` literal or variable reference, and a `capture` name. Common status and content-type checks also apply. Use variables from a private environment file for sensitive expectations. The desktop Runner's `Copy checks` output uses this format. Match the selected steps to the collection order before running.
 
 Captures require concurrency 1, an explicit origin followed by a slash or `{{base_url}}/`, and static header names. The runner clears output names from the initial environment. A capture requires a successful 2xx response and a nonempty scalar. A missing output stops the sequence. Remaining steps are marked as skipped in JUnit. The runner never retries a write automatically.
+
+JUnit reports the expected and observed HTTP status or time limit and elapsed milliseconds when a step fails one of those checks. A failed JSON comparison hides both values.
