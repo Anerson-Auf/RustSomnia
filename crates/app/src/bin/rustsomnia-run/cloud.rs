@@ -69,6 +69,70 @@ pub(super) fn vault(binding: &str) -> Result<(String, String)> {
     Ok((name.into(), value))
 }
 
+impl Region {
+    fn base(&self) -> &'static str {
+        match self {
+            Self::Us => "https://api.postman.com",
+            Self::Eu => "https://api.eu.postman.com",
+        }
+    }
+}
+
+struct Api<'a> {
+    base: &'a str,
+    key: HeaderValue,
+    client: Client,
+}
+
+impl<'a> Api<'a> {
+    fn new(base: &'a str, key: &str) -> Result<Self> {
+        if key.is_empty() || key.len() > 1024 || !key.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err(KEY);
+        }
+        let mut key = HeaderValue::from_str(key).map_err(|_| KEY)?;
+        key.set_sensitive(true);
+        let client = Client::builder()
+            .no_proxy()
+            .redirect(Policy::none())
+            .referer(false)
+            .retry(reqwest::retry::never())
+            .timeout(Duration::from_secs(20))
+            .build()
+            .map_err(|_| FAILED)?;
+        Ok(Self { base, key, client })
+    }
+
+    async fn get(&self, path: String, max: usize) -> Result<Value> {
+        let req = self
+            .client
+            .get(format!("{}/{path}", self.base))
+            .header("X-API-Key", self.key.clone());
+        let mut res = req.send().await.map_err(|_| FAILED)?;
+        match res.status().as_u16() {
+            200 => {}
+            401 | 403 => return Err("Postman rejected the API key or resource permission"),
+            404 => return Err("Postman resource not found"),
+            429 => return Err("Postman API rate limit reached"),
+            _ => return Err(FAILED),
+        }
+        if res.content_length().is_some_and(|n| n > max as u64) {
+            return Err(LIMIT);
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = res.chunk().await.map_err(|_| FAILED)? {
+            if chunk.len() > max - bytes.len() {
+                return Err(LIMIT);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        serde_json::from_slice::<Value>(&bytes).map_err(|_| FORMAT)
+    }
+}
+
+#[path = "catalog.rs"]
+mod catalog;
+pub(super) use catalog::list;
+
 impl Config {
     pub fn parse(raw: &[u8]) -> Result<Self> {
         let c: Self = serde_json::from_slice(raw).map_err(|_| INVALID)?;
@@ -89,10 +153,7 @@ impl Config {
         Ok(c)
     }
     pub async fn download(self, allow_scripts: bool) -> Result<Source> {
-        let base = match self.region {
-            Region::Us => "https://api.postman.com",
-            Region::Eu => "https://api.eu.postman.com",
-        };
+        let base = self.region.base();
         let key = std::env::var("POSTMAN_API_KEY").map_err(|_| KEY)?;
         self.load(base, &key, allow_scripts).await
     }
@@ -100,46 +161,10 @@ impl Config {
         if !allow_scripts && !self.packages.is_empty() {
             return Err("Postman packages require --allow-scripts");
         }
-        if key.is_empty() || key.len() > 1024 || !key.bytes().all(|b| b.is_ascii_graphic()) {
-            return Err(KEY);
-        }
-        let mut key = HeaderValue::from_str(key).map_err(|_| KEY)?;
-        key.set_sensitive(true);
-        let client = Client::builder()
-            .no_proxy()
-            .redirect(Policy::none())
-            .referer(false)
-            .retry(reqwest::retry::never())
-            .timeout(Duration::from_secs(20))
-            .build()
-            .map_err(|_| FAILED)?;
-        let get = |path: String, max: usize| {
-            let req = client
-                .get(format!("{base}/{path}"))
-                .header("X-API-Key", key.clone());
-            async move {
-                let mut res = req.send().await.map_err(|_| FAILED)?;
-                match res.status().as_u16() {
-                    200 => {}
-                    401 | 403 => return Err("Postman rejected the API key or resource permission"),
-                    404 => return Err("Postman resource not found"),
-                    429 => return Err("Postman API rate limit reached"),
-                    _ => return Err(FAILED),
-                }
-                if res.content_length().is_some_and(|n| n > max as u64) {
-                    return Err(LIMIT);
-                }
-                let mut bytes = Vec::new();
-                while let Some(chunk) = res.chunk().await.map_err(|_| FAILED)? {
-                    if chunk.len() > max - bytes.len() {
-                        return Err(LIMIT);
-                    }
-                    bytes.extend_from_slice(&chunk);
-                }
-                serde_json::from_slice::<Value>(&bytes).map_err(|_| FORMAT)
-            }
-        };
-        let res = get(format!("collections/{}", self.collection), 16 * MIB).await?;
+        let api = Api::new(base, key)?;
+        let res = api
+            .get(format!("collections/{}", self.collection), 16 * MIB)
+            .await?;
         let collection = &res["collection"];
         if !collection["item"].is_array() || !collection["info"].is_object() {
             return Err(FORMAT);
@@ -149,16 +174,18 @@ impl Config {
             ..Default::default()
         };
         if let Some(id) = &self.environment {
-            let res = get(format!("environments/{id}"), MIB).await?;
+            let res = api.get(format!("environments/{id}"), MIB).await?;
             source.environment = variables(&res["environment"])?;
         }
         if let Some(id) = &self.globals {
-            let res = get(format!("workspaces/{id}/global-variables"), MIB).await?;
+            let res = api
+                .get(format!("workspaces/{id}/global-variables"), MIB)
+                .await?;
             source.globals = variables(&res)?;
         }
         let mut left = MIB;
         for (alias, id) in &self.packages {
-            let res = get(format!("packages/{id}"), MIB).await?;
+            let res = api.get(format!("packages/{id}"), MIB).await?;
             let package = res.get("data").unwrap_or(&res);
             if package["id"] != *id {
                 return Err(FORMAT);
