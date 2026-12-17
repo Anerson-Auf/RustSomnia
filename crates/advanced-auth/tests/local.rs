@@ -208,6 +208,44 @@ fn signs_only_the_chosen_request() {
 
 #[cfg(windows)]
 #[test]
+fn ntlm_returns_a_final_401_without_resubmitting_credentials() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let call = Call::prepare(request(&format!(
+        "http://{}/check",
+        listener.local_addr().unwrap()
+    )))
+    .unwrap();
+    let task = std::thread::spawn(move || {
+        call.send(
+            Scheme::Ntlm,
+            fields(&[r"EXAMPLE\fixture", "synthetic"]),
+            Duration::from_secs(3),
+            Cancel::default(),
+        )
+    });
+    let (mut socket, headers) = receive(&listener);
+    assert!(headers.contains("Authorization: NTLM "));
+    socket
+        .write_all(
+            concat!(
+                "HTTP/1.1 401 Unauthorized\r\n",
+                "WWW-Authenticate: NTLM\r\n",
+                "Connection: close\r\nContent-Length: 6\r\n\r\ndenied"
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    drop(socket);
+    let reply = task.join().unwrap().unwrap();
+    assert_eq!((reply.status, reply.text.as_str()), (401, "denied"));
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
+#[cfg(windows)]
+#[test]
 fn ntlm_negotiate_uses_only_an_explicit_account() {
     let ntlm = send(Scheme::Ntlm, &["EXAMPLE\\fixture", "synthetic"], true);
     assert!(ntlm.contains("Authorization: NTLM "));
