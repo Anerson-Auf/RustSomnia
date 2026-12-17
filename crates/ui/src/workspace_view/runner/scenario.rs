@@ -436,6 +436,7 @@ mod tests {
     #[test]
     fn no_parallel_or_ambiguous_producers() {
         let entry = || Entry {
+            rpc: None,
             id: Uuid::new_v4(),
             label: String::new(),
             selected: true,

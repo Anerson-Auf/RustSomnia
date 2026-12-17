@@ -25,3 +25,11 @@ The schema picker accepts selected .proto files or one compiled FileDescriptorSe
 ## Batch calls
 
 `Invoke` uses the application request timeout. Use a JSON array for a finite client stream. Server streams return a JSON array at completion. The limits are 128 messages each way, 1 MiB total input and 4 MiB total output.
+
+## Unary calls in Runner
+
+Open a saved call or configure a unary method. Choose Open in Runner. This copies the current method, schema, address, input, metadata and deadline into a temporary step. It does not send anything until you confirm Run. Other HTTP requests start deselected. You can select them, reorder the list and repeat the run.
+
+Use step checks for a JSON pointer, schema, numeric range or elapsed time. The earlier of the call deadline and Runner timeout takes effect. Status 0 means the gRPC call succeeded. A JSON check can still fail. HTTP status and media type checks apply to HTTP steps only.
+
+Unary steps use the original message on every iteration. They do not support datasets, actions, output bindings or scenario export. Save the call in the gRPC client to reuse it. Streams stay in the interactive client.

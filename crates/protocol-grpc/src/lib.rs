@@ -123,6 +123,14 @@ impl Schema {
     pub fn methods(&self) -> impl Iterator<Item = &str> {
         self.methods.keys().map(String::as_str)
     }
+    pub fn validate_unary(&self, name: &str, text: &str) -> Result<()> {
+        let method = self.methods.get(name).ok_or("Select a method")?;
+        if method.is_client_streaming() || method.is_server_streaming() {
+            return Err("Runner accepts unary methods only".into());
+        }
+        messages(method, text).map(|_| ())
+    }
+
     pub fn signature(&self, name: &str) -> Option<String> {
         let m = self.methods.get(name)?;
         Some(format!(

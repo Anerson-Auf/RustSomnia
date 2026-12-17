@@ -158,6 +158,7 @@ mod tests {
     #[test]
     fn exports_only_numeric_expectations_and_fixed_failure_reasons() {
         let target = engine::Target {
+            rpc: None,
             step: scenario::Step {
                 status: Some(201),
                 max_ms: Some(400),

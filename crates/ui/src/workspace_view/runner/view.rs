@@ -103,7 +103,7 @@ impl Runner {
         let count = self.entries.iter().filter(|e| e.selected).count();
         let mut tools = row()
             .flex_wrap()
-            .child(format!("HTTP · {count}/{}", self.entries.len()));
+            .child(format!("{count}/{}", self.entries.len()));
         for (id, label, selected) in [
             ("run-all", "Select all", true),
             ("run-clear", "Clear selection", false),
@@ -466,7 +466,15 @@ impl Report {
                                     .on_click(cx.listener(move |v, _, w, cx| {
                                         v.inspect_result(i, false, w, cx)
                                     }))
-                                    .child(format!("{}  {}", method(&req.method), req.name)),
+                                    .child(format!(
+                                        "{}  {}",
+                                        if report.plan.targets[rec.target].rpc.is_some() {
+                                            "gRPC"
+                                        } else {
+                                            method(&req.method)
+                                        },
+                                        req.name
+                                    )),
                             )
                             .child(format!("{} ms  ·  {} B", rec.elapsed_ms, rec.bytes));
                         if report.selected.is_some() && !select && out.preview.is_some() {

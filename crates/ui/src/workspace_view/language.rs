@@ -5,6 +5,14 @@ pub(super) fn tr(text: &str) -> &str {
         return text;
     }
     match text {
+        "Open in Runner" => "Открыть в Runner",
+        "Close the current Runner first" => "Сначала закройте текущий запуск Runner",
+        "Runner accepts unary methods only" => "Runner поддерживает только одиночные вызовы",
+        "Unary gRPC supports JSON checks and time limits only" => {
+            "Для gRPC доступны только проверки JSON и времени"
+        }
+        "gRPC call failed" => "Не удалось выполнить вызов gRPC",
+        "gRPC call timed out" => "Истекло время вызова gRPC",
         "Open scenario file" => "Открыть файл сценария",
         "Export scenario" => "Экспорт сценария",
         "Export scenario as plain JSON?" => "Экспортировать сценарий в открытом виде?",
@@ -80,7 +88,6 @@ pub(super) fn tr(text: &str) -> &str {
         "Move down  Ctrl+↓" => "Ниже  Ctrl+↓",
         "Save scenario" => "Сохранить сценарий",
         "Load scenario" => "Открыть сценарий",
-        "Saved locally" => "Сценарий сохранён локально",
         "Scenario loaded" => "Сценарий загружен",
         "No saved scenario here" => "Здесь пока нет сохранённого сценария",
         "Save the requests before saving a scenario" => "Сначала сохраните выбранные запросы",

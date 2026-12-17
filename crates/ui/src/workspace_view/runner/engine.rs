@@ -9,6 +9,7 @@ use tokio::{
 
 #[derive(Default)]
 pub(super) struct Target {
+    pub rpc: Option<Arc<unary::Unary>>,
     pub step: scenario::Step,
     pub request: Request,
     pub options: Option<Transport>,
@@ -51,7 +52,7 @@ pub(super) struct Outcome {
 const PREVIEW_SIZE: usize = 32 * 1024;
 const PREVIEW_BUDGET: usize = 8 * 1024 * 1024;
 
-fn preview(response: &ExecutionResponse) -> String {
+pub(super) fn preview(response: &ExecutionResponse) -> String {
     let n = response.body.len().min(PREVIEW_SIZE);
     let mut body = String::from_utf8_lossy(&response.body[..n]).into_owned();
     if response.body_size > n as u64 || response.full_body.is_some() {
@@ -76,6 +77,9 @@ async fn execute(
             .prepare(env.get_or_insert_with(|| Environment::new("Runner")));
     }
     let expected = item.step.expected_variable(env.as_ref());
+    if let Some(rpc) = &item.rpc {
+        return rpc.execute(&plan, index, expected.as_deref()).await;
+    }
     let start = Instant::now();
     let result = timeout(
         plan.timeout,
@@ -225,6 +229,7 @@ mod tests {
             env: None,
             chained: false,
             targets: Arc::new(vec![Target {
+                rpc: None,
                 step: scenario::Step::default(),
                 request: transfer::blank(),
                 options: None,
@@ -273,6 +278,7 @@ mod tests {
         p.chained = true;
         let ts = Arc::get_mut(&mut p.targets).unwrap();
         ts.push(Target {
+            rpc: None,
             step: scenario::Step::default(),
             request: transfer::blank(),
             options: None,
