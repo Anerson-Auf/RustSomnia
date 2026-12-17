@@ -24,7 +24,7 @@ serde_json_path = { version = "0.7", default-features = false }
 serde_json = "1.0.157"
 uuid = { version = "1.26.1", features = ["v4","serde"] }
 gpui-component = { version = "=0.9.1", features = ["tree-sitter"] }
-tokio = { version = "1", features = ["rt", "time", "fs", "sync", "macros"] }
+tokio = { version = "1", features = ["rt", "time", "fs", "sync", "macros", "net", "io-util"] }
 shlex = "2"
 csv = "1.4"
 similar = "2.7"

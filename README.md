@@ -12,6 +12,7 @@ Open Environments with `Ctrl+E` and choose `Use as base` to share enabled, non-s
 - Organize requests in nested folders. Switch environments without editing URLs, inherit folder settings and preview the resolved URL with `Ctrl+Shift+L`.
 - Run a request or a folder with configurable concurrency and delays. Retry failures and export timings and statuses to CSV or JSON.
 - Compare responses with history, query JSON with JSONPath or XML with XPath, and capture a response value for the next request.
+- [Mock a JSON response](docs/local-mock.md) on localhost. Switch between success, error and delay without changing the URL.
 - Browse requests from OpenAPI 3.x, Swagger 2.0, Postman v2, Insomnia v4 JSON or [Insomnia v5 YAML and JSON](docs/insomnia-v5.md) files with `Ctrl+Shift+I`. Choose which requests to import into a new workspace.
 
 ## Your first request

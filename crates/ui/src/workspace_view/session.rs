@@ -140,6 +140,7 @@ impl InsomniaAppView {
         self.tabs.push(t);
     }
     pub(super) fn restore_tabs(&mut self, w: &mut Window, cx: &mut Cx) {
+        self.local_mock = None;
         self.expanded = self.ws().collections.iter().map(|f| f.id).collect();
         if self.desktop.no_restore {
             return;

@@ -378,6 +378,20 @@ pub(super) fn tr(text: &str) -> &str {
         "Request timeout" => "Таймаут запроса",
         "Copy response page" => "Скопировать страницу ответа",
         "Save response body" => "Сохранить тело ответа",
+        "Create local mock from response…" => "Создать локальный мок из ответа…",
+        "Stop the current mock first" => "Сначала остановите текущий мок",
+        "Send a request with a complete JSON response up to 64 KiB" => {
+            "Нужен полный JSON-ответ до 64 КиБ из нового запроса"
+        }
+        "Could not start a local mock" => "Не удалось запустить локальный мок",
+        "Local mock" => "Локальный мок",
+        "Review field names before sharing on 127.0.0.1" => {
+            "Проверьте имена полей перед запуском на 127.0.0.1"
+        }
+        "Start mock" => "Запустить мок",
+        "Mock JSON" => "JSON для мока",
+        "Copy URL" => "Скопировать URL",
+        "Mock URL copied" => "Адрес мока скопирован",
         "Check for updates" => "Проверить обновления",
         "Command palette" => "Палитра команд",
         "Commands" => "Команды",
