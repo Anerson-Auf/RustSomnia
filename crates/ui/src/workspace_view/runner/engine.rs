@@ -15,6 +15,7 @@ pub(super) struct Target {
 
 #[derive(Clone)]
 pub(super) struct Plan {
+    pub checks: Arc<insomnia_plugin_host::Checks>,
     pub workspace: Uuid,
     pub env: Option<Environment>,
     pub targets: Arc<Vec<Target>>,
@@ -36,6 +37,7 @@ pub(super) struct Record {
 }
 
 pub(super) struct Outcome {
+    pub failure: Option<&'static str>,
     pub record: Record,
     pub preview: Option<String>,
 }
@@ -67,14 +69,28 @@ async fn execute(services: SharedServices, plan: Arc<Plan>, index: usize) -> Out
     )
     .await;
     let elapsed_ms = start.elapsed().as_millis() as u64;
-    let (status, bytes, body) = match result {
-        Ok(Ok(response)) => (
-            Some(response.status),
-            response.body_size,
-            preview(&response),
+    let (status, bytes, body, failure) = match result {
+        Ok(Ok(response)) => {
+            let content_type = response
+                .headers
+                .iter()
+                .find(|h| h.name.eq_ignore_ascii_case("content-type"))
+                .map(|h| h.value.as_str());
+            let failure = plan.checks.failure(response.status, content_type);
+            (
+                Some(response.status),
+                response.body_size,
+                preview(&response),
+                failure,
+            )
+        }
+        Ok(Err(e)) => (None, 0, e.to_string().chars().take(2048).collect(), None),
+        Err(_) => (
+            None,
+            0,
+            format!("Timeout {} s", plan.timeout.as_secs()),
+            None,
         ),
-        Ok(Err(e)) => (None, 0, e.to_string().chars().take(2048).collect()),
-        Err(_) => (None, 0, format!("Timeout · {} s", plan.timeout.as_secs())),
     };
     Outcome {
         record: Record {
@@ -83,8 +99,9 @@ async fn execute(services: SharedServices, plan: Arc<Plan>, index: usize) -> Out
             status,
             elapsed_ms,
             bytes,
-            success: status.is_some_and(|s| (200..400).contains(&s)),
+            success: status.is_some() && failure.is_none(),
         },
+        failure,
         preview: Some(body),
     }
 }
@@ -167,6 +184,7 @@ mod tests {
     use super::*;
     fn plan(parallel: usize) -> Plan {
         Plan {
+            checks: Arc::new(insomnia_plugin_host::Checks::http("200-399", "").unwrap()),
             workspace: Uuid::nil(),
             env: None,
             targets: Arc::new(vec![Target {
@@ -184,6 +202,7 @@ mod tests {
 
     fn result(index: usize, success: bool) -> Outcome {
         Outcome {
+            failure: None,
             record: Record {
                 number: index + 1,
                 target: 0,

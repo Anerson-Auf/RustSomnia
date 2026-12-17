@@ -40,7 +40,7 @@ pub(super) struct Runner {
     entries: Vec<Entry>,
     cursor: usize,
     scroll: gpui::UniformListScrollHandle,
-    settings: [Field; 4],
+    settings: [Field; 6],
     stop_on_error: bool,
     job: Option<Job>,
     report: Option<Report>,
@@ -278,6 +278,8 @@ impl InsomniaAppView {
             field("1", "1", false, w, cx),
             field("0", "0", false, w, cx),
             field(&self.timeout.to_string(), "30", false, w, cx),
+            field("200-399", "201, 2xx, 200-399", false, w, cx),
+            field("", "application/json", false, w, cx),
         ];
         focus(&settings[0], w, cx);
         let cursor = entries.iter().position(|e| e.selected).unwrap_or_default();
@@ -299,7 +301,8 @@ impl InsomniaAppView {
     }
 
     fn plan(&self, runner: &Runner, cx: &App) -> Result<Plan, &'static str> {
-        let [iterations, parallel, interval, limit] = &runner.settings;
+        let [iterations, parallel, interval, limit, status, media] = &runner.settings;
+        let checks = insomnia_plugin_host::Checks::http(&read(status, cx), &read(media, cx))?;
         let iterations = number(iterations, 1, 10_000, "Iterations must be 1–10,000", cx)? as usize;
         let parallel = number(parallel, 1, 32, "Concurrency must be 1–32", cx)? as usize;
         let interval = delay(interval, cx)?;
@@ -339,6 +342,7 @@ impl InsomniaAppView {
             });
         }
         Ok(Plan {
+            checks: Arc::new(checks),
             workspace: self.ws().id,
             env: self.environment().cloned(),
             targets: Arc::new(targets),

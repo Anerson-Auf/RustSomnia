@@ -3115,9 +3115,6 @@ dependencies = [
 [[package]]
 name = "insomnia-plugin-api"
 version = "0.2.4"
-dependencies = [
- "insomnia-domain",
-]
 
 [[package]]
 name = "insomnia-plugin-host"
@@ -3184,6 +3181,7 @@ dependencies = [
  "image",
  "insomnia-application",
  "insomnia-domain",
+ "insomnia-plugin-host",
  "quick-xml",
  "serde",
  "serde_json",
