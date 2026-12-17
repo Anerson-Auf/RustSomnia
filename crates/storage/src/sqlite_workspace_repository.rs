@@ -13,6 +13,7 @@ use insomnia_domain::{Collection, Environment, EnvironmentValue, Request, Worksp
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use uuid::Uuid;
 
+mod edits;
 #[cfg(test)]
 mod request_moves;
 
@@ -361,6 +362,41 @@ fn save_workspace_tx(
     Ok(())
 }
 
+const INSERT_REQUEST: &str = "INSERT INTO requests (
+    id, workspace_id, collection_id, name, method, url,
+    headers_json, query_json, body_json, auth_json, position
+) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)";
+
+fn insert_request(
+    ins_req: &mut rusqlite::Statement<'_>,
+    workspace_id: &str,
+    col_id: &str,
+    position: i64,
+    req: &Request,
+) -> Result<(), SqliteStorageError> {
+    let headers_json = secrets::seal(serialize_headers(&req.headers)?)?;
+    let query_json = serialize_query(&req.query)?;
+    let body_json = serialize_body(req.body.as_ref())?;
+    let auth_json = serialize_auth(req.auth.as_ref())?
+        .map(secrets::seal)
+        .transpose()?;
+
+    ins_req.execute(params![
+        req.id.to_string(),
+        workspace_id,
+        col_id,
+        req.name,
+        method_to_str(&req.method),
+        req.url,
+        headers_json,
+        query_json,
+        body_json,
+        auth_json,
+        position,
+    ])?;
+    Ok(())
+}
+
 fn insert_collections_recursive(
     tx: &Transaction<'_>,
     workspace_id: &str,
@@ -373,16 +409,8 @@ fn insert_collections_recursive(
         VALUES (?1, ?2, ?3, ?4, ?5)
         ",
     )?;
-    let mut ins_req = tx.prepare_cached(
-        "
-        INSERT INTO requests (
-            id, workspace_id, collection_id, name, method, url,
-            headers_json, query_json, body_json, auth_json, position
-        )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-        ",
-    )?;
 
+    let mut ins_req = tx.prepare_cached(INSERT_REQUEST)?;
     for (col_pos, col) in collections.iter().enumerate() {
         let col_id = col.id.to_string();
         ins_col.execute(params![
@@ -394,26 +422,7 @@ fn insert_collections_recursive(
         ])?;
 
         for (req_pos, req) in col.requests.iter().enumerate() {
-            let headers_json = secrets::seal(serialize_headers(&req.headers)?)?;
-            let query_json = serialize_query(&req.query)?;
-            let body_json = serialize_body(req.body.as_ref())?;
-            let auth_json = serialize_auth(req.auth.as_ref())?
-                .map(secrets::seal)
-                .transpose()?;
-
-            ins_req.execute(params![
-                req.id.to_string(),
-                workspace_id,
-                col_id,
-                req.name,
-                method_to_str(&req.method),
-                req.url,
-                headers_json,
-                query_json,
-                body_json,
-                auth_json,
-                req_pos as i64,
-            ])?;
+            insert_request(&mut ins_req, workspace_id, &col_id, req_pos as i64, req)?;
         }
 
         if !col.collections.is_empty() {

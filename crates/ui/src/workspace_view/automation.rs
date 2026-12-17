@@ -264,20 +264,16 @@ impl InsomniaAppView {
         if self.writing || self.editing_panel() {
             return self.note("Variable not saved · finish editing first", true, cx);
         }
-        let mut ws = self.ws().clone();
-        let Some(env) = ws.environments.iter_mut().find(|e| e.id == env_id) else {
-            return;
-        };
-        env.variables.insert(
-            key.clone(),
-            EnvironmentValue {
-                value,
-                enabled: true,
-                secret: true,
-            },
-        );
-        self.persist(
-            ws,
+        self.edit(
+            WorkspaceEdit::SetVariable(
+                env_id,
+                key.clone(),
+                EnvironmentValue {
+                    value,
+                    enabled: true,
+                    secret: true,
+                },
+            ),
             move |v, _, cx| v.note(format!("Updated secret · {key}"), false, cx),
             w,
             cx,

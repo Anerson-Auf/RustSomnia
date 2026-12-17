@@ -57,6 +57,11 @@ pub struct Login {
     pub issuer: String,
 }
 pub trait AppServices: Send + Sync + 'static {
+    fn edit_workspace(
+        &self,
+        workspace: Uuid,
+        edit: insomnia_application::ports::WorkspaceEdit,
+    ) -> BoxFuture<'_, Result<insomnia_application::ports::WorkspaceEdit, StorageError>>;
     fn login(
         &self,
         config: Login,

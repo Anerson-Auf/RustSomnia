@@ -175,6 +175,13 @@ pub fn default_database_path() -> PathBuf {
 }
 
 impl AppServices for AppContainer {
+    fn edit_workspace(
+        &self,
+        workspace: Uuid,
+        edit: insomnia_application::ports::WorkspaceEdit,
+    ) -> BoxFuture<'_, Result<insomnia_application::ports::WorkspaceEdit, StorageError>> {
+        Box::pin(self.storage.edit_workspace(workspace, edit))
+    }
     fn login(
         &self,
         config: insomnia_ui::bridge::Login,

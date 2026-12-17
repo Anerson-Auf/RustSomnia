@@ -5,6 +5,8 @@ pub(crate) mod session;
 use session::Desktop;
 mod duration;
 mod editor;
+mod edits;
+use insomnia_application::ports::WorkspaceEdit;
 mod execution;
 mod inspector;
 mod language;
@@ -489,22 +491,16 @@ impl InsomniaAppView {
             return self.note("Enter a request name", true, cx);
         }
         if !saved {
-            let mut ws = self.ws().clone();
-            if folder.is_none() && !ws.collections.is_empty() {
+            if folder.is_none() && !self.ws().collections.is_empty() {
                 return self.show(Menu::Destination(id, close), w, cx);
             }
-            let dest = folder.unwrap_or_else(|| {
-                let folder = Collection::new("Requests");
-                let id = folder.id;
-                ws.collections.push(folder);
-                id
-            });
-            let Some(parent) = folder_mut(&mut ws.collections, dest) else {
-                return self.note("Select another folder", true, cx);
-            };
-            parent.requests.push(r);
-            return self.persist(
-                ws,
+            let dest = folder.unwrap_or_else(Uuid::new_v4);
+            return self.edit(
+                WorkspaceEdit::AddRequest {
+                    folder: dest,
+                    create_folder: folder.is_none(),
+                    request: Box::new(r),
+                },
                 move |v, w, cx| v.saved(id, dest, rev, close, w, cx),
                 w,
                 cx,
@@ -546,26 +542,14 @@ impl InsomniaAppView {
         if parent == Some(id) {
             return;
         }
-        fn take(nodes: &mut Vec<Collection>, id: Uuid) -> Option<Collection> {
-            if let Some(i) = nodes.iter().position(|f| f.id == id) {
-                return Some(nodes.remove(i));
-            }
-            nodes.iter_mut().find_map(|f| take(&mut f.collections, id))
+        if let Some(parent) = parent
+            && edits::folder(&self.ws().collections, id)
+                .is_some_and(|node| edits::folder(&node.collections, parent).is_some())
+        {
+            return self.note("A folder cannot contain itself", true, cx);
         }
-        let mut ws = self.ws().clone();
-        let Some(node) = take(&mut ws.collections, id) else {
-            return;
-        };
-        if let Some(dest) = parent {
-            let Some(target) = folder_mut(&mut ws.collections, dest) else {
-                return self.note("A folder cannot contain itself", true, cx);
-            };
-            target.collections.push(node);
-        } else {
-            ws.collections.push(node)
-        }
-        self.persist(
-            ws,
+        self.edit(
+            WorkspaceEdit::MoveFolder(id, parent),
             move |v, _, _| {
                 if let Some(parent) = parent {
                     v.expanded.insert(parent);
@@ -622,9 +606,16 @@ impl InsomniaAppView {
         cx.spawn_in(w, async move |this, cx| {
             if matches!(prompt.await, Ok(1)) {
                 let _ = this.update_in(cx, |v, w, cx| {
-                    let mut ws = v.ws().clone();
-                    if remove_request(&mut ws.collections, id).is_some() {
-                        v.persist(ws, move |v, w, cx| v.remove_tab(id, w, cx), w, cx)
+                    if let Some((folder, _)) = locate(&v.ws().collections, id) {
+                        v.edit(
+                            WorkspaceEdit::DeleteRequest {
+                                folder,
+                                request: id,
+                            },
+                            move |v, w, cx| v.remove_tab(id, w, cx),
+                            w,
+                            cx,
+                        )
                     }
                 });
             }

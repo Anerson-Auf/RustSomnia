@@ -672,9 +672,7 @@ impl InsomniaAppView {
             Pick::Workspace(i) => self.switch_workspace(i, w, cx),
             Pick::Environment(id) => {
                 self.repeat = None;
-                let mut ws = self.ws().clone();
-                ws.active_environment = id;
-                self.persist(ws, |_, _, _| {}, w, cx);
+                self.edit(WorkspaceEdit::SelectEnvironment(id), |_, _, _| {}, w, cx);
             }
             Pick::Insert(value) => {
                 if let Some(t) = self.current() {
@@ -732,7 +730,7 @@ impl InsomniaAppView {
                         .find(|e| e.id == id)
                         .map(|e| e.name.clone()),
                     Form::RenameFolder(id) => {
-                        folder_mut(&mut self.ws().collections.clone(), id).map(|c| c.name.clone())
+                        edits::folder(&self.ws().collections, id).map(|c| c.name.clone())
                     }
                     _ => None,
                 };
@@ -751,21 +749,13 @@ impl InsomniaAppView {
                         return;
                     }
                     let _ = this.update_in(cx, |v, w, cx| {
-                        fn remove(nodes: &mut Vec<Collection>, id: Uuid) -> bool {
-                            if let Some(pos) = nodes.iter().position(|c| {
-                                c.id == id && c.collections.is_empty() && c.requests.is_empty()
-                            }) {
-                                nodes.remove(pos);
-                                return true;
-                            }
-                            nodes.iter_mut().any(|c| remove(&mut c.collections, id))
-                        }
-                        let mut ws = v.ws().clone();
-                        if !remove(&mut ws.collections, id) {
+                        if !edits::folder(&v.ws().collections, id)
+                            .is_some_and(|c| c.collections.is_empty() && c.requests.is_empty())
+                        {
                             return v.note("Move the contents out of this folder first", true, cx);
                         }
-                        v.persist(
-                            ws,
+                        v.edit(
+                            WorkspaceEdit::DeleteEmptyFolder(id),
                             move |v, _, _| {
                                 for t in &mut v.tabs {
                                     if t.folder == Some(id) {
@@ -969,8 +959,7 @@ impl InsomniaAppView {
             self.dismiss(w, cx);
             return self.show(Menu::Keys, w, cx);
         }
-        let mut ws = self.ws().clone();
-        match form {
+        let edit = match form {
             Form::OAuth(_)
             | Form::Transport(_)
             | Form::Defaults(_)
@@ -988,17 +977,9 @@ impl InsomniaAppView {
                 return self.dismiss(w, cx);
             }
             Form::NewFolder(parent) => {
-                let c = Collection::new(name);
-                let id = c.id;
-                if let Some(parent) = parent {
-                    if let Some(node) = folder_mut(&mut ws.collections, parent) {
-                        node.collections.push(c)
-                    }
-                } else {
-                    ws.collections.push(c)
-                }
-                return self.persist(
-                    ws,
+                let id = Uuid::new_v4();
+                return self.edit(
+                    WorkspaceEdit::AddFolder { id, parent, name },
                     move |v, w, cx| {
                         v.expanded.insert(id);
                         if let Some(p) = parent {
@@ -1010,11 +991,7 @@ impl InsomniaAppView {
                     cx,
                 );
             }
-            Form::RenameFolder(id) => {
-                if let Some(c) = folder_mut(&mut ws.collections, id) {
-                    c.name = name
-                }
-            }
+            Form::RenameFolder(id) => WorkspaceEdit::RenameFolder(id, name),
             Form::Workspace => {
                 if self.runner_busy() || self.tabs.iter().any(|t| t.dirty || t.running.is_some()) {
                     return self.panel_error("Save drafts and finish requests first", cx);
@@ -1049,15 +1026,10 @@ impl InsomniaAppView {
                         },
                     );
                 }
-                ws.active_environment = Some(env.id);
-                if let Some(old) = ws.environments.iter_mut().find(|e| e.id == env.id) {
-                    *old = env
-                } else {
-                    ws.environments.push(env)
-                }
+                WorkspaceEdit::SaveEnvironment(env)
             }
-        }
-        self.persist(ws, |v, w, cx| v.dismiss(w, cx), w, cx)
+        };
+        self.edit(edit, |v, w, cx| v.dismiss(w, cx), w, cx)
     }
     pub(super) fn panel_error(&mut self, msg: &str, cx: &mut Cx) {
         if let Some(p) = self.panel.as_mut() {
