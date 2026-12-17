@@ -148,6 +148,17 @@ impl InsomniaAppView {
         let (Some(schema), Some(name)) = (&client.schema, &client.selected) else {
             return;
         };
+        let options =
+            match rpc::CallOptions::parse(&read(&client.metadata, cx), &read(&client.deadline, cx))
+            {
+                Ok(options) => options,
+                Err(e) => {
+                    client.message = e;
+                    return cx.notify();
+                }
+            };
+        client.show_headers = false;
+        client.inspection = None;
         let initial = client.input.read(cx).value().to_string();
         let (writer, call) = match schema.open_stream(name, &initial) {
             Ok(pair) => pair,
@@ -171,7 +182,7 @@ impl InsomniaAppView {
         .into();
         let token = Uuid::new_v4();
         let (tx, mut rx) = tokio::sync::mpsc::channel(2);
-        let job = tokio::spawn(async move { call.run(&address, tx).await });
+        let job = tokio::spawn(async move { call.run_with(&address, tx, options).await });
         client.job = Some(Job(token, job.abort_handle()));
         cx.notify();
         cx.spawn_in(w, async move |this, cx| {
@@ -209,7 +220,7 @@ impl InsomniaAppView {
             let result = job
                 .await
                 .unwrap_or_else(|_| Err("Request cancelled".into()));
-            let _ = this.update_in(cx, |v, _, cx| {
+            let _ = this.update_in(cx, |v, w, cx| {
                 if let Some(client) = v
                     .grpc
                     .as_mut()
@@ -218,7 +229,10 @@ impl InsomniaAppView {
                     client.writer = None;
                     client.job = None;
                     client.message = match result {
-                        Ok(()) => tr("Stream finished").into(),
+                        Ok(metadata) => {
+                            client.inspection = Some(code(metadata, true, w, cx));
+                            tr("Stream finished").into()
+                        }
                         Err(e) => tr(&e).to_owned(),
                     };
                     cx.notify();

@@ -128,12 +128,19 @@ impl tonic::server::ClientStreamingService<Number> for Sum {
     type Future = BoxFuture<Response<Number>, Status>;
     fn call(&mut self, req: Request<Streaming<Number>>) -> Self::Future {
         Box::pin(async move {
+            if req.metadata().get("x-team").and_then(|v| v.to_str().ok()) != Some("qa") {
+                return Err(Status::invalid_argument("missing metadata"));
+            }
             let mut messages = req.into_inner();
             let mut value = 0;
             while let Some(n) = messages.message().await? {
                 value += n.value;
             }
-            Ok(Response::new(Number { value }))
+            let mut response = Response::new(Number { value });
+            response
+                .metadata_mut()
+                .insert("x-reply", "accepted".parse().unwrap());
+            Ok(response)
         })
     }
 }
@@ -172,7 +179,8 @@ async fn half_close_allows_client_stream_to_receive_its_final_reply() {
         let (writer, call) = schema.open_stream("Sum/Total", "").unwrap();
         let writer = writer.unwrap();
         let (tx, mut rx) = mpsc::channel(1);
-        let job = tokio::spawn(async move { call.run(&origin, tx).await });
+        let opts = insomnia_protocol_grpc::CallOptions::parse(r#"{"x-team":"qa"}"#, "5").unwrap();
+        let job = tokio::spawn(async move { call.run_with(&origin, tx, opts).await });
         writer.send(r#"{"value":12}"#).unwrap();
         writer.send(r#"{"value":30}"#).unwrap();
         drop(writer);
@@ -181,7 +189,7 @@ async fn half_close_allows_client_stream_to_receive_its_final_reply() {
             serde_json::from_str::<serde_json::Value>(&result).unwrap()["value"],
             42
         );
-        job.await.unwrap().unwrap();
+        assert!(job.await.unwrap().unwrap().contains("accepted"));
     })
     .await
     .unwrap();

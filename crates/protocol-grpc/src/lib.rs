@@ -1,6 +1,8 @@
 //! Dynamic gRPC requests from local descriptors or server reflection.
 mod live;
+mod options;
 pub use live::{StreamCall, Writer};
+pub use options::{CallOptions, Reply};
 use prost::Message;
 use prost_reflect::{DescriptorPool, DynamicMessage, MessageDescriptor, MethodDescriptor};
 use prost_types::{FileDescriptorProto, FileDescriptorSet};
@@ -281,6 +283,31 @@ fn messages(method: &MethodDescriptor, text: &str) -> Result<Vec<DynamicMessage>
 
 /// Dispatch one unary call or a finite sequence of client messages. Drop the future to cancel.
 pub async fn invoke(schema: &Schema, address: &str, name: &str, text: &str) -> Result<String> {
+    Ok(
+        invoke_with(schema, address, name, text, CallOptions::default())
+            .await?
+            .json,
+    )
+}
+
+pub async fn invoke_with(
+    schema: &Schema,
+    address: &str,
+    name: &str,
+    text: &str,
+    options: CallOptions,
+) -> Result<Reply> {
+    let limit = options.limit;
+    options::bounded(limit, invoke_inner(schema, address, name, text, options)).await
+}
+
+async fn invoke_inner(
+    schema: &Schema,
+    address: &str,
+    name: &str,
+    text: &str,
+    options: CallOptions,
+) -> Result<Reply> {
     let method = schema.methods.get(name).ok_or("Select a method")?;
     let inputs = messages(method, text)?;
     let path = format!("/{name}")
@@ -290,15 +317,16 @@ pub async fn invoke(schema: &Schema, address: &str, name: &str, text: &str) -> R
     grpc.ready()
         .await
         .map_err(|_| "gRPC channel is not ready")?;
-    let mut stream = grpc
+    let reply = grpc
         .streaming(
-            Request::new(tokio_stream::iter(inputs)),
+            options.wrap(tokio_stream::iter(inputs)),
             path,
             DynamicCodec(method.output()),
         )
         .await
-        .map_err(status)?
-        .into_inner();
+        .map_err(status)?;
+    let initial = options::display(reply.metadata());
+    let mut stream = reply.into_inner();
     use std::io::Write;
     let mut output = BoundedJson(Vec::new());
     let mut count = 0;
@@ -321,7 +349,9 @@ pub async fn invoke(schema: &Schema, address: &str, name: &str, text: &str) -> R
     }
     let bytes = output.0;
     if method.is_server_streaming() || count == 1 {
-        String::from_utf8(bytes).map_err(|_| "Invalid JSON".to_owned())
+        let json = String::from_utf8(bytes).map_err(|_| "Invalid JSON".to_owned())?;
+        let metadata = options::finish(initial, stream.trailers().await.map_err(status)?);
+        Ok(Reply { json, metadata })
     } else {
         Err("Missing unary response".into())
     }

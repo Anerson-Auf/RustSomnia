@@ -12,7 +12,9 @@ Choose `Start stream`. A server stream sends the current request once and displa
 
 Choose `Finish sending` to close the outgoing side and keep listening for replies. `Cancel` stops both directions. The message list follows the latest event. Click an event to inspect it and choose `Follow latest` to resume. Outgoing entries record queuing, not delivery.
 
-Live streams stay open until cancellation, completion or a connection error. Each input is limited to 1 MiB and each response to 4 MiB. The view retains the latest 128 events within a 4 MiB JSON budget. Older entries expire. Closing the dialog cancels the call and clears its state.
+Enter text metadata as a JSON object such as `{"x-team":"qa"}`. Use lowercase keys. Reserved transport headers and binary values are rejected. Only method calls use this metadata. Inspect response headers and trailers after a successful call. Common credential fields are hidden. Review custom values before sharing a response.
+
+Set an optional deadline of 1 to 3600 seconds. A batch call also respects the application timeout. With a blank deadline live streams stay open until cancellation, completion or a connection error. Each input is limited to 1 MiB and each response to 4 MiB. The view retains the latest 128 events within a 4 MiB JSON budget. Older entries expire. Closing the dialog cancels the call and clears its state.
 
 ## Batch calls
 

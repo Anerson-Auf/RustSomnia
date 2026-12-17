@@ -70,19 +70,40 @@ impl Schema {
 
 impl StreamCall {
     pub async fn run(self, address: &str, replies: mpsc::Sender<String>) -> Result<()> {
+        self.run_with(address, replies, CallOptions::default())
+            .await
+            .map(|_| ())
+    }
+
+    pub async fn run_with(
+        self,
+        address: &str,
+        replies: mpsc::Sender<String>,
+        options: CallOptions,
+    ) -> Result<String> {
+        options::bounded(options.limit, self.drive(address, replies, options)).await
+    }
+
+    async fn drive(
+        self,
+        address: &str,
+        replies: mpsc::Sender<String>,
+        options: CallOptions,
+    ) -> Result<String> {
         let mut grpc = Grpc::new(connect(address).await?).max_decoding_message_size(MAX);
         grpc.ready()
             .await
             .map_err(|_| "gRPC channel is not ready")?;
-        let mut stream = grpc
+        let response = grpc
             .streaming(
-                Request::new(ReceiverStream::new(self.input)),
+                options.wrap(ReceiverStream::new(self.input)),
                 self.path,
                 DynamicCodec(self.method.output()),
             )
             .await
-            .map_err(status)?
-            .into_inner();
+            .map_err(status)?;
+        let initial = options::display(response.metadata());
+        let mut stream = response.into_inner();
         let mut received = false;
         while let Some(value) = stream.message().await.map_err(status)? {
             if received && !self.method.is_server_streaming() {
@@ -98,6 +119,9 @@ impl StreamCall {
         if !received && !self.method.is_server_streaming() {
             return Err("Missing unary response".into());
         }
-        Ok(())
+        Ok(options::finish(
+            initial,
+            stream.trailers().await.map_err(status)?,
+        ))
     }
 }
