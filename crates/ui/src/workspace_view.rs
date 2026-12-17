@@ -12,6 +12,7 @@ use language::tr;
 mod migration;
 mod panels;
 mod responses;
+mod runner;
 use responses::Response;
 mod streams;
 mod tab;
@@ -106,6 +107,7 @@ pub struct InsomniaAppView {
     checking: bool,
     update_phase: UpdatePhase,
     held: Option<String>,
+    runner: Option<runner::Runner>,
     repeat: Option<(Uuid, Uuid, u64)>,
 }
 impl InsomniaAppView {
@@ -168,6 +170,7 @@ impl InsomniaAppView {
             checking: false,
             update_phase: UpdatePhase::Idle,
             held: None,
+            runner: None,
             repeat: None,
         };
         view.restore(w, cx);
@@ -335,7 +338,10 @@ impl InsomniaAppView {
         .detach();
     }
     pub(crate) fn should_close(&mut self, w: &mut Window, cx: &mut Cx) -> bool {
-        if self.writing || matches!(self.update_phase, UpdatePhase::Restarting) {
+        if self.runner_busy()
+            || self.writing
+            || matches!(self.update_phase, UpdatePhase::Restarting)
+        {
             self.note("Please wait for the operation to finish", false, cx);
             return false;
         }

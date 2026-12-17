@@ -37,6 +37,7 @@ pub(super) enum Action {
     Palette,
     Environment,
     Cookies,
+    Runner,
     Repeat,
     PreviewMedia,
     XPath,
@@ -93,6 +94,7 @@ pub(super) const COMMANDS: &[(Action, &str, &str)] = &[
     (Generate, "Generate code template…", ""),
     (Export, "Copy redacted cURL", ""),
     (FormatBody, "Format JSON", "Ctrl+Shift+F"),
+    (Runner, "Request Runner", "Ctrl+Shift+R"),
     (Repeat, "Start / stop periodic requests", ""),
     (PreviewMedia, "Open PDF or audio in default viewer…", ""),
     (XPath, "Query XML with XPath…", ""),
@@ -204,7 +206,11 @@ impl InsomniaAppView {
             w.prevent_default();
             return;
         }
-        if self.panel.is_some() {
+        if self.runner_visible() {
+            if !self.runner_key(key, m.control, m.shift, w, cx) {
+                return;
+            }
+        } else if self.panel.is_some() {
             if !self.panel_key(key, m.control, m.shift, w, cx) {
                 return;
             }
@@ -255,6 +261,7 @@ impl InsomniaAppView {
             return;
         }
         match action {
+            Runner => return self.open_runner(None, w, cx),
             Settings => return self.show(Menu::Settings, w, cx),
             Shortcuts => return self.show(Menu::Keys, w, cx),
             Reopen => return self.reopen(w, cx),

@@ -42,6 +42,7 @@ enum Pick {
     Recall(Uuid),
     Code(&'static str),
     Run(Action),
+    RunFolder(Uuid),
     Open(Uuid),
     Method(SomniaMethod),
     ForgetCookies(String, Option<String>),
@@ -376,6 +377,7 @@ impl InsomniaAppView {
                                 | Action::Transport
                                 | Action::Capture
                                 | Action::Generate
+                                | Action::Runner
                                 | Action::Repeat
                                 | Action::Export
                                 | Action::Pin
@@ -388,6 +390,7 @@ impl InsomniaAppView {
                 }
             }
             Menu::Folder(id) => {
+                add("Run folder…", "", Pick::RunFolder(id));
                 add(
                     "Request defaults…",
                     "Base URL · Bearer · Headers",
@@ -610,6 +613,7 @@ impl InsomniaAppView {
                     Err(e) => self.note(e, true, cx),
                 }
             }
+            Pick::RunFolder(id) => self.open_runner(Some(id), w, cx),
             Pick::Run(a) => {
                 if let Some(Menu::Request(id)) = menu {
                     self.select(id, w, cx)
@@ -778,7 +782,10 @@ impl InsomniaAppView {
         if self.workspace == i {
             return;
         }
-        if self.writing || self.tabs.iter().any(|t| t.dirty || t.running.is_some()) {
+        if self.runner_busy()
+            || self.writing
+            || self.tabs.iter().any(|t| t.dirty || t.running.is_some())
+        {
             return self.note(
                 "Finish requests and save or close drafts before switching",
                 true,
@@ -787,6 +794,7 @@ impl InsomniaAppView {
         }
         self.remember_tabs(cx, false);
         self.closed.clear();
+        self.runner = None;
         self.repeat = None;
         self.tabs.clear();
         self.active = None;
@@ -1003,7 +1011,7 @@ impl InsomniaAppView {
                 }
             }
             Form::Workspace => {
-                if self.tabs.iter().any(|t| t.dirty || t.running.is_some()) {
+                if self.runner_busy() || self.tabs.iter().any(|t| t.dirty || t.running.is_some()) {
                     return self.panel_error("Save drafts and finish requests first", cx);
                 }
                 let index = self.workspaces.len();

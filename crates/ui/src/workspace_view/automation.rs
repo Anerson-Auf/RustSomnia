@@ -171,11 +171,14 @@ impl InsomniaAppView {
 }
 impl InsomniaAppView {
     pub(super) fn effective(&self, t: &Tab, cx: &App) -> Request {
+        self.with_defaults(t.snapshot(cx), t.folder)
+    }
+    pub(super) fn with_defaults(&self, request: Request, folder: Option<Uuid>) -> Request {
         let mut ids = Vec::new();
-        if let Some(folder) = t.folder {
+        if let Some(folder) = folder {
             chain(&self.ws().collections, folder, &mut ids);
         }
-        inherit(t.snapshot(cx), &ids, &self.desktop.defaults)
+        inherit(request, &ids, &self.desktop.defaults)
     }
     pub(super) fn preview_url(&mut self, w: &mut Window, cx: &mut Cx) {
         let Some(t) = self.current() else { return };

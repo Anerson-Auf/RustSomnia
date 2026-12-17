@@ -156,13 +156,19 @@ fn diff(old: &Snapshot, new: &Snapshot) -> String {
     if old.binary || new.binary {
         out.push_str("Binary comparison covers only the first 4 KiB\n");
     }
-    if old.body == new.body {
+    out.push_str(&body_diff(&old.body, &new.body));
+    out
+}
+
+pub(super) fn body_diff(old: &str, new: &str) -> String {
+    let mut out = String::new();
+    if old == new {
         out.push_str("No changes in the displayed body.");
         return out;
     }
     let diff = similar::TextDiff::configure()
         .timeout(Duration::from_millis(150))
-        .diff_lines(old.body.as_ref(), new.body.as_ref());
+        .diff_lines(old, new);
     let mut added = 0;
     let mut removed = 0;
     for change in diff.iter_all_changes() {

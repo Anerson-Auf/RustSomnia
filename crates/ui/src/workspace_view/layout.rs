@@ -721,6 +721,10 @@ impl Render for InsomniaAppView {
                         )),
                     )
                 })
+                .child(
+                    command(Action::Runner, self.runner_label(), cx)
+                        .selected(self.runner.is_some()),
+                )
                 .child(command(Action::Settings, "Settings", cx))
                 .child(command(Action::Cookies, "Cookies", cx))
                 .child(command(
@@ -733,7 +737,9 @@ impl Render for InsomniaAppView {
                     cx,
                 )),
         );
-        if self.panel.is_some() {
+        if self.runner_visible() {
+            root = root.child(self.runner_view(w, cx))
+        } else if self.panel.is_some() {
             root = root.child(self.panel_view(w, cx))
         }
         root.into_any_element()

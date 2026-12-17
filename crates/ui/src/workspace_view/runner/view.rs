@@ -1,0 +1,439 @@
+use super::*;
+use layout::{btn, column, row};
+
+const LABELS: [&str; 4] = ["Iterations", "Concurrency", "Interval, ms", "Timeout, s"];
+
+impl InsomniaAppView {
+    pub(in crate::workspace_view) fn runner_view(&self, w: &Window, cx: &Cx) -> gpui::Div {
+        let t = Theme::default();
+        let width: f32 = w.viewport_size().width.into();
+        let height: f32 = w.viewport_size().height.into();
+        let r = self.runner.as_ref().unwrap();
+        let environment = r
+            .report
+            .as_ref()
+            .map_or_else(|| self.environment(), |report| report.plan.env.as_ref());
+        let title = row()
+            .flex_shrink_0()
+            .child(tr("Request Runner"))
+            .child(
+                div()
+                    .flex_1()
+                    .truncate()
+                    .text_color(t.text_secondary)
+                    .child(
+                        environment
+                            .map_or_else(|| tr("No environment").to_owned(), |e| e.name.clone()),
+                    ),
+            )
+            .child(
+                btn(
+                    "runner-close",
+                    if r.job.is_some() {
+                        tr("Minimize")
+                    } else {
+                        "×"
+                    },
+                    "Close  Esc",
+                )
+                .on_click(cx.listener(|v, _, w, cx| v.close_runner(w, cx))),
+            );
+        let mut card = column()
+            .w(px((width - 32.).min(890.)))
+            .h(px((height - 48.).min(680.)))
+            .p_3()
+            .gap_2()
+            .rounded_lg()
+            .shadow_lg()
+            .border_1()
+            .border_color(t.border)
+            .bg(t.bg_panel)
+            .text_color(t.text_primary)
+            .on_mouse_down_out(cx.listener(|v, _, w, cx| v.close_runner(w, cx)))
+            .child(title);
+        if let Some(report) = &r.report {
+            card = card.child(report.view(r.job.as_ref(), cx));
+        } else {
+            card = card.child(r.configure(cx));
+        }
+        if let Some(message) = &r.message {
+            card = card.child(div().text_xs().text_color(t.warning).child(message.clone()));
+        }
+        column()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .items_center()
+            .justify_center()
+            .bg(gpui::rgba(0x07070D99))
+            .child(card)
+    }
+}
+
+impl Runner {
+    fn configure(&self, cx: &Cx) -> gpui::Div {
+        let t = Theme::default();
+        let mut controls = row().gap_2().flex_shrink_0();
+        for (f, name) in self.settings.iter().zip(LABELS) {
+            controls = controls.child(
+                column()
+                    .flex_1()
+                    .gap_1()
+                    .text_xs()
+                    .child(tr(name))
+                    .child(Input::new(f).small().aria_label(tr(name))),
+            );
+        }
+        let count = self.entries.iter().filter(|e| e.selected).count();
+        let mut tools = row()
+            .flex_wrap()
+            .child(format!("HTTP · {count}/{}", self.entries.len()));
+        for (id, label, selected) in [
+            ("run-all", "Select all", true),
+            ("run-clear", "Clear selection", false),
+        ] {
+            tools = tools.child(btn(id, tr(label), label).on_click(cx.listener(
+                move |v, _, _, cx| {
+                    if let Some(r) = &mut v.runner {
+                        for entry in &mut r.entries {
+                            entry.selected = selected;
+                        }
+                        r.message = None;
+                        cx.notify();
+                    }
+                },
+            )));
+        }
+        tools = tools.child(div().flex_1()).child(
+            div()
+                .text_xs()
+                .text_color(t.text_secondary)
+                .child(tr("Wait before each start, ms")),
+        );
+        let list = gpui::uniform_list(
+            "runner-items",
+            self.entries.len(),
+            cx.processor(move |v, range: std::ops::Range<usize>, _, cx| {
+                let Some(r) = &v.runner else { return vec![] };
+                range
+                    .filter_map(|i| {
+                        let e = r.entries.get(i)?;
+                        let mut line = row()
+                            .px_1()
+                            .h(px(36.))
+                            .rounded_md()
+                            .when(e.selected, |s| s.bg(t.bg_selected))
+                            .child(div().text_color(t.accent_hover).child(if r.cursor == i {
+                                "›"
+                            } else {
+                                " "
+                            }))
+                            .child(
+                                btn(
+                                    ("pick-target", i),
+                                    if e.selected { "✓" } else { "+" },
+                                    &e.label,
+                                )
+                                .selected(e.selected)
+                                .on_click(cx.listener(move |v, _, _, cx| toggle(v, i, cx))),
+                            )
+                            .child(
+                                div()
+                                    .id(("target-name", i))
+                                    .flex_1()
+                                    .truncate()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |v, _, _, cx| toggle(v, i, cx)))
+                                    .child(e.label.clone()),
+                            );
+                        if let Some(f) = &e.delay {
+                            line = line
+                                .child(
+                                    div()
+                                        .w(px(108.))
+                                        .child(Input::new(f).small().aria_label(tr("Delay, ms"))),
+                                )
+                                .child(btn(("reset-delay", i), "×", "Clear delay").on_click(
+                                    cx.listener(move |v, _, w, cx| {
+                                        if let Some(e) =
+                                            v.runner.as_mut().and_then(|r| r.entries.get_mut(i))
+                                        {
+                                            e.delay = None;
+                                            w.focus(&v.root, cx);
+                                            cx.notify();
+                                        }
+                                    }),
+                                ));
+                        } else {
+                            line = line.child(
+                                btn(("add-delay", i), tr("+ Delay"), "Delay, ms").on_click(
+                                    cx.listener(move |v, _, w, cx| {
+                                        if let Some(e) =
+                                            v.runner.as_mut().and_then(|r| r.entries.get_mut(i))
+                                        {
+                                            let f = field("0", "0", false, w, cx);
+                                            focus(&f, w, cx);
+                                            e.delay = Some(f);
+                                            cx.notify();
+                                        }
+                                    }),
+                                ),
+                            );
+                        }
+                        Some(line)
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(&self.scroll)
+        .size_full();
+        let stop = tr("Stop on error");
+        column()
+            .flex_1()
+            .gap_2()
+            .child(controls)
+            .child(div().text_xs().text_color(t.text_secondary).child(tr(
+                "Concurrency 1 runs in order. Interval sets minimum spacing between starts.",
+            )))
+            .child(tools)
+            .child(column().flex_1().overflow_hidden().child(list))
+            .child(
+                row()
+                    .flex_shrink_0()
+                    .child(
+                        btn(
+                            "run-stop-error",
+                            format!("{} {stop}", if self.stop_on_error { "✓" } else { "○" }),
+                            stop,
+                        )
+                        .selected(self.stop_on_error)
+                        .on_click(cx.listener(|v, _, _, cx| {
+                            if let Some(r) = &mut v.runner {
+                                r.stop_on_error = !r.stop_on_error;
+                                cx.notify();
+                            }
+                        })),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .truncate()
+                            .text_xs()
+                            .text_color(t.text_secondary)
+                            .child("↑ ↓ · Ctrl+Space"),
+                    )
+                    .child(
+                        btn("run-start", format!("{}  Ctrl+Enter", tr("Run")), "Run")
+                            .primary()
+                            .on_click(cx.listener(|v, _, w, cx| v.start_runner(false, w, cx))),
+                    ),
+            )
+    }
+}
+
+fn toggle(v: &mut InsomniaAppView, i: usize, cx: &mut Cx) {
+    if let Some(r) = &mut v.runner
+        && let Some(e) = r.entries.get_mut(i)
+    {
+        r.cursor = i;
+        e.selected = !e.selected;
+        r.message = None;
+        cx.notify();
+    }
+}
+
+impl Report {
+    fn view(&self, job: Option<&Job>, cx: &Cx) -> gpui::Div {
+        let t = Theme::default();
+        let count = self.rows.len();
+        let failed = self.rows.iter().filter(|o| !o.record.success).count();
+        let total = self.plan.order.len();
+        let paused = job.is_some_and(|job| *job.pause.borrow());
+        let status = match job {
+            Some(_) if paused => "Paused",
+            Some(_) => "Running",
+            None if self.stopped => "Stopped",
+            None => "Finished",
+        };
+        let mut body = column()
+            .flex_1()
+            .gap_1()
+            .child(
+                row()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(format!("{} · {count}/{total}", tr(status)))
+                    .child(
+                        div()
+                            .text_color(t.success)
+                            .child(format!("✓ {}", count - failed)),
+                    )
+                    .child(
+                        div()
+                            .text_color(t.danger)
+                            .child(format!("{} {failed}", tr("Errors"))),
+                    )
+                    .child(div().text_xs().child(self.stats())),
+            )
+            .child(
+                div().h(px(3.)).w_full().bg(t.border).child(
+                    div()
+                        .h_full()
+                        .bg(t.accent)
+                        .w(relative(count as f32 / total as f32)),
+                ),
+            );
+        if count > 0 {
+            let recent = &self.rows[count.saturating_sub(80)..];
+            let max = recent
+                .iter()
+                .map(|o| o.record.elapsed_ms)
+                .max()
+                .unwrap_or(1)
+                .max(1);
+            let mut chart = row().items_end().gap_1().h(px(30.)).flex_shrink_0();
+            for out in recent {
+                chart = chart.child(
+                    div()
+                        .flex_1()
+                        .max_w(px(12.))
+                        .bg(if out.record.success {
+                            t.success
+                        } else {
+                            t.danger
+                        })
+                        .h(px(3. + 27. * out.record.elapsed_ms as f32 / max as f32)),
+                );
+            }
+            body = body.child(chart);
+        }
+        let list = gpui::uniform_list(
+            "runner-results",
+            count,
+            cx.processor(move |v, range: std::ops::Range<usize>, _, cx| {
+                let Some(report) = v.runner.as_ref().and_then(|r| r.report.as_ref()) else {
+                    return vec![];
+                };
+                range
+                    .filter_map(|i| {
+                        let out = report.rows.get(i)?;
+                        let rec = &out.record;
+                        let req = &report.plan.targets[rec.target].request;
+                        let status = rec
+                            .status
+                            .map_or_else(|| tr("Error").to_owned(), |s| s.to_string());
+                        let select = report.selected == Some(i);
+                        let mut line = row()
+                            .px_1()
+                            .h(px(32.))
+                            .rounded_md()
+                            .when(select, |s| s.bg(t.bg_selected))
+                            .child(
+                                btn(("inspect", i), format!("#{}", rec.number), "View response")
+                                    .selected(select)
+                                    .on_click(cx.listener(move |v, _, w, cx| {
+                                        v.inspect_result(i, false, w, cx)
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .text_color(if rec.success { t.success } else { t.danger })
+                                    .child(status),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .truncate()
+                                    .id(("inspect-name", i))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |v, _, w, cx| {
+                                        v.inspect_result(i, false, w, cx)
+                                    }))
+                                    .child(format!("{}  {}", method(&req.method), req.name)),
+                            )
+                            .child(format!("{} ms  ·  {} B", rec.elapsed_ms, rec.bytes));
+                        if report.selected.is_some() && !select && out.preview.is_some() {
+                            line =
+                                line.child(
+                                    btn(
+                                        ("compare-result", i),
+                                        tr("Diff"),
+                                        "Compare with selected response",
+                                    )
+                                    .on_click(cx.listener(
+                                        move |v, _, w, cx| v.inspect_result(i, true, w, cx),
+                                    )),
+                                );
+                        }
+                        Some(line)
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .size_full();
+        body = body.child(column().flex_1().overflow_hidden().child(list));
+        if let Some(editor) = &self.detail {
+            body = body.child(
+                column().flex_1().overflow_hidden().child(
+                    Editor::new(editor)
+                        .readonly(true)
+                        .h(relative(1.))
+                        .aria_label(tr("View response")),
+                ),
+            );
+        }
+        let mut actions = row().flex_wrap().flex_shrink_0();
+        if let Some(job) = job {
+            let label = if paused { "Resume" } else { "Pause" };
+            let pause = job.pause.clone();
+            let stop = job.abort.clone();
+            actions = actions
+                .child(
+                    btn(
+                        "runner-pause",
+                        tr(label),
+                        &format!("{}  Ctrl+Space", tr(label)),
+                    )
+                    .secondary()
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        pause.send_replace(!paused);
+                        cx.notify();
+                    })),
+                )
+                .child(
+                    btn(
+                        "runner-stop",
+                        tr("Stop"),
+                        &format!("{}  Ctrl+Shift+Enter", tr("Stop")),
+                    )
+                    .danger()
+                    .on_click(cx.listener(move |_, _, _, _| stop.abort())),
+                );
+        } else {
+            for (id, json) in [("JSON", true), ("CSV", false)] {
+                actions = actions.child(
+                    btn(id, id, "Export timings and statuses")
+                        .on_click(cx.listener(move |v, _, _, cx| v.export_report(json, cx))),
+                );
+            }
+            if failed > 0 {
+                actions = actions.child(
+                    btn("retry", tr("Retry failed"), "Retry failed")
+                        .secondary()
+                        .on_click(cx.listener(|v, _, w, cx| v.start_runner(true, w, cx))),
+                );
+            }
+            actions = actions.child(div().flex_1()).child(
+                btn("runner-new", tr("New run"), "New run")
+                    .primary()
+                    .on_click(cx.listener(|v, _, w, cx| {
+                        if !v.runner_busy() {
+                            v.runner = None;
+                            v.open_runner(None, w, cx);
+                        }
+                    })),
+            );
+        }
+        body.child(actions)
+    }
+}
