@@ -9,7 +9,7 @@ rust-version.workspace = true
 insomnia-application = { workspace = true }
 insomnia-domain = { workspace = true }
 aws-credential-types = "1"
-aws-sigv4 = "1"
+aws-sigv4 = "1.7.1"
 reqwest = "0.13.5"
 tokio = { version = "1", features = ["rt", "net", "time", "macros"] }
 http-auth = { version = "0.1.10", default-features = false, features = ["digest-scheme"] }
