@@ -6,6 +6,7 @@ use session::Desktop;
 mod duration;
 mod editor;
 mod execution;
+mod inspector;
 mod language;
 mod layout;
 mod media;

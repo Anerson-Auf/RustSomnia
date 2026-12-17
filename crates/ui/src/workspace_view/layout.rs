@@ -1,5 +1,34 @@
 use super::*;
 use gpui::AppContext as _;
+use gpui_kit_assets::IconName as Icon;
+
+const MIN_EDITOR: f32 = 420.;
+const SPLIT_WIDTH: f32 = 760.;
+
+pub(super) struct Panes {
+    pub sidebar: bool,
+    pub tools: f32,
+    editor: f32,
+}
+
+impl Panes {
+    fn fit(width: f32, left: f32, tools: Option<bool>, zoom: i8) -> Self {
+        let left = if width >= left + MIN_EDITOR { left } else { 0. };
+        let panel = (250. + 12. * f32::from(zoom.max(0))).min((width - MIN_EDITOR).max(0.));
+        let tools = if tools.unwrap_or(width - left - panel >= SPLIT_WIDTH) {
+            panel
+        } else {
+            0.
+        };
+        let sidebar = left > 0. && width - left - tools >= MIN_EDITOR;
+        let editor = width - tools - if sidebar { left } else { 0. };
+        Self {
+            sidebar,
+            tools,
+            editor,
+        }
+    }
+}
 
 pub(super) fn row() -> gpui::Div {
     div().flex().flex_row().items_center().gap_1().min_w_0()
@@ -12,7 +41,6 @@ pub(super) fn btn(
     label: impl Into<SharedString>,
     tip: &str,
 ) -> Button {
-    use gpui_kit_assets::IconName as Icon;
     let label = label.into();
     let tip = tr(tip);
     let icon = match label.as_ref() {
@@ -36,15 +64,34 @@ pub(super) fn btn(
         button.label(label)
     }
 }
+fn toggle(id: String, icon: Icon, tip: &'static str, active: bool) -> Button {
+    Button::new(SharedString::from(id))
+        .ghost()
+        .small()
+        .icon(icon)
+        .toggled(active)
+        .tooltip(tr(tip))
+        .accessibility_label(tr(tip))
+        .when(active, |s| s.text_color(Theme::default().accent_hover))
+}
 pub(super) fn command(a: Action, label: impl Into<SharedString>, cx: &Cx) -> Button {
-    let (_, title, _) = COMMANDS.iter().find(|c| c.0 == a).unwrap();
     let label = label.into();
     let label = if a == Action::Environment {
         label
     } else {
         SharedString::from(tr(label.as_ref()).to_owned())
     };
-    btn(SharedString::from(format!("cmd-{a:?}")), label, tr(title))
+    btn(SharedString::from(format!("cmd-{a:?}")), label, a.title())
+        .on_click(cx.listener(move |v, _, w, cx| v.run(a, w, cx)))
+}
+pub(super) fn icon_command(a: Action, icon: Icon, cx: &Cx) -> Button {
+    let title = tr(a.title());
+    Button::new(SharedString::from(format!("cmd-{a:?}")))
+        .ghost()
+        .small()
+        .icon(icon)
+        .tooltip(title)
+        .accessibility_label(title)
         .on_click(cx.listener(move |v, _, w, cx| v.run(a, w, cx)))
 }
 pub(super) fn input(f: &Field, name: &'static str) -> gpui::Div {
@@ -53,7 +100,7 @@ pub(super) fn input(f: &Field, name: &'static str) -> gpui::Div {
         .min_w_0()
         .child(Input::new(f).small().aria_label(name))
 }
-fn method_color(m: &SomniaMethod) -> Hsla {
+pub(super) fn method_color(m: &SomniaMethod) -> Hsla {
     let t = Theme::default();
     match m {
         SomniaMethod::Get => t.method_get,
@@ -108,6 +155,26 @@ impl Render for DragTab {
     }
 }
 impl InsomniaAppView {
+    pub(super) fn panes(&self, w: &Window) -> Panes {
+        let focused = self.zen || self.full_response;
+        let left = if self.sidebar && !focused {
+            self.left + 4.
+        } else {
+            0.
+        };
+        let tools = if focused || self.active.is_none() {
+            Some(false)
+        } else {
+            self.desktop.tools
+        };
+        Panes::fit(
+            w.viewport_size().width.into(),
+            left,
+            tools,
+            self.desktop.zoom,
+        )
+    }
+
     fn visible_count(&self, nodes: &[Collection]) -> usize {
         nodes
             .iter()
@@ -141,6 +208,7 @@ impl InsomniaAppView {
                 rows.push(
                     row()
                         .id(SharedString::from(format!("folder-{id}")))
+                        .w_full()
                         .pl(pad)
                         .rounded_md()
                         .h(px(if self.desktop.compact { 25. } else { 32. }))
@@ -185,7 +253,12 @@ impl InsomniaAppView {
                                     }
                                     cx.notify()
                                 }))
-                                .child(if open { "▾" } else { "▸" })
+                                .child(if open {
+                                    Icon::ChevronDown
+                                } else {
+                                    Icon::ChevronRight
+                                })
+                                .child(if open { Icon::FolderOpen } else { Icon::Folder })
                                 .child(div().truncate().child(folder.name.clone())),
                         )
                         .child(
@@ -220,11 +293,14 @@ impl InsomniaAppView {
             for r in folder.requests.iter().take(end).skip(skip) {
                 let id = r.id;
                 let active = self.active == Some(id);
+                let favorite = self.desktop.favorites.contains(&id);
                 let label = method(&r.method);
                 let drag = DragRequest(id, format!("{label}  {}", r.name));
                 rows.push(
                     row()
                         .id(SharedString::from(format!("request-{id}")))
+                        .w_full()
+                        .group("request-row")
                         .pl(pad + px(8.))
                         .h(px(if self.desktop.compact { 25. } else { 32. }))
                         .rounded_md()
@@ -268,14 +344,25 @@ impl InsomniaAppView {
                                 ),
                         )
                         .child(
-                            btn(
-                                SharedString::from(format!("more-{id}")),
-                                "···",
-                                "Request actions",
-                            )
-                            .on_click(
-                                cx.listener(move |v, _, w, cx| v.show(Menu::Request(id), w, cx)),
-                            ),
+                            div()
+                                .when(!active && !favorite, |s| {
+                                    s.invisible().group_hover("request-row", |s| s.visible())
+                                })
+                                .child(
+                                    toggle(
+                                        format!("favorite-{id}"),
+                                        if favorite { Icon::StarFill } else { Icon::Star },
+                                        if favorite {
+                                            "Remove from favorites"
+                                        } else {
+                                            "Add to favorites"
+                                        },
+                                        favorite,
+                                    )
+                                    .on_click(
+                                        cx.listener(move |v, _, _, cx| v.toggle_favorite(id, cx)),
+                                    ),
+                                ),
                         )
                         .into_any_element(),
                 );
@@ -379,8 +466,9 @@ impl InsomniaAppView {
                 )
             })
     }
-    fn tabs_view(&self, cx: &Cx) -> impl IntoElement {
+    fn tabs_view(&self, panes: &Panes, cx: &Cx) -> impl IntoElement {
         let theme = Theme::default();
+        let tools = panes.tools > 0.;
         let mut list = row()
             .id("tabs")
             .flex_1()
@@ -400,20 +488,7 @@ impl InsomniaAppView {
             } else {
                 ""
             };
-            let indicator = format!(
-                "{}{}{}",
-                if self.desktop.pinned.contains(&id) {
-                    "◆ "
-                } else {
-                    ""
-                },
-                if self.desktop.favorites.contains(&id) {
-                    "★ "
-                } else {
-                    ""
-                },
-                indicator
-            );
+            let pinned = self.desktop.pinned.contains(&id);
             list = list.child(
                 row()
                     .id(SharedString::from(format!("tab-box-{id}")))
@@ -457,24 +532,43 @@ impl InsomniaAppView {
                     )
                     .flex_shrink_0()
                     .rounded_md()
-                    .when(active, |s| s.bg(theme.bg_selected))
+                    .when(active, |s| {
+                        s.bg(theme.bg_panel).border_t_2().border_color(theme.accent)
+                    })
+                    .when(pinned && !active, |s| s.child(Icon::Pin))
                     .child(
-                        btn(
-                            SharedString::from(format!("tab-{id}")),
-                            format!(
-                                "{indicator}{}  {}{}",
-                                method(&tab.method),
-                                label.chars().take(24).collect::<String>(),
-                                if label.chars().count() > 24 {
-                                    "…"
-                                } else {
-                                    ""
-                                }
-                            ),
-                            label,
-                        )
-                        .on_click(cx.listener(move |v, _, w, cx| v.select(id, w, cx))),
+                        Button::new(SharedString::from(format!("tab-{id}")))
+                            .ghost()
+                            .small()
+                            .tooltip(label.to_owned())
+                            .accessibility_label(format!("{} {label}", method(&tab.method)))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(method_color(&tab.method))
+                                    .child(format!("{indicator}{}", method(&tab.method))),
+                            )
+                            .child(
+                                div()
+                                    .pl_1()
+                                    .max_w(px(180.))
+                                    .truncate()
+                                    .child(label.to_owned()),
+                            )
+                            .on_click(cx.listener(move |v, _, w, cx| v.select(id, w, cx))),
                     )
+                    .when(active, |s| {
+                        s.child(
+                            toggle(
+                                format!("pin-{id}"),
+                                Icon::Pin,
+                                if pinned { "Unpin tab" } else { "Pin tab" },
+                                pinned,
+                            )
+                            .selected(pinned)
+                            .on_click(cx.listener(|v, _, w, cx| v.run(Action::Pin, w, cx))),
+                        )
+                    })
                     .child(
                         btn(SharedString::from(format!("close-{id}")), "×", "Close tab")
                             .on_click(cx.listener(move |v, _, w, cx| v.close(id, w, cx))),
@@ -512,11 +606,28 @@ impl InsomniaAppView {
             .when(!self.tabs.is_empty(), |el| {
                 el.child(command(Action::New, "+", cx))
             })
-            .child(command(
-                Action::Layout,
-                if self.stack { "Side by side" } else { "Stack" },
-                cx,
-            ))
+            .when(
+                self.active.is_some() && panes.editor >= SPLIT_WIDTH && !self.full_response,
+                |s| {
+                    s.child(
+                        icon_command(Action::Layout, Icon::PanelBottom, cx).selected(self.stack),
+                    )
+                },
+            )
+            .when(
+                self.active.is_some() && !self.zen && !self.full_response,
+                |s| {
+                    s.child(
+                        command(Action::Tools, "Tools", cx)
+                            .icon(Icon::PanelRight)
+                            .selected(tools)
+                            .toggled(tools)
+                            .when(tools, |s| {
+                                s.bg(theme.bg_selected).text_color(theme.accent_hover)
+                            }),
+                    )
+                },
+            )
     }
     fn divider(&self, left: bool, cx: &Cx) -> impl IntoElement {
         let t = Theme::default();
@@ -543,9 +654,9 @@ impl InsomniaAppView {
             return;
         }
         let x: f32 = e.position.x.into();
-        let width: f32 = w.viewport_size().width.into();
+        let width = f32::from(w.viewport_size().width) - self.panes(w).tools;
         if left {
-            self.left = x.clamp(218., (width - 470.).clamp(218., 420.))
+            self.left = x.clamp(218., (width - MIN_EDITOR - 4.).clamp(218., 420.))
         } else {
             self.right = (width - x).clamp(310., 850.)
         }
@@ -583,22 +694,28 @@ impl Render for InsomniaAppView {
     fn render(&mut self, w: &mut Window, cx: &mut Cx) -> impl IntoElement {
         let t = Theme::default();
         let width: f32 = w.viewport_size().width.into();
-        let sidebar = !self.zen && !self.full_response && self.sidebar && width > self.left + 470.;
-        let available = width - if sidebar { self.left + 4. } else { 0. };
-        let stack = self.stack || available < 855.;
-        let mut center = column().flex_1().h_full().child(self.tabs_view(cx));
+        let layout = self.panes(w);
+        let stack = self.stack || layout.editor < SPLIT_WIDTH;
+        let short = stack && !self.full_response && w.viewport_size().height < px(640.);
+        let mut center = column()
+            .flex_1()
+            .h_full()
+            .child(self.tabs_view(&layout, cx));
         if let Some(tab) = self.current() {
-            let response = self.response_view(tab, cx);
+            let response = self.response_view(tab, short, cx);
             let panes = if self.full_response {
                 column().flex_1().child(response)
             } else if stack {
-                column().flex_1().child(self.request_view(tab, cx)).child(
-                    column()
-                        .h(relative(0.42))
-                        .border_t_1()
-                        .border_color(t.border)
-                        .child(response),
-                )
+                column()
+                    .flex_1()
+                    .child(self.request_view(tab, cx).when(short, |s| s.py_1().gap_1()))
+                    .child(
+                        column()
+                            .h(relative(if short { 0.5 } else { 0.42 }))
+                            .border_t_1()
+                            .border_color(t.border)
+                            .child(response),
+                    )
             } else {
                 row()
                     .gap_0()
@@ -608,13 +725,33 @@ impl Render for InsomniaAppView {
                     .child(self.divider(false, cx))
                     .child(
                         column()
-                            .w(px(self.right.min(available - 475.)))
+                            .w(px(self.right.min(layout.editor - 400.)))
                             .flex_shrink_0()
                             .h_full()
                             .child(response),
                     )
             };
-            center = center.child(panes);
+            center = center.child(
+                row()
+                    .gap_0()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        column()
+                            .flex_1()
+                            .h_full()
+                            .when(!self.full_response, |s| {
+                                s.child(
+                                    self.request_header(tab, cx)
+                                        .when(short, |s| s.py_1().gap_1()),
+                                )
+                            })
+                            .child(panes),
+                    )
+                    .when(layout.tools > 0., |s| {
+                        s.child(self.inspector(tab, layout.tools, cx))
+                    }),
+            );
         } else {
             center = center.child(self.welcome(cx))
         }
@@ -685,7 +822,7 @@ impl Render for InsomniaAppView {
                 .gap_0()
                 .flex_1()
                 .min_h_0()
-                .when(sidebar, |el| {
+                .when(layout.sidebar, |el| {
                     el.child(self.sidebar_view(cx))
                         .child(self.divider(true, cx))
                 })
@@ -743,5 +880,32 @@ impl Render for InsomniaAppView {
             root = root.child(self.panel_view(w, cx))
         }
         root.into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auto_tools_keep_both_panes_visible() {
+        let wide = Panes::fit(1360., 254., None, 0);
+        assert!(wide.sidebar && wide.editor >= SPLIT_WIDTH);
+        assert_eq!(wide.tools, 250.);
+        let medium = Panes::fit(1100., 254., None, 0);
+        assert!(medium.sidebar && medium.editor >= SPLIT_WIDTH);
+        assert_eq!(medium.tools, 0.);
+        assert_eq!(Panes::fit(1360., 254., Some(false), 0).tools, 0.);
+    }
+
+    #[test]
+    fn explicit_tools_leave_space_for_the_editor_at_minimum_size() {
+        for zoom in [-4, 0, 5] {
+            let narrow = Panes::fit(680., 254., Some(true), zoom);
+            assert!(!narrow.sidebar);
+            assert!(narrow.tools > 0. && narrow.editor >= MIN_EDITOR);
+            assert_eq!(narrow.tools + narrow.editor, 680.);
+            assert!(Panes::fit(680., 254., Some(false), zoom).sidebar);
+        }
     }
 }

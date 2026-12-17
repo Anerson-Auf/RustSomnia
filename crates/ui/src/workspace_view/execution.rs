@@ -1,12 +1,16 @@
 use super::*;
 
+pub(super) fn can_poll(method: &SomniaMethod) -> bool {
+    matches!(
+        method,
+        SomniaMethod::Get | SomniaMethod::Head | SomniaMethod::Options
+    )
+}
+
 impl InsomniaAppView {
     pub(super) fn poll_request(&mut self, interval: Duration, w: &mut Window, cx: &mut Cx) {
         let Some(t) = self.current() else { return };
-        if !matches!(
-            t.method,
-            SomniaMethod::Get | SomniaMethod::Head | SomniaMethod::Options
-        ) {
+        if !can_poll(&t.method) {
             return self.note("Polling is available for GET, HEAD and OPTIONS", true, cx);
         }
         let id = t.id;
