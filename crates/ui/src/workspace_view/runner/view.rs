@@ -624,7 +624,16 @@ impl Report {
                                 tr("Run trusted template scripts in a private WebView2 window"),
                             )
                             .secondary()
-                            .on_click(cx.listener(|v, _, _, cx| v.open_web_preview(cx))),
+                            .on_click(cx.listener(|v, _, _, cx| v.open_web_preview(false, cx))),
+                        )
+                        .child(
+                            btn(
+                                "runner-web-assets",
+                                tr("With assets…"),
+                                tr("Choose a local script and stylesheet manifest"),
+                            )
+                            .secondary()
+                            .on_click(cx.listener(|v, _, _, cx| v.open_web_preview(true, cx))),
                         )
                     },
                 );

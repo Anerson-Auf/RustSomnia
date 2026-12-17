@@ -87,7 +87,9 @@ async fn run() -> Result<bool, &'static str> {
         println!("{}", kafka::USAGE);
         println!("{USAGE}");
         #[cfg(windows)]
-        println!("Use --web-preview N with --allow-scripts to open result N in WebView2");
+        println!(
+            "Use --web-preview N [--web-assets FILE] with --allow-scripts to open result N in WebView2"
+        );
         println!("Add --live-html with --allow-scripts to serve an interactive report on loopback");
         return Ok(true);
     }
@@ -118,6 +120,7 @@ async fn run() -> Result<bool, &'static str> {
     let mut visualizer = None;
     let mut live = false;
     let mut web: Option<usize> = None;
+    let mut assets: Option<std::path::PathBuf> = None;
     let mut seen = std::collections::HashSet::new();
     let mut cli = None;
     let mut views = Vec::new();
@@ -159,6 +162,7 @@ async fn run() -> Result<bool, &'static str> {
         }
         let value = args.next().ok_or(USAGE)?;
         match arg.as_str() {
+            "--web-assets" => assets = Some(value.into()),
             "--web-preview" => {
                 web = Some(
                     value
@@ -211,6 +215,9 @@ async fn run() -> Result<bool, &'static str> {
         .any(|flag| seen.contains(*flag))
     {
         return Err("The scenario supplies checks, timeout, concurrency, status and media type");
+    }
+    if assets.is_some() && web.is_none() {
+        return Err("--web-assets requires --web-preview");
     }
     if web.is_some()
         && (!cfg!(windows) || !options.allow_scripts || options.skip_postman_scripts || live)
@@ -304,7 +311,7 @@ async fn run() -> Result<bool, &'static str> {
             .interactive
             .get(&number)
             .ok_or("No web preview for this result")?;
-        batch::open_web_preview(input).await?;
+        batch::open_web_preview(input, assets.as_deref()).await?;
     }
     let success = result.failures == 0;
     if live {

@@ -116,6 +116,37 @@ pm.visualizer.set(`
 
 The window uses a temporary private profile. It blocks network resources, new windows, downloads, permission requests and navigation. Include images and fonts as data URLs. Only script elements from the original template run. Use event listeners in those scripts. Response fields cannot supply scripts or event attributes. Use trusted code since a script can read all data supplied to the visualizer and consume CPU. The normal preview and exported file keep their existing restrictions.
 
+### External JavaScript and CSS
+
+Choose With assets in the desktop result or add `--web-assets assets.json` alongside `--web-preview 1`. The manifest maps exact HTTPS URLs to reviewed local files. The renderer reads files beside the manifest and checks each SHA-256 digest. It never fetches a CDN URL. Up to 32 files and 1 MiB of UTF-8 source fit in one manifest. Use plain filenames ending in `.js` or `.css`. Subdirectories, symlinks, duplicate URLs and unverified files are rejected.
+
+For example, take `dist/chart.umd.min.js` from the Chart.js 4.6.3 npm archive. Keep the original file bytes. Save this manifest beside it.
+
+```json
+[
+  {
+    "url": "https://cdn.jsdelivr.net/npm/chart.js@4.6.3/dist/chart.umd.min.js",
+    "file": "chart.umd.min.js",
+    "sha256": "aa7281a46b2bee72d57d87f710ff7d4e085b6c44681b0eb79556dd2513c96ea8"
+  }
+]
+```
+
+```js
+pm.visualizer.set(`
+  <canvas id="chart"></canvas>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.3/dist/chart.umd.min.js"></script>
+  <script>
+    pm.getData((err, values) => new Chart(document.getElementById("chart"), {
+      type: "bar",
+      data: { labels: ["Tea", "Coffee"], datasets: [{ label: "Orders", data: values }] }
+    }))
+  </script>
+`, [18, 27])
+```
+
+Map stylesheets the same way using a literal `<link rel="stylesheet" href="https://example.org/theme.css">` in the template. Use self-contained browser bundles. Dynamic imports, nested resource downloads and inline event attributes remain blocked. An approved script sees the preview data. Only approve code you trust.
+
 ### Live CLI report
 
 Add `--live-html` to a trusted run with `--allow-scripts`. The CLI prints a private loopback URL and stays open. Open the link in a browser to interact with the current result. The page has Previous, Next, Reset and Close controls. Changing results starts a new visualizer session. No request in the collection is repeated.

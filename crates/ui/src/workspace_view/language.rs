@@ -277,8 +277,12 @@ pub(super) fn tr(text: &str) -> &str {
         "Run trusted template scripts in a private WebView2 window" => {
             "Запустить скрипты доверенного шаблона в отдельном окне WebView2"
         }
-        "Could not open web preview. Check the WebView2 runtime and template" => {
-            "Не удалось открыть веб-просмотр. Проверьте WebView2 и шаблон"
+        "Could not open web preview. Check WebView2, the template and asset hashes" => {
+            "Не удалось открыть веб-просмотр. Проверьте WebView2, шаблон и хеши файлов"
+        }
+        "With assets…" => "С библиотеками…",
+        "Choose a local script and stylesheet manifest" => {
+            "Выбрать локальный список скриптов и стилей"
         }
         "Loading preview…" => "Загрузка предпросмотра…",
         "Visualizer input" => "Поле визуализатора",
