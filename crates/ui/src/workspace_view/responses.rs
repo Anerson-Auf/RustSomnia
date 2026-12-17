@@ -208,6 +208,9 @@ pub(super) struct Response {
 }
 
 impl Response {
+    pub(super) fn document(&self) -> Option<&Value> {
+        self.json.as_ref()
+    }
     pub fn new(
         result: ExecutionResponse,
         mut display: Preview,

@@ -534,6 +534,20 @@ pub(super) fn tr(text: &str) -> &str {
         "Headers" => "Заголовки",
         "Body" => "Тело",
         "Body type" => "Тип тела запроса",
+        "Edit as GraphQL POST" => "Открыть редактор GraphQL и выбрать POST",
+        "Show JSON body" => "Показать тело JSON",
+        "Load schema" => "Загрузить схему",
+        "Find a root field" => "Найти поле",
+        "Insert field" => "Вставить поле",
+        "Operation" => "Запрос",
+        "Variables" => "Переменные",
+        "Choose POST for GraphQL" => "Для GraphQL выберите POST",
+        "Enter a GraphQL query" => "Введите запрос GraphQL",
+        "Variables must be a JSON object" => "Укажите переменные в объекте JSON",
+        "No schema fields found" => "Поля схемы не найдены",
+        "Use an empty body or a GraphQL JSON object" => {
+            "Нужно пустое тело или объект JSON с запросом GraphQL"
+        }
         "None" => "Нет",
         "Form" => "Форма",
         "Binary" => "Файл",

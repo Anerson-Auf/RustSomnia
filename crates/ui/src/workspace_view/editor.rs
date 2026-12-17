@@ -213,6 +213,9 @@ impl InsomniaAppView {
     }
 
     fn body_view(&self, t: &Tab, cx: &Cx) -> gpui::Div {
+        if let Some(g) = &t.graphql {
+            return g.view(t, self.scope().1, cx);
+        }
         let id = t.id;
         let current = t.format;
         let view = cx.weak_entity();
@@ -242,6 +245,15 @@ impl InsomniaAppView {
             .flex_shrink_0()
             .justify_between()
             .child(picker)
+            .when(
+                matches!(current, Format::Json | Format::None | Format::Raw),
+                |bar| {
+                    bar.child(
+                        btn("graphql", "GraphQL", "Edit as GraphQL POST")
+                            .on_click(cx.listener(move |v, _, w, cx| v.edit_graph(id, w, cx))),
+                    )
+                },
+            )
             .when(current == Format::Json, |s| {
                 s.child(command(Action::FormatBody, "Format", cx))
             });
@@ -587,6 +599,20 @@ impl InsomniaAppView {
                     s.child(icon_command(Action::Download, Icon::Download, cx))
                 })
                 .child(command(Action::FullResponse, "⤢", cx)),
+        )
+        .when_some(
+            t.graphql
+                .as_ref()
+                .and_then(|_| r.document().and_then(graphql::errors)),
+            |el, msg| {
+                el.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.danger)
+                        .truncate()
+                        .child(msg),
+                )
+            },
         )
         .when(t.running.is_some(), |el| {
             el.child(

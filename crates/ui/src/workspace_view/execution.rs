@@ -54,7 +54,20 @@ impl InsomniaAppView {
         self.send(w, cx);
     }
     pub(super) fn send(&mut self, w: &mut Window, cx: &mut Cx) {
+        self.send_kind(false, w, cx)
+    }
+    pub(super) fn send_kind(&mut self, schema: bool, w: &mut Window, cx: &mut Cx) {
         let Some(t) = self.current() else { return };
+        if let Some(g) = &t.graphql {
+            if t.method != SomniaMethod::Post {
+                return self.note(tr("Choose POST for GraphQL"), true, cx);
+            }
+            if !schema && let Err(e) = g.validate(cx) {
+                return self.note(tr(e), true, cx);
+            }
+        } else if schema {
+            return;
+        }
         if t.method.is_stream() {
             return self.connect_stream(w, cx);
         }
@@ -86,7 +99,7 @@ impl InsomniaAppView {
                                 t.id == id && t.revision == revision && t.running.is_none()
                             })
                         {
-                            v.send_http(w, cx)
+                            v.send_http(schema, w, cx)
                         }
                     });
                 }
@@ -94,7 +107,7 @@ impl InsomniaAppView {
             .detach();
             return;
         }
-        self.send_http(w, cx)
+        self.send_http(schema, w, cx)
     }
     pub(super) fn is_production(&self) -> bool {
         self.environment().is_some_and(|e| {
@@ -103,14 +116,18 @@ impl InsomniaAppView {
                 .any(|s| matches!(s.to_lowercase().as_str(), "prod" | "production" | "прод"))
         })
     }
-    fn send_http(&mut self, w: &mut Window, cx: &mut Cx) {
+    fn send_http(&mut self, schema: bool, w: &mut Window, cx: &mut Cx) {
         let Some(t) = self.current() else { return };
         let get_source = (t.method == SomniaMethod::Get).then(|| (t.revision, self.scope().1));
         let previous = t.response.as_ref().map(|r| r.snapshot.clone());
-        let request = self.effective(t, cx);
+        let mut request = self.effective(t, cx);
+        let context = schema.then(|| (read(&t.url, cx), self.scope().1));
+        if schema {
+            request.body = Some(graphql::schema_body());
+        }
         let id = t.id;
         let token = Uuid::new_v4();
-        let rule = self.environment().and_then(|env| {
+        let rule = self.environment().filter(|_| !schema).and_then(|env| {
             self.desktop
                 .captures
                 .get(&id)
@@ -122,7 +139,7 @@ impl InsomniaAppView {
             .as_ref()
             .map(|e| e.name.clone())
             .unwrap_or_else(|| "No environment".into());
-        let keep_history = !self.desktop.no_history;
+        let keep_history = !self.desktop.no_history && !schema;
         let sent = keep_history.then(|| request.clone());
         let options = match self.request_profile(&request, t.folder) {
             Ok(p) => p,
@@ -197,8 +214,14 @@ impl InsomniaAppView {
                             v.note("Request over 128 KiB · skipped history", false, cx)
                         }
                         if let Some(t) = v.tab(id) {
-                            t.response =
-                                Some(Response::new(result, display, previous, environment, w, cx));
+                            let response =
+                                Response::new(result, display, previous, environment, w, cx);
+                            if let Some(context) = context
+                                && let Some(g) = &mut t.graphql
+                            {
+                                g.load(context, response.document());
+                            }
+                            t.response = Some(response);
                         }
                     }
                     Err(e) => t.error = Some(e),

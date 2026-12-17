@@ -115,6 +115,7 @@ pub(super) struct Tab {
     pub params: Vec<Pair>,
     pub headers: Vec<Pair>,
     pub body: Code,
+    pub graphql: Option<graphql::Graph>,
     pub format: Format,
     pub form: Vec<Pair>,
     pub multipart: Vec<Pair>,
@@ -271,6 +272,7 @@ impl Tab {
             headers,
             format,
             body,
+            graphql: None,
             path,
             form,
             multipart,
@@ -310,7 +312,10 @@ impl Tab {
         let body = match self.format {
             Format::None => None,
             Format::Raw => Some(Body::Raw(self.body.read(cx).value().to_string())),
-            Format::Json => Some(Body::Json(self.body.read(cx).value().to_string())),
+            Format::Json => Some(Body::Json(match &self.graphql {
+                Some(g) => g.body(cx),
+                None => self.body.read(cx).value().to_string(),
+            })),
             Format::Binary => Some(Body::Binary(read(&self.path, cx).into())),
             Format::Form => Some(Body::Form(
                 self.form

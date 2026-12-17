@@ -16,6 +16,8 @@ Open Environments with `Ctrl+E` and choose `Use as base` to share enabled, non-s
 
 ## Your first request
 
+For GraphQL, open Body and choose GraphQL on an empty request or an existing JSON envelope with a `query` field. The editor switches to POST. Edit Operation and Variables separately. Load schema sends an explicit introspection request and offers root fields from queries and mutations. Selecting a field inserts its name at the cursor. GraphQL errors appear above the response even when HTTP returns 200. The saved body uses standard JSON.
+
 Press `Ctrl+N` for a new request or `Ctrl+Shift+V` to import a cURL command from the clipboard. Review the URL and headers, then press `Ctrl+Enter` to send. Save with `Ctrl+S` and reopen by name with `Ctrl+P`.
 
 For OAuth 2.0, open the request tools and enter your provider’s settings. Complete sign-in in the browser. If you close the browser tab early, choose `Cancel sign-in` in the status bar to stop waiting and try again. A refusal from the provider ends the attempt immediately.
