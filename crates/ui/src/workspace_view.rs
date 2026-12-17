@@ -1,6 +1,7 @@
 mod automation;
 mod commands;
 mod generate;
+mod graphql;
 pub(crate) mod session;
 use session::Desktop;
 mod duration;

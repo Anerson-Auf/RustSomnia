@@ -464,7 +464,7 @@ impl InsomniaAppView {
                 }
             }
             FormatBody => {
-                if t.format != tab::Format::Json {
+                if t.format != tab::Format::Json || t.graphql.is_some() {
                     return self.note("Choose JSON in Body first", false, cx);
                 }
                 match serde_json::from_str::<serde_json::Value>(&t.body.read(cx).value())

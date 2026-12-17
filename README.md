@@ -14,6 +14,8 @@ Open `Assets` on the latest release, download `Rustsomnia-<version>-windows-x64-
 
 ## Your first request
 
+For GraphQL, open Body and choose GraphQL on an empty request or an existing JSON envelope with a `query` field. The editor switches to POST. Edit Operation and Variables separately. Load schema sends an explicit introspection request and offers root fields from queries and mutations. Selecting a field inserts its name at the cursor. GraphQL errors appear above the response even when HTTP returns 200. The saved body uses standard JSON.
+
 Press `Ctrl+N` for a new request or `Ctrl+Shift+V` to import a cURL command from the clipboard. Review the URL and headers, then press `Ctrl+Enter` to send. Save with `Ctrl+S` and reopen by name with `Ctrl+P`.
 
 To try the same request against two servers, press `Ctrl+E` and define `base_url` in each environment. Use `{{base_url}}/v1/orders` in the URL field and switch environments in the top right.
