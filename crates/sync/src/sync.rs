@@ -162,9 +162,15 @@ pub struct Mark {
     pub digest: String,
 }
 
+#[derive(Clone)]
+pub struct Conflict {
+    pub mark: Mark,
+    pub detail: String,
+}
+
 pub enum Choice {
-    Local(Mark),
-    Remote(Mark),
+    Local(Conflict),
+    Remote(Conflict),
 }
 pub enum Outcome {
     Current(Mark),
@@ -174,7 +180,7 @@ pub enum Outcome {
         groups: Vec<Collection>,
         original: String,
     },
-    Conflict(Mark),
+    Conflict(Conflict),
 }
 
 pub async fn exchange(
@@ -209,14 +215,53 @@ pub async fn exchange(
         let unchanged_local = previous
             .as_ref()
             .map_or(local.is_empty(), |m| m.digest == digest);
-        let unchanged_remote = previous.is_some_and(|m| m.digest == other);
+        let unchanged_remote = previous.as_ref().is_some_and(|m| m.digest == other);
+        let mut detail = String::new();
+        if !unchanged_local
+            && !unchanged_remote
+            && choice.is_none()
+            && let Some(base) = previous.as_ref()
+        {
+            // fetch has already proved that this exact commit is an ancestor.
+            let (parent, blob) = repo.snapshot(&base.head).await?;
+            let common = c.open(&parent, &blob)?;
+            if fingerprint(&encode(&common)?) != base.digest {
+                return Err("Saved sync baseline does not match Git history");
+            }
+            match super::merge::combine(&common, &local, &remote) {
+                Ok(merged) => {
+                    let Ok(data) = encode(&merged) else {
+                        return Ok(Outcome::Conflict(Conflict {
+                            mark: observed,
+                            detail: "Incompatible collection structure or size".into(),
+                        }));
+                    };
+                    let next = fingerprint(&data);
+                    let sealed = c.seal(head, data)?;
+                    let published = repo.publish(c, Some(head), &sealed).await?;
+                    return Ok(Outcome::Incoming {
+                        mark: Mark {
+                            head: published,
+                            digest: next,
+                        },
+                        groups: merged,
+                        original: digest,
+                    });
+                }
+                Err(overlap) => detail = format!("{} {}", overlap.id, overlap.field),
+            }
+        }
+        let conflict = Conflict {
+            mark: observed,
+            detail,
+        };
         let use_remote = match choice {
-            Some(Choice::Local(expected)) if expected == observed => false,
-            Some(Choice::Remote(expected)) if expected == observed => true,
-            Some(_) => return Ok(Outcome::Conflict(observed)),
+            Some(Choice::Local(expected)) if expected.mark == conflict.mark => false,
+            Some(Choice::Remote(expected)) if expected.mark == conflict.mark => true,
+            Some(_) => return Ok(Outcome::Conflict(conflict)),
             None if unchanged_local => true,
             None if unchanged_remote => false,
-            None => return Ok(Outcome::Conflict(observed)),
+            None => return Ok(Outcome::Conflict(conflict)),
         };
         if use_remote {
             return Ok(Outcome::Incoming {

@@ -16,7 +16,7 @@ struct Active {
     token: Uuid,
     config: Arc<Config>,
     last: Option<Mark>,
-    conflict: Option<Mark>,
+    conflict: Option<sync::Conflict>,
     task: Option<Work>,
     failed: bool,
 }
@@ -139,9 +139,10 @@ impl Client {
             )
             .when_some(conflict, |card, mark| {
                 card.child(div().text_xs().child(format!(
-                    "{} {}",
+                    "{} {}  {}",
                     tr("Both copies changed. Choose which to keep. Remote commit"),
-                    &mark.head[..8]
+                    &mark.mark.head[..8],
+                    mark.detail
                 )))
             });
         let actions = row()
