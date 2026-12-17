@@ -104,6 +104,15 @@ pub(super) fn tr(text: &str) -> &str {
         "Recent responses" => "Последние ответы",
         "Environments" => "Окружения",
         "Manage session cookies" => "Управление cookies",
+        "Cancel sign-in" => "Отменить вход",
+        "Sign-in cancelled" => "Вход отменён",
+        "Waiting for sign-in in your browser…" => "Ожидаем входа в браузере…",
+        "OAuth sign-in declined" => "Провайдер OAuth отклонил вход",
+        "OAuth sign-in failed" => "Не удалось войти через OAuth",
+        "OAuth sign-in timed out" => "Время ожидания входа через OAuth истекло",
+        "Signed in. OAuth overrides request auth in this environment." => {
+            "Вход выполнен. Для запроса в этом окружении используется OAuth."
+        }
         "Insert variable" => "Вставить переменную",
         "Switch workspace" => "Сменить рабочее пространство",
         "New folder" => "Новая папка",

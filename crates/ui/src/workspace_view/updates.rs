@@ -101,7 +101,7 @@ impl InsomniaAppView {
 
     fn can_restart(&self) -> bool {
         !self.writing
-            && !self.login_pending
+            && self.login_pending.is_none()
             && !self.runner_busy()
             && !self.runner_visible()
             && self.repeat.is_none()

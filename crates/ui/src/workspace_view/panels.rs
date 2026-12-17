@@ -822,7 +822,7 @@ impl InsomniaAppView {
         if let Form::OAuth(id) | Form::Transport(id) = form {
             let key = self.profile_key(id);
             let mut profile = self.desktop.profiles.get(&key).cloned().unwrap_or_default();
-            if self.login_pending {
+            if self.login_pending.is_some() {
                 return self.panel_error("Wait for browser sign-in to finish", cx);
             }
             if matches!(form, Form::OAuth(_)) && name == "-" {
