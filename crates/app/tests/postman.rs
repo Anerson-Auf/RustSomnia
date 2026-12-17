@@ -1,0 +1,157 @@
+use serde_json::{Value, json};
+use std::io::{BufRead, Write};
+use std::net::TcpListener;
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+fn event(phase: &str, src: &str) -> Value {
+    json!({"listen":phase,"script":{"exec":[src]}})
+}
+
+struct Run {
+    dir: tempfile::TempDir,
+    listener: TcpListener,
+    origin: String,
+}
+
+impl Run {
+    fn new() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        listener.set_nonblocking(true).unwrap();
+        Self {
+            dir: tempfile::tempdir().unwrap(),
+            listener,
+            origin,
+        }
+    }
+    fn run(&self, doc: Value, args: &[&str], expected: i32) -> String {
+        std::fs::write(self.dir.path().join("collection.json"), doc.to_string()).unwrap();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_rustsomnia-run"));
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+        let output = cmd
+            .current_dir(self.dir.path())
+            .args([
+                "collection.json",
+                "--origin",
+                &self.origin,
+                "--allow-scripts",
+                "--timeout",
+                "3",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(expected), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    }
+    fn server(&self, count: usize) -> std::thread::JoinHandle<Vec<String>> {
+        let listener = self.listener.try_clone().unwrap();
+        std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(25);
+            let mut requests = vec![];
+            while requests.len() < count && Instant::now() < deadline {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    std::thread::sleep(Duration::from_millis(10));
+                    continue;
+                };
+                stream.set_nonblocking(false).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let mut reader = std::io::BufReader::new(&stream);
+                let mut raw = String::new();
+                while !raw.ends_with("\r\n\r\n") {
+                    assert!(reader.read_line(&mut raw).unwrap() > 0);
+                }
+                requests.push(raw);
+                stream
+                    .write_all(
+                        concat!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n",
+                            "Set-Cookie: id=cookie; Path=/\r\nContent-Length: 9\r\n",
+                            "Connection: close\r\n\r\n{\"id\":42}"
+                        )
+                        .as_bytes(),
+                    )
+                    .unwrap();
+            }
+            requests
+        })
+    }
+}
+
+#[test]
+#[ignore = "Requires the pinned sandbox. See docs/javascript.md"]
+fn official_sdk_persists_scopes_and_checks_responses_without_changing_the_server() {
+    let run = Run::new();
+    let server = run.server(2);
+    std::fs::write(
+        run.dir.path().join("packages.json"),
+        r#"{"npm:fixture":"exports.next=n=>n+1"}"#,
+    )
+    .unwrap();
+    let before = r#"
+        pm.expect(pm.info.iterationCount).to.equal(1)
+        pm.expect(pm.info.requestId).to.equal('first')
+        pm.expect(Array.from(pm.execution.location)).to.eql(['Shop','Items','One'])
+        pm.expect(pm.collectionVariables.get('name')).to.equal('base')
+        pm.globals.set('name','global')
+        pm.environment.set('name','environment')
+        pm.variables.set('name','local')
+        pm.expect(pm.variables.replaceIn('{{name}}')).to.equal('local')
+        pm.request.url.addQueryParams('page=2')
+        pm.request.headers.upsert({key:'X-Test',value:require('lodash').upperFirst('hello')})
+        await pm.vault.set('temp','local-only')
+        pm.cookies.jar().set(pm.variables.get('base_url'),'session','fixture',err=>{if(err)throw err})
+    "#;
+    let after = r#"
+        pm.test('schema',()=>pm.response.to.have.jsonSchema({type:'object',required:['id']}))
+        pm.test('timer',done=>setTimeout(done,5))
+        pm.test.skip('pending')
+        pm.expect(pm.response.responseSize).to.equal(9)
+        pm.expect(pm.response.status).to.equal('OK')
+        pm.expect(pm.cookies.get('id')).to.equal('cookie')
+        pm.expect(await pm.vault.get('temp')).to.equal('local-only')
+        await pm.vault.unset('temp')
+        pm.cookies.jar().get(pm.variables.get('base_url'),'session',(err,v)=>pm.expect(v).to.equal('fixture'))
+        pm.variables.unset('name')
+        pm.expect(pm.variables.get('name')).to.equal('environment')
+        pm.expect(pm.globals.get('name')).to.equal('global')
+        pm.collectionVariables.set('next',pm.require('npm:fixture').next(pm.response.json().id))
+        pm.visualizer.set('<span>{{id}}</span>',pm.response.json())
+    "#;
+    let doc = json!({"info":{"name":"Shop"},"variable":[{"key":"name","value":"base"}],
+        "item":[{"name":"Items","item":[{"id":"first","name":"One",
+            "request":{"method":"GET","url":"{{base_url}}/one/{{name}}"},
+            "event":[event("prerequest",before),event("test",after)]},
+            {"name":"Two","request":{"method":"GET","url":"{{base_url}}/two/{{next}}/{{name}}"}}]}]});
+    run.run(doc, &["--postman-packages", "packages.json"], 0);
+    let requests = server.join().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].starts_with("GET /one/local?page=2 "));
+    assert!(requests[0].to_ascii_lowercase().contains("x-test: hello"));
+    assert!(requests[1].starts_with("GET /two/43/environment "));
+}
+
+#[test]
+#[ignore = "Requires the pinned sandbox. See docs/javascript.md"]
+fn sdk_refuses_foreign_origins_and_failed_callback_tests_before_dispatch() {
+    let run = Run::new();
+    for before in [
+        "pm.request.url.update('https://other.invalid/private')",
+        "pm.test('bad',done=>setTimeout(()=>done(Error('fail')),5))",
+        "pm.require('npm:missing')",
+        "require('fs')",
+    ] {
+        let doc = json!({"info":{"name":"Shop"},"item":[{"name":"One",
+            "request":{"method":"GET","url":"{{base_url}}/one"},
+            "event":[event("prerequest",before)]}]});
+        run.run(doc, &[], 1);
+        assert!(run.listener.accept().is_err(), "{before}");
+    }
+}

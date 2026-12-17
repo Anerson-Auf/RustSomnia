@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-const USAGE: &str = "rustsomnia-run COLLECTION.json --origin URL [--env-file FILE] [--checks FILE | --scenario FILE] [--junit FILE] [--status 2xx] [--content-type MIME] [--timeout SECONDS] [--concurrency N] [--allow-writes] [--allow-actions] [--allow-scripts | --skip-postman-scripts]";
+const USAGE: &str = "rustsomnia-run --install-postman-sandbox\nrustsomnia-run COLLECTION.json --origin URL [--env-file FILE] [--postman-packages FILE] [--checks FILE | --scenario FILE] [--junit FILE] [--status 2xx] [--content-type MIME] [--timeout SECONDS] [--concurrency N] [--allow-writes] [--allow-actions] [--allow-scripts | --skip-postman-scripts]";
 
 fn read(path: &str, max: u64) -> Result<Vec<u8>, &'static str> {
     let mut bytes = Vec::new();
@@ -18,6 +18,32 @@ fn read(path: &str, max: u64) -> Result<Vec<u8>, &'static str> {
     }
     Ok(bytes)
 }
+async fn install() -> Result<bool, &'static str> {
+    let error = "Cannot download the Postman sandbox from npm";
+    let mut response = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|_| error)?
+        .get(batch::POSTMAN_ARCHIVE)
+        .send()
+        .await
+        .map_err(|_| error)?;
+    if !response.status().is_success() {
+        return Err(error);
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| error)? {
+        if chunk.len() > batch::MAX_ARCHIVE - bytes.len() {
+            return Err(error);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    batch::install_postman(&bytes)?;
+    println!("Postman sandbox installed for this user");
+    Ok(true)
+}
+
 async fn run() -> Result<bool, &'static str> {
     let mut args = std::env::args_os()
         .skip(1)
@@ -25,6 +51,9 @@ async fn run() -> Result<bool, &'static str> {
         .collect::<Result<Vec<_>, _>>()?
         .into_iter();
     let path = args.next().ok_or(USAGE)?;
+    if path == "--install-postman-sandbox" && args.len() == 0 {
+        return install().await;
+    }
     if path == "--help" || path == "-h" {
         println!("{USAGE}");
         return Ok(true);
@@ -40,6 +69,7 @@ async fn run() -> Result<bool, &'static str> {
         allow_scripts: false,
         allow_actions: false,
         variables: Default::default(),
+        packages: Default::default(),
         rules: None,
         scenario: None,
     };
@@ -71,6 +101,10 @@ async fn run() -> Result<bool, &'static str> {
             "--env-file" => {
                 options.variables = serde_json::from_slice(&read(&value, 1024 * 1024)?)
                     .map_err(|_| "Expected a JSON object with string values")?
+            }
+            "--postman-packages" => {
+                options.packages = serde_json::from_slice(&read(&value, 1024 * 1024)?)
+                    .map_err(|_| "Expected package names mapped to JavaScript source strings")?;
             }
             "--junit" => junit = Some(value),
             "--scenario" => options.scenario = Some(read(&value, 5 * 1024 * 1024)?),

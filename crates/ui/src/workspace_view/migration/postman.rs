@@ -213,6 +213,21 @@ fn enabled(e: &Value) -> bool {
 
 fn inherit_scripts(node: &Value, parent: &Scripts, preview: &mut Preview) -> Scripts {
     let mut scripts = parent.clone();
+    let location = scripts.location.get_or_insert_with(Default::default);
+    let name = node["name"]
+        .as_str()
+        .or_else(|| node["info"]["name"].as_str())
+        .unwrap_or("Postman");
+    if name.len() + location.path.iter().map(String::len).sum::<usize>() <= 4096 {
+        location.path.push(name.to_owned());
+    } else {
+        preview.unsupported_js = true;
+    }
+    location.id = node["id"]
+        .as_str()
+        .filter(|id| id.len() <= 256)
+        .unwrap_or_default()
+        .into();
     if let Some(events) = node.get("event").filter(|v| !v.is_null()) {
         let Some(events) = events.as_array() else {
             preview.unsupported_js = true;
@@ -314,7 +329,7 @@ fn populate(
                 .auth_bytes
                 .checked_sub(cost)
                 .ok_or("Too much inherited authentication data")?;
-            if !hooks.empty() {
+            if !hooks.empty() || hooks.location.as_ref().is_some_and(|l| !l.id.is_empty()) {
                 preview.hooks.insert(r.id, hooks);
             }
             folder.requests.push(r);

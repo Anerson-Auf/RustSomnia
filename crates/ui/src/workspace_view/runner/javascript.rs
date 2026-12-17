@@ -2,6 +2,7 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use url::Url;
+pub(super) mod sandbox;
 mod worker;
 pub use worker::run_script_worker;
 
@@ -10,6 +11,40 @@ pub use worker::run_script_worker;
 pub(crate) struct Scripts {
     pub before: String,
     pub after: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub location: Option<Location>,
+}
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct Location {
+    pub id: String,
+    pub path: Vec<String>,
+}
+
+#[derive(Default)]
+pub(super) struct Profile {
+    pub collection: HashMap<String, String>,
+    pub overrides: Vec<String>,
+    pub packages: HashMap<String, serde_json::Value>,
+}
+
+impl Profile {
+    pub(super) fn from_collection(env: Option<&Environment>) -> Self {
+        let collection = env
+            .filter(|e| e.name == "Collection variables")
+            .map(|e| {
+                e.variables
+                    .iter()
+                    .filter(|(_, v)| v.enabled)
+                    .map(|(k, v)| (k.clone(), v.value.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Self {
+            collection,
+            ..Default::default()
+        }
+    }
 }
 impl Scripts {
     pub(crate) fn empty(&self) -> bool {
@@ -18,6 +53,13 @@ impl Scripts {
     pub(crate) fn validate(&self) -> Result<(), &'static str> {
         if self.before.len() + self.after.len() > 128 * 1024 {
             return Err("JavaScript exceeds 128 KiB per step");
+        }
+        if self.location.as_ref().is_some_and(|l| {
+            l.id.len() > 256
+                || l.path.len() > 44
+                || l.path.iter().map(String::len).sum::<usize>() > 4096
+        }) {
+            return Err("Invalid Postman request location");
         }
         Ok(())
     }
@@ -108,18 +150,23 @@ struct Delta {
     changes: HashMap<String, Option<String>>,
     edits: Vec<(String, Option<String>)>,
     body: Option<String>,
+    url: Option<String>,
+    state: Option<serde_json::Value>,
+    visualizer: Option<serde_json::Value>,
 }
 
 #[derive(Default)]
 pub(super) struct Run {
     pub changes: HashMap<String, Option<String>>,
+    pub state: Option<serde_json::Value>,
+    pub visualizer: Option<String>,
 }
 impl Run {
     pub(super) async fn phase(
         &mut self,
         source: &str,
         index: usize,
-        steps: usize,
+        plan: &Plan,
         req: &mut Request,
         env: &mut Option<Environment>,
         reply: Option<(&ExecutionResponse, u64)>,
@@ -127,6 +174,19 @@ impl Run {
         if source.trim().is_empty() {
             return Ok(());
         }
+        let steps = plan.targets.len();
+        let loc = &plan.targets[plan.order[index]].step.javascript.location;
+        let id = loc
+            .as_ref()
+            .map(|l| l.id.clone())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| req.id.to_string());
+        let path = loc
+            .as_ref()
+            .map(|l| l.path.clone())
+            .unwrap_or_else(|| vec![req.name.clone()]);
+        let fixed = origin(req, env.as_ref())?;
+        let server = Url::parse(&fixed).map_err(|_| DEST)?;
         let mut variables = HashMap::new();
         if let Some(e) = env {
             for (key, value) in &e.variables {
@@ -140,8 +200,10 @@ impl Run {
                 return Err("JavaScript requires a complete response");
             }
             let body = std::str::from_utf8(&r.body).map_err(|_| "JavaScript requires UTF-8")?;
-            Some(json!({"status":r.status,"body":body,"elapsed":elapsed,
-                "headers":r.headers.iter().map(|h|json!({"key":h.name,"value":h.value})).collect::<Vec<_>>()}))
+            Some(
+                json!({"status":r.status,"body":body,"elapsed":elapsed,"size":r.body_size,
+                "headers":r.headers.iter().map(|h|json!({"key":h.name,"value":h.value})).collect::<Vec<_>>()}),
+            )
         } else {
             None
         };
@@ -149,8 +211,21 @@ impl Run {
             Some(Body::Raw(s) | Body::Json(s)) => Some(s),
             _ => None,
         };
+        let mut cookies = Vec::new();
+        if let Some((r, _)) = reply {
+            for h in &r.headers {
+                if h.name.eq_ignore_ascii_case("set-cookie")
+                    && let Some((name, value)) =
+                        h.value.split(';').next().unwrap_or("").split_once('=')
+                {
+                    cookies.push(json!({"name":name.trim(),"value":value.trim(),"domain":server.host_str(),"path":"/"}));
+                }
+            }
+        }
         let input = json!({"source":source,"variables":variables,"response":response,
-            "info":{"requestName":req.name,"requestId":req.id,"iteration":index/steps,"eventName":if reply.is_some(){"test"}else{"prerequest"}},
+            "state":self.state,"collection":plan.profile.collection,"overrides":plan.profile.overrides,
+            "packages":plan.profile.packages, "origin":fixed, "host":server.host_str(),"cookies":cookies,
+            "info":{"requestName":req.name,"requestId":id,"path":path,"iteration":index/steps,"iterationCount":plan.order.len().div_ceil(steps),"eventName":if reply.is_some(){"test"}else{"prerequest"}},
             "request":{"method":method(&req.method),"url":req.url,"body":body,
                 "headers":req.headers.entries.iter().filter(|h|h.enabled).map(|h|json!({"key":h.name,"value":h.value})).collect::<Vec<_>>()}});
         let delta: Delta = worker::invoke(&input).await.map_err(|_| {
@@ -162,9 +237,23 @@ impl Run {
         })?;
         if delta.edits.len() > 128
             || delta.changes.len() > 128
-            || reply.is_some() && (!delta.edits.is_empty() || delta.body.is_some())
+            || reply.is_some()
+                && (!delta.edits.is_empty() || delta.body.is_some() || delta.url.is_some())
         {
             return Err("Invalid JavaScript output");
+        }
+        if let Some(url) = delta.url {
+            req.url = url;
+            if origin(req, env.as_ref())? != fixed {
+                return Err(DEST);
+            }
+        }
+        self.state = delta.state;
+        if reply.is_some()
+            && let Some(data) = delta.visualizer
+        {
+            // Keep templates inert. Never run HTML or script from a response in the desktop.
+            self.visualizer = serde_json::to_string_pretty(&data).ok();
         }
         for (name, value) in delta.edits {
             if name.is_empty()

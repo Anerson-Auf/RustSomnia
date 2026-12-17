@@ -1,4 +1,5 @@
 //! Run a trusted Postman collection with the desktop HTTP scheduler, without a window.
+pub use super::javascript::sandbox::{MAX_ARCHIVE, POSTMAN_ARCHIVE, install_postman};
 use super::*;
 use insomnia_application::{
     request_preparation::RequestPreparation, request_validation::RequestValidator,
@@ -17,6 +18,7 @@ pub struct Options {
     pub allow_scripts: bool,
     pub allow_actions: bool,
     pub variables: HashMap<String, String>,
+    pub packages: HashMap<String, String>,
     pub rules: Option<Vec<u8>>,
     pub scenario: Option<Vec<u8>>,
 }
@@ -62,6 +64,18 @@ fn prepare(bytes: &[u8], mut options: Options) -> Result<(Plan, Vec<String>), &'
         .environments
         .pop()
         .unwrap_or_else(|| Environment::new("CI"));
+    let mut profile = javascript::Profile::from_collection(Some(&env));
+    profile.overrides = options.variables.keys().cloned().collect();
+    if !options.packages.is_empty() {
+        if !options.allow_scripts || javascript::sandbox::installed()?.is_none() {
+            return Err("Postman packages require the sandbox and --allow-scripts");
+        }
+        profile.packages = options
+            .packages
+            .into_iter()
+            .map(|(key, source)| (key, serde_json::json!({"data":source})))
+            .collect();
+    }
     for (name, value) in options.variables {
         if name.starts_with('$') || name.is_empty() {
             return Err("Invalid input variable");
@@ -276,6 +290,7 @@ fn prepare(bytes: &[u8], mut options: Options) -> Result<(Plan, Vec<String>), &'
     }
     Ok((
         Plan {
+            profile: Arc::new(profile),
             workspace: ws.id,
             env: Some(env),
             chained,

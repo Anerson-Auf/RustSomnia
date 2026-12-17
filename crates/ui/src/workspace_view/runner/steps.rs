@@ -26,6 +26,7 @@ pub(super) struct Editor {
     fields: [Field; 7],
     advanced: Code,
     scripts: [Code; 2],
+    location: Option<javascript::Location>,
     page: usize,
 }
 impl Editor {
@@ -42,6 +43,7 @@ impl Editor {
         Self {
             i,
             page: 0,
+            location: s.javascript.location.clone(),
             scripts: [&s.javascript.before, &s.javascript.after]
                 .map(|s| code(s.clone(), false, w, cx)),
             advanced: code(
@@ -74,7 +76,11 @@ impl Editor {
             .each_ref()
             .map(|f| f.read(cx).value().to_string());
         let s = Step {
-            javascript: javascript::Scripts { before, after },
+            javascript: javascript::Scripts {
+                before,
+                after,
+                location: self.location.clone(),
+            },
             rules,
             status: (!status.is_empty())
                 .then(|| status.parse())

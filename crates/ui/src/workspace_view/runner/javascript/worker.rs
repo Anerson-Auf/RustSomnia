@@ -7,12 +7,12 @@ const INPUT: usize = 8 * 1024 * 1024;
 const OUTPUT: usize = 256 * 1024;
 const INVALID: &str = "JavaScript failed or exceeded its limits";
 
-fn evaluate(input: &str) -> Option<String> {
+fn evaluate(input: &str, sdk: Option<String>) -> Option<String> {
     use std::{cell::RefCell, rc::Rc};
     let rt = Runtime::new().ok()?;
-    rt.set_memory_limit(32 * 1024 * 1024);
-    rt.set_max_stack_size(384 * 1024);
-    let deadline = Instant::now() + Duration::from_millis(500);
+    rt.set_memory_limit(if sdk.is_some() { 64 } else { 32 } * 1024 * 1024);
+    rt.set_max_stack_size(if sdk.is_some() { 3072 } else { 384 } * 1024);
+    let deadline = Instant::now() + Duration::from_millis(if sdk.is_some() { 2000 } else { 500 });
     rt.set_interrupt_handler(Some(Box::new(move || Instant::now() >= deadline)));
     let outstanding = Rc::new(RefCell::new(0usize));
     let pending = outstanding.clone();
@@ -26,6 +26,29 @@ fn evaluate(input: &str) -> Option<String> {
     })));
     let context = Context::full(&rt).ok()?;
     let result = context.with(|ctx| {
+        if let Some(code) = sdk {
+            let wait = Function::new(ctx.clone(), move |ms: u32| {
+                std::thread::sleep(
+                    Duration::from_millis(ms as u64)
+                        .min(deadline.saturating_duration_since(Instant::now())),
+                );
+            })
+            .ok()?;
+            let api: Function = ctx.eval(include_str!("postman.js")).ok()?;
+            let tick: Function = api.call((code, input, wait)).ok()?;
+            // Drain microtasks before each timer. An unfinished job without a timer fails.
+            for _ in 0..4096 {
+                ctx.drain_jobs().ok()?;
+                if Instant::now() >= deadline {
+                    return None;
+                }
+                let s: String = tick.call(()).ok()?;
+                if !s.is_empty() {
+                    return Some(s);
+                }
+            }
+            return None;
+        }
         let api: Function = ctx.eval(include_str!("runtime.js")).ok()?;
         let job: Promise = api.call((input,)).ok()?;
         job.finish::<String>().ok()
@@ -34,6 +57,22 @@ fn evaluate(input: &str) -> Option<String> {
         return None;
     }
     Some(result)
+}
+
+fn worker(input: String) -> Option<String> {
+    let Some(path) = std::env::args_os().nth(2) else {
+        return evaluate(&input, None);
+    };
+    // Loading the browser SDK uses a deeper stack than the small built-in runtime.
+    std::thread::Builder::new()
+        .stack_size(12 * 1024 * 1024)
+        .spawn(move || {
+            let code = super::sandbox::load(std::path::Path::new(&path)).ok()?;
+            evaluate(&input, Some(code))
+        })
+        .ok()?
+        .join()
+        .ok()?
 }
 
 // Both binaries branch here before opening a database or creating any windows.
@@ -47,7 +86,7 @@ pub fn run_script_worker() -> bool {
         .read_to_string(&mut raw)
         .is_ok()
         && raw.len() <= INPUT
-        && let Some(result) = evaluate(&raw)
+        && let Some(result) = worker(raw)
     {
         let _ = std::io::stdout().write_all(result.as_bytes());
     }
@@ -63,12 +102,14 @@ pub(super) async fn invoke<T: serde::de::DeserializeOwned>(
     if bytes.len() > INPUT {
         return Err("JavaScript input exceeds 8 MiB");
     }
+    let sandbox = super::sandbox::installed()?;
     let task = async {
         let mut cmd = tokio::process::Command::new(std::env::current_exe()?);
         #[cfg(windows)]
         cmd.creation_flags(0x08000000);
         let mut child = cmd
             .arg(FLAG)
+            .args(sandbox)
             .env_clear()
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -105,6 +146,7 @@ mod tests {
             &serde_json::json!({"source":src,"variables":{},"request":{"headers":[]},
             "response":{"headers":[],"status":200,"body":"{\"id\":42}"}})
             .to_string(),
+            None,
         )
     }
     #[test]
