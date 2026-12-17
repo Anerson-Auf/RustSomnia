@@ -50,6 +50,8 @@ For Git, choose `Export collection template for Git` in the same palette. The Po
 
 Choose `Hide names` for generated labels. Review variable names and any labels you choose to include before committing. Import with `Ctrl+Shift+I` and supply values locally. The export never includes environment values, cookies, response history or transport profiles.
 
+To keep saved collections in sync between computers, open [Git sync](docs/git-sync.md) from the palette. The encrypted branch includes literal request values. Share its key only with people you trust to read and edit those requests.
+
 Saved requests live in SQLite. On startup and workspace switches, RustSomnia loads the folder tree, names, methods and URLs for search. Only restored tabs need their bodies, headers, query fields and credentials immediately. Opening a request fetches its details on demand. Runner fetches selected requests together before the first send. On Windows, the app protects authentication fields, headers and secret variables with DPAPI. URLs, query parameters and request bodies can still contain readable values.
 
 ## Windows startup

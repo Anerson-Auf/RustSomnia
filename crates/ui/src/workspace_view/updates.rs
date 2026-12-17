@@ -93,6 +93,14 @@ impl InsomniaAppView {
         .detach();
     }
 
+    fn ready_to_restart(&self) -> bool {
+        self.can_restart()
+            && !self
+                .git_sync
+                .as_ref()
+                .is_some_and(|s| s.visible || s.label().is_some())
+    }
+
     pub(super) fn defer_restart(&mut self) {
         if let UpdatePhase::Downloading { restart, .. } = &mut self.update_phase {
             *restart = false;
@@ -115,7 +123,7 @@ impl InsomniaAppView {
     }
 
     fn restart(&mut self, w: &Window, cx: &mut Cx) {
-        if !self.can_restart() {
+        if !self.ready_to_restart() {
             return self.note(
                 "Finish requests and save or close drafts before restarting",
                 true,
@@ -155,7 +163,7 @@ impl InsomniaAppView {
         self.update_phase = UpdatePhase::Downloading {
             job: task.abort_handle(),
             progress: UpdateProgress::Connecting,
-            restart: self.can_restart(),
+            restart: self.ready_to_restart(),
         };
         self.message = None;
         cx.notify();
@@ -181,7 +189,7 @@ impl InsomniaAppView {
                 if job.id() != id {
                     return;
                 }
-                let restart = *restart && w.is_window_active() && v.can_restart();
+                let restart = *restart && w.is_window_active() && v.ready_to_restart();
                 match result {
                     Ok(apply) => {
                         v.update_phase = UpdatePhase::Ready(apply);
@@ -217,7 +225,7 @@ impl InsomniaAppView {
             UpdatePhase::Idle => {
                 let url =
                     format!("https://github.com/Anerson-Auf/Rustsomnia/releases/tag/v{version}");
-                let action = if self.can_restart() {
+                let action = if self.ready_to_restart() {
                     "Update & restart"
                 } else {
                     "Download"

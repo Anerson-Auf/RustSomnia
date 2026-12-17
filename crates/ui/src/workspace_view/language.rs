@@ -104,6 +104,94 @@ pub(super) fn tr(text: &str) -> &str {
         "Import specification from URL…" => "Импорт спецификации по URL…",
         "Generate code template…" => "Сгенерировать пример кода…",
         "Copy redacted cURL" => "Скопировать cURL без значений",
+        "Git sync" => "Синхронизация Git",
+        "Git conflict" => "Конфликт Git",
+        "Git paused" => "Git приостановлен",
+        "Syncing…" => "Синхронизация…",
+        "Sync name" => "Имя ветки",
+        "Git repository" => "Репозиторий Git",
+        "Shared encryption key" => "Общий ключ шифрования",
+        "New key" => "Создать ключ",
+        "Copy key" => "Копировать ключ",
+        "Sync now" => "Синхронизировать",
+        "Enable encrypted sync" => "Включить синхронизацию с шифрованием",
+        "Stop sync" => "Остановить",
+        "Use remote" => "Взять из Git",
+        "Keep local" => "Оставить локальную версию",
+        "Published" => "Отправлено",
+        "Received" => "Получено",
+        "Up to date" => "Изменений нет",
+        "Continue" => "Продолжить",
+        "Sync stopped" => "Синхронизация остановлена",
+        "Both copies changed. Choose which to keep. Remote commit" => {
+            "Обе копии изменились. Выберите версию. Коммит в Git"
+        }
+        "Use a trusted HTTPS remote or an absolute local bare repository path." => {
+            "Укажите адрес доверенного репозитория по HTTPS или полный путь к локальному bare-репозиторию."
+        }
+        "Save a copy of the key before leaving this workspace" => {
+            "Сохраните ключ перед сменой рабочего пространства"
+        }
+        "Key copied. Save it privately and clear your clipboard" => {
+            "Ключ скопирован. Сохраните его в безопасном месте и очистите буфер обмена"
+        }
+        "Every 20 seconds, publish saved collections and apply incoming changes. Anyone with the key can read and change requests, including inline credentials. Environments and history stay local." => {
+            "Каждые 20 секунд приложение отправляет сохранённые коллекции и применяет изменения из Git. Владелец ключа может читать и менять запросы, включая пароли в них. Окружения и история остаются на устройстве."
+        }
+        "Closing this dialog keeps sync active. Switching workspaces stops sync and forgets the key." => {
+            "После закрытия окна синхронизация продолжится. При смене пространства она остановится, а ключ будет забыт."
+        }
+        "Invalid sync key or snapshot" => "Неверный ключ или повреждённые данные",
+        "Enter a trusted HTTPS Git URL or absolute local repository path" => {
+            "Укажите доверенный HTTPS-адрес Git или полный путь к локальному репозиторию"
+        }
+        "Invalid Git URL" => "Неверный адрес Git",
+        "Do not include credentials, query or fragment in Git URL" => {
+            "Уберите из адреса Git учётные данные, параметры и фрагмент"
+        }
+        "Use letters, digits, underscores or hyphens for the sync name" => {
+            "Используйте латинские буквы, цифры, дефис или подчёркивание"
+        }
+        "Sync limit is 16 MiB and 10000 items" => {
+            "Лимит синхронизации составляет 16 МиБ и 10 000 элементов"
+        }
+        "Remove file attachments before syncing this workspace" => {
+            "Для синхронизации удалите вложенные файлы из запросов"
+        }
+        "Remote branch was removed. Sync paused" => "Ветка удалена. Синхронизация приостановлена",
+        "Remote history changed. Sync paused" => {
+            "История ветки изменилась. Синхронизация приостановлена"
+        }
+        "Save a collection or connect to a populated branch" => {
+            "Сохраните коллекцию или подключитесь к ветке с данными"
+        }
+        "Git operation failed. Check access and connectivity" => {
+            "Ошибка Git. Проверьте подключение и права доступа"
+        }
+        "Use a dedicated RustSomnia branch" => "Выберите отдельную ветку для RustSomnia",
+        "Set your global Git name and email before publishing" => {
+            "Укажите имя и почту в глобальных настройках Git"
+        }
+        "Install Git and add it to PATH" => "Установите Git и добавьте его в PATH",
+        "Git timed out" => "Истекло время ожидания Git",
+        "Branch changed during sync. Retry" => {
+            "Ветка изменилась во время синхронизации. Повторите попытку"
+        }
+        "Push rejected. Check permissions or sync again" => {
+            "Git отклонил отправку. Проверьте права или повторите синхронизацию"
+        }
+        "Cannot read sync state" => "Не удалось прочитать состояние синхронизации",
+        "Cannot save sync state" => "Не удалось сохранить состояние синхронизации",
+        "Waiting for saved tabs and an idle workspace" => {
+            "Сохраните вкладки и завершите запросы, чтобы получить изменения"
+        }
+        "Applying remote revision" => "Применение изменений из Git",
+        "Replace saved collections with the remote copy? Local changes will be lost." => {
+            "Заменить коллекции версией из Git? Локальные изменения будут потеряны."
+        }
+        "Publish local collections as the next revision of this branch?" => {
+            "Отправить локальные коллекции в эту ветку новым коммитом?"
+        }
         "Export collection template for Git…" => "Экспортировать шаблон коллекции для Git…",
         "Export saved HTTP templates?" => "Экспортировать сохранённые HTTP-запросы?",
         "Literal values become variables. Streams and file requests are omitted. Include names only after checking them for sensitive text." => {
