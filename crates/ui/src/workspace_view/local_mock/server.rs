@@ -40,9 +40,9 @@ pub(super) enum Mode {
     Error,
     Slow,
 }
-pub(super) struct Server {
-    pub url: String,
-    pub mode: watch::Sender<Mode>,
+pub(in super::super) struct Server {
+    pub(super) url: String,
+    pub(super) mode: watch::Sender<Mode>,
     task: JoinHandle<()>,
 }
 impl Drop for Server {
