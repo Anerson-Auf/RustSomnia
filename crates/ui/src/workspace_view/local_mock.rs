@@ -1,3 +1,4 @@
+mod routes;
 mod server;
 use super::*;
 use layout::{btn, column, row};
@@ -9,6 +10,31 @@ pub(super) enum LocalMock {
 }
 
 impl InsomniaAppView {
+    pub(super) fn mock_routes(&mut self, w: &mut Window, cx: &mut Cx) {
+        if self.local_mock.is_some() {
+            return self.note("Stop the current mock first", false, cx);
+        }
+        self.defer_restart();
+        self.local_mock = Some(LocalMock::Preview(code(
+            routes::EXAMPLE.into(),
+            true,
+            w,
+            cx,
+        )));
+        cx.notify()
+    }
+    fn mock_examples(&mut self, w: &mut Window, cx: &mut Cx) {
+        let Some(LocalMock::Preview(editor)) = &self.local_mock else {
+            return;
+        };
+        match routes::examples(&editor.read(cx).value().to_string()) {
+            Ok(text) => {
+                self.local_mock = Some(LocalMock::Preview(code(text, true, w, cx)));
+                cx.notify()
+            }
+            Err(e) => self.note(tr(e), true, cx),
+        }
+    }
     pub(super) fn prepare_mock(&mut self, w: &mut Window, cx: &mut Cx) {
         if self.local_mock.is_some() {
             return self.note("Stop the current mock first", false, cx);
@@ -26,14 +52,23 @@ impl InsomniaAppView {
             );
         };
         self.defer_restart();
-        self.local_mock = Some(LocalMock::Preview(code(text, true, w, cx)));
+        self.local_mock = Some(LocalMock::Preview(code(
+            routes::initial(&text),
+            true,
+            w,
+            cx,
+        )));
         cx.notify();
     }
     fn start_mock(&mut self, cx: &mut Cx) {
         let Some(LocalMock::Preview(editor)) = &self.local_mock else {
             return;
         };
-        match Server::start(editor.read(cx).value().to_string()) {
+        let routes = match routes::Routes::parse(&editor.read(cx).value().to_string()) {
+            Ok(routes) => routes,
+            Err(e) => return self.note(tr(e), true, cx),
+        };
+        match Server::start(routes) {
             Ok(server) => {
                 self.local_mock = Some(LocalMock::Serving(server));
                 cx.notify();
@@ -75,6 +110,14 @@ impl LocalMock {
                             .child(tr("Review field names before sharing on 127.0.0.1")),
                     )
                     .child(
+                        btn(
+                            "mock-examples",
+                            tr("Use OpenAPI examples"),
+                            "Use OpenAPI examples",
+                        )
+                        .on_click(cx.listener(|v, _, w, cx| v.mock_examples(w, cx))),
+                    )
+                    .child(
                         btn("mock-start", tr("Start mock"), "Start mock")
                             .primary()
                             .on_click(cx.listener(|v, _, _, cx| v.start_mock(cx))),
@@ -82,9 +125,8 @@ impl LocalMock {
                     .child(close("Cancel")),
                 )
                 .child(
-                    column().h(px(124.)).overflow_hidden().child(
+                    column().h(px(204.)).overflow_hidden().child(
                         Editor::new(editor)
-                            .readonly(true)
                             .aria_label(tr("Mock JSON"))
                             .h(relative(1.)),
                     ),
@@ -92,13 +134,7 @@ impl LocalMock {
             LocalMock::Serving(server) => {
                 let url = server.url.clone();
                 let mut bar = bar
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(format!("GET {url}")),
-                    )
+                    .child(div().flex_1().min_w_0().truncate().child(url.clone()))
                     .child(
                         btn("mock-copy", tr("Copy URL"), "Copy URL").on_click(cx.listener(
                             move |v, _, _, cx| {
@@ -108,9 +144,9 @@ impl LocalMock {
                         )),
                     );
                 for (id, label, mode) in [
-                    ("mock-ok", "200", Mode::Ok),
+                    ("mock-ok", tr("Routes"), Mode::Ok),
                     ("mock-error", "500", Mode::Error),
-                    ("mock-slow", "200 + 1s", Mode::Slow),
+                    ("mock-slow", "+1s", Mode::Slow),
                 ] {
                     bar = bar.child(
                         btn(id, label, label)
@@ -123,7 +159,17 @@ impl LocalMock {
                             })),
                     );
                 }
-                content.child(bar.child(close("Stop")))
+                content.child(
+                    bar.child(btn("mock-reset", tr("Reset data"), "Reset data").on_click(
+                        cx.listener(|v, _, _, cx| {
+                            if let Some(LocalMock::Serving(server)) = &v.local_mock {
+                                server.reset();
+                                v.note(tr("Mock data cleared"), false, cx)
+                            }
+                        }),
+                    ))
+                    .child(close("Stop")),
+                )
             }
         }
     }

@@ -5,6 +5,12 @@ pub(super) fn tr(text: &str) -> &str {
         return text;
     }
     match text {
+        "Edit local mock routes…" => "Маршруты локального мока…",
+        "Use OpenAPI examples" => "Взять примеры OpenAPI",
+        "Routes" => "Маршруты",
+        "Reset data" => "Сбросить данные",
+        "Mock data cleared" => "Данные мока удалены",
+
         "Use an interval of 1 ms to 24 h" => "Задайте интервал от 1 мс до 24 ч",
         "Repeat GET, HEAD or OPTIONS · 30s, 250ms, 1.5s, 2min" => {
             "Повтор GET, HEAD или OPTIONS · 30 с, 250 мс, 1,5 с, 2 мин"
