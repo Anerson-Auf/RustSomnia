@@ -22,10 +22,13 @@ use insomnia_protocol_http::HttpExecutorAdapter;
 use insomnia_request_engine::RequestEngine;
 use insomnia_storage::{SqliteStorageError, SqliteWorkspaceRepository};
 
+mod profiles;
+
 pub struct AppContainer {
     pub storage: SqliteWorkspaceRepository,
     pub http_executor: HttpExecutorAdapter,
     sessions: Mutex<HashMap<SessionScope, Arc<RequestEngine>>>,
+    profiles: profiles::Clients,
 }
 
 impl AppContainer {
@@ -65,6 +68,7 @@ impl AppContainer {
             storage,
             http_executor,
             sessions: Mutex::default(),
+            profiles: Default::default(),
         })
     }
 
@@ -77,6 +81,7 @@ impl AppContainer {
             storage,
             http_executor,
             sessions: Mutex::default(),
+            profiles: Default::default(),
         })
     }
 
@@ -372,8 +377,8 @@ impl AppServices for AppContainer {
         options: Option<insomnia_ui::bridge::Transport>,
     ) -> BoxFuture<'_, Result<ExecutionResponse, ExecuteRequestError>> {
         Box::pin(async move {
-            let mut engine =
-                self.session(SessionScope(workspace, environment.as_ref().map(|e| e.id)));
+            let scope = SessionScope(workspace, environment.as_ref().map(|e| e.id));
+            let mut engine = self.session(scope);
             let mut bound = None;
             if let Some(profile) = options {
                 let invalid = |e: String| {
@@ -406,15 +411,18 @@ impl AppServices for AppContainer {
                     };
                     let identity = read(profile.identity).await.map_err(invalid)?;
                     let ca = read(profile.ca).await.map_err(invalid)?;
-                    engine = Arc::new(
-                        engine
-                            .with_transport(
-                                (!profile.proxy.is_empty()).then_some(profile.proxy.as_str()),
-                                identity.as_deref(),
-                                ca.as_deref(),
-                            )
-                            .map_err(|_| invalid("Check proxy, CA and client PEM files".into()))?,
-                    );
+                    engine = self
+                        .profiles
+                        .get(
+                            scope,
+                            &engine,
+                            bound.as_deref().unwrap_or_default(),
+                            &profile.proxy,
+                            identity.as_deref(),
+                            ca.as_deref(),
+                        )
+                        .await
+                        .map_err(|_| invalid("Check proxy, CA and client PEM files".into()))?;
                 }
                 if let Some(id) = profile.oauth {
                     if request
