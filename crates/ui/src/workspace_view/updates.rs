@@ -104,6 +104,7 @@ impl InsomniaAppView {
             && !self.login_pending
             && !self.runner_busy()
             && !self.runner_visible()
+            && self.single.is_none()
             && self.repeat.is_none()
             && self.panel.is_none()
             && self.browser.is_none()

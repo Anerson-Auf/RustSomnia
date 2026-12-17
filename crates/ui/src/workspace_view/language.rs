@@ -111,6 +111,39 @@ pub(super) fn tr(text: &str) -> &str {
         "Environments" => "Окружения",
         "Manage session cookies" => "Управление cookies",
         "Insert variable" => "Вставить переменную",
+        "Send once with Digest, NTLM, AWS or OAuth 1.0…" => {
+            "Разовый запрос с Digest, NTLM, AWS или OAuth 1.0…"
+        }
+        "Username" => "Имя пользователя",
+        "Sending…" => "Отправка…",
+        "Close" => "Закрыть",
+        "Password" => "Пароль",
+        "Access key ID" => "Идентификатор ключа",
+        "Secret access key" => "Секретный ключ",
+        "Service" => "Сервис",
+        "Region" => "Регион",
+        "Session token (optional)" => "Токен сессии, если есть",
+        "Consumer key" => "Ключ клиента",
+        "Consumer secret" => "Секрет клиента",
+        "Access token" => "Токен доступа",
+        "Token secret" => "Секрет токена",
+        "Send once" => "Отправить один раз",
+        "Send with these credentials?" => "Отправить с этими учётными данными?",
+        "Direct connection. No saved credentials, history, cookies or redirects." => {
+            "Прямое соединение без cookies и перенаправлений. Данные и история не сохраняются."
+        }
+        "Check the variables in this request" => "Проверьте переменные запроса",
+        "Check all credential fields" => "Проверьте поля авторизации",
+        "Remove existing authentication first" => "Сначала уберите текущую авторизацию",
+        "Use HTTPS or a loopback IP without URL credentials or fragments" => {
+            "Нужен HTTPS или локальный IP. Уберите данные входа и фрагмент из URL"
+        }
+        "Authenticated request failed" => "Не удалось отправить запрос",
+        "Windows authentication failed" => "Ошибка авторизации Windows",
+        "Remove conflicting authentication or transport headers" => {
+            "Уберите конфликтующие заголовки авторизации или транспорта"
+        }
+        "Use a text, JSON or form body" => "Поддерживаются текст, JSON и форма",
         "Switch workspace" => "Сменить рабочее пространство",
         "New folder" => "Новая папка",
         "Move to folder" => "Переместить в папку",
