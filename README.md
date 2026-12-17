@@ -30,6 +30,8 @@ Use the arrow keys to navigate, `Ctrl+Space` to toggle a row and `Ctrl+Enter` to
 
 ## Run a collection
 
+Use the CSV / JSON button to run the selected requests once per data row. For example, load a CSV with a `sku` header and use `{{row.sku}}` in the path. Review the [input format and retry behavior](docs/runner-inputs.md) before sending.
+
 Open Request Runner with `Ctrl+Shift+R` or choose `Run folder` from a folder’s menu. Set concurrency to 1 to run requests in order. Use intervals such as `250 ms`, `1.5 s` or `2 min` to space out starts.
 
 To pass a value between requests, open [the two-step order example](docs/scenarios.md). Move steps with the arrows or `Ctrl+Up` and `Ctrl+Down`. Use `Checks` on a row to add requirements for that request.

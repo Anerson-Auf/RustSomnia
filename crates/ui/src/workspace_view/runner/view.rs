@@ -249,6 +249,7 @@ impl Runner {
         column()
             .flex_1()
             .gap_2()
+            .child(self.dataset.view(cx))
             .children(controls)
             .child(
                 div()
@@ -415,11 +416,17 @@ impl Report {
                                 },
                             )
                             .child(
-                                btn(("inspect", i), format!("#{}", rec.number), "View response")
-                                    .selected(select)
-                                    .on_click(cx.listener(move |v, _, w, cx| {
+                                btn(
+                                    ("inspect", i),
+                                    report.plan_row_label(rec.number),
+                                    "View response",
+                                )
+                                .selected(select)
+                                .on_click(
+                                    cx.listener(move |v, _, w, cx| {
                                         v.inspect_result(i, false, w, cx)
-                                    })),
+                                    }),
+                                ),
                             )
                             .child(
                                 div()

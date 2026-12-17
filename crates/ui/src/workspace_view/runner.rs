@@ -1,3 +1,5 @@
+mod data;
+mod dataset;
 mod engine;
 mod report;
 mod scenario;
@@ -56,6 +58,7 @@ pub(super) struct Runner {
     cursor: usize,
     scroll: gpui::UniformListScrollHandle,
     settings: [Field; 6],
+    dataset: dataset::Picker,
     stop_on_error: bool,
     job: Option<Job>,
     report: Option<Report>,
@@ -318,6 +321,7 @@ impl InsomniaAppView {
             preset: folder.unwrap_or(self.ws().id),
             editor: None,
             settings,
+            dataset: dataset::Picker::default(),
             stop_on_error: false,
             job: None,
             report: None,
@@ -336,7 +340,9 @@ impl InsomniaAppView {
         let chained = scenario::validate_steps(&runner.entries, parallel)?;
         let mut env = self.environment().cloned();
         let selected = runner.entries.iter().filter(|item| item.selected);
-        let order = order(selected.clone().count(), iterations)?;
+        let count = selected.clone().count();
+        let order = order(count, iterations.saturating_mul(runner.dataset.len()))?;
+        let inputs = runner.dataset.inputs(count, iterations, cx)?;
         fn index<'a>(nodes: &'a [Collection], saved: &mut HashMap<Uuid, (Uuid, &'a Request)>) {
             for node in nodes {
                 saved.extend(node.requests.iter().map(|req| (req.id, (node.id, req))));
@@ -375,13 +381,19 @@ impl InsomniaAppView {
                     .unwrap_or_default(),
             });
         }
+        if inputs.is_some() {
+            for item in &targets {
+                data::check_destination(&item.request)?;
+            }
+        }
         Ok(Plan {
             checks: Arc::new(checks),
             workspace: self.ws().id,
             env,
             chained,
             targets: Arc::new(targets),
-            order,
+            order: order.into(),
+            inputs,
             parallel,
             interval,
             timeout,
@@ -422,6 +434,9 @@ impl InsomniaAppView {
                 .filter(|row| !row.record.success)
                 .collect();
             failed.sort_unstable_by_key(|row| row.record.number);
+            if let Some(inputs) = &mut plan.inputs {
+                Arc::make_mut(inputs).retry(failed.iter().map(|row| row.record.number));
+            }
             plan.order = failed.iter().map(|row| row.record.target).collect();
             if plan.order.is_empty() {
                 return;
