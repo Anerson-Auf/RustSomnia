@@ -82,6 +82,46 @@ async fn details_are_loaded_only_for_open_tabs_or_selected_requests() {
 }
 
 #[tokio::test]
+async fn bulk_reads_preserve_unopened_templates_across_an_edit() {
+    use insomnia_domain::{Body, Headers, Request, SomniaMethod};
+    let app = AppContainer::in_memory().unwrap();
+    let mut ws = Workspace::new("Export");
+    let mut folder = Collection::new("Orders");
+    for i in 0..5 {
+        folder.requests.push(Request {
+            id: Uuid::new_v4(),
+            name: i.to_string(),
+            method: SomniaMethod::Post,
+            url: "https://example.test/".into(),
+            headers: Headers { entries: vec![] },
+            body: Some(Body::Raw(format!("body-{i}"))),
+            query: vec![],
+            auth: None,
+        });
+    }
+    let folder_id = folder.id;
+    let first = folder.requests[0].id;
+    ws.collections.push(folder);
+    app.storage.save(&ws).await.unwrap();
+    let mut view = app.workspace_index(ws.id, vec![first]).await.unwrap();
+    let edited = &mut view.collections[0].requests[0];
+    edited.body = Some(Body::Raw("edited".into()));
+    app.storage
+        .update_request(ws.id, folder_id, edited.clone())
+        .await
+        .unwrap();
+    let ids = view.unloaded.iter().copied().collect();
+    let rows = app.request_details(view.id, ids).await.unwrap();
+    assert!(view.install_details(rows));
+    assert!(view.unloaded.is_empty());
+    let saved = app.load_workspace(ws.id).await.unwrap();
+    assert_eq!(
+        serde_json::to_vec(&view.collections).unwrap(),
+        serde_json::to_vec(&saved.collections).unwrap()
+    );
+}
+
+#[tokio::test]
 async fn startup_creates_once_and_resumes_the_requested_workspace() {
     let app = AppContainer::in_memory().unwrap();
     let first = app.startup(None).await.unwrap();

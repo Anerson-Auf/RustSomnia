@@ -349,6 +349,21 @@ impl InsomniaAppView {
             return;
         }
         let token = active.token;
+        if !self.ws().unloaded.is_empty() {
+            return self.fetch_collection(
+                move |v, w, cx| {
+                    if v.git_sync
+                        .as_ref()
+                        .and_then(|s| s.active.as_ref())
+                        .is_some_and(|a| a.token == token)
+                    {
+                        v.sync_now(choice, w, cx);
+                    }
+                },
+                w,
+                cx,
+            );
+        }
         let config = active.config.clone();
         let last = active.last.clone();
         let services = self.services.clone();

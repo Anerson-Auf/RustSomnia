@@ -50,7 +50,21 @@ impl InsomniaAppView {
         cx.notify();
     }
 
-    fn toggle_refresh(&mut self, cx: &mut Cx) {
+    fn toggle_refresh(&mut self, w: &mut Window, cx: &mut Cx) {
+        if let Some(b) = &self.browser
+            && !self.ws().unloaded.is_empty()
+        {
+            let input = b.input.clone();
+            return self.fetch_collection(
+                move |v, w, cx| {
+                    if v.browser.as_ref().is_some_and(|b| b.input == input) {
+                        v.toggle_refresh(w, cx);
+                    }
+                },
+                w,
+                cx,
+            );
+        }
         let Some(b) = &self.browser else { return };
         let review = b
             .catalog
@@ -271,7 +285,7 @@ impl InsomniaAppView {
                         .child(
                             btn("refresh-openapi", tr("Update current"), "Update current")
                                 .selected(c.review.is_some())
-                                .on_click(cx.listener(|v, _, _, cx| v.toggle_refresh(cx))),
+                                .on_click(cx.listener(|v, _, w, cx| v.toggle_refresh(w, cx))),
                         )
                         .child(div().truncate().text_xs().child(self.ws().name.clone()))
                         .when_some(c.review.as_ref(), |s, review| {

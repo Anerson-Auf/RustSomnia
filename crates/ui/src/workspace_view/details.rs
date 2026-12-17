@@ -1,6 +1,25 @@
 use super::*;
 
 impl InsomniaAppView {
+    pub(super) fn fetch_collection(
+        &mut self,
+        ready: impl FnOnce(&mut Self, &mut Window, &mut Cx) + 'static,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) {
+        let ids = self.ws().unloaded.iter().copied().collect();
+        self.fetch_details(
+            ids,
+            move |v, w, cx| {
+                if v.ws().unloaded.is_empty() {
+                    ready(v, w, cx);
+                }
+            },
+            w,
+            cx,
+        );
+    }
+
     // Reuse the edit guard so a selection cannot move across folders during a read.
     pub(super) fn fetch_details(
         &mut self,
