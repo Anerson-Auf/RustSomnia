@@ -884,6 +884,10 @@ impl Render for InsomniaAppView {
                     command(Action::Runner, self.runner_label(), cx)
                         .selected(self.runner.is_some()),
                 )
+                .when_some(
+                    self.git_sync.as_ref().and_then(|s| s.label()),
+                    |el, label| el.child(command(Action::GitSync, tr(label), cx)),
+                )
                 .child(command(Action::Settings, "Settings", cx))
                 .child(command(Action::Cookies, "Cookies", cx))
                 .child(command(
@@ -900,6 +904,8 @@ impl Render for InsomniaAppView {
             root = root.child(self.browser_view(w, cx))
         } else if self.runner_visible() {
             root = root.child(self.runner_view(w, cx))
+        } else if let Some(sync) = self.git_sync.as_ref().filter(|s| s.visible) {
+            root = root.child(sync.view(&self.ws().name, w, cx))
         } else if self.panel.is_some() {
             root = root.child(self.panel_view(w, cx))
         }
