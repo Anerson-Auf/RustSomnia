@@ -62,6 +62,7 @@ pub(super) enum Action {
     Delete,
     SplitQuery,
     Copy,
+    MockRoutes,
     LocalMock,
     Download,
     Variables,
@@ -132,6 +133,7 @@ pub(super) const COMMANDS: &[(Action, &str, &str)] = &[
     (Timeout, "Request timeout", ""),
     (Copy, "Copy response page", ""),
     (Download, "Save response body", ""),
+    (MockRoutes, "Edit local mock routes…", ""),
     (LocalMock, "Create local mock from response…", ""),
     (Updates, "Check for updates", ""),
     (Palette, "Command palette", "Ctrl+Shift+P"),
@@ -382,6 +384,7 @@ impl InsomniaAppView {
             Updates => return self.check_update(true, cx),
             Send => return self.send(w, cx),
             Download => return self.download(cx),
+            MockRoutes => return self.mock_routes(w, cx),
             LocalMock => return self.prepare_mock(w, cx),
             _ => (),
         }
