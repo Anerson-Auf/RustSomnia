@@ -1,1 +1,65 @@
-A native HTTP API client built with Rust.
+[![RustSomnia, a native API client for Windows. POST /v1/orders returns 201 Created.](docs/cover.png)](https://github.com/Anerson-Auf/RustSomnia/releases/latest)
+
+[Download the Windows x64 installer](https://github.com/Anerson-Auf/RustSomnia/releases/latest)
+
+Open `Assets` on the latest release, download `Rustsomnia-<version>-windows-x64-setup.exe` and run it. The installer includes the desktop app. You only need Rust to build from source.
+
+## Features
+
+- Send HTTP requests, exchange WebSocket messages and follow server-sent events.
+- Organize requests in nested folders. Switch environments without editing URLs, inherit folder settings and preview the resolved URL with `Ctrl+Shift+L`.
+- Run a request or a folder with configurable concurrency and delays. Retry failures and export timings and statuses to CSV or JSON.
+- Compare responses with history, query JSON with JSONPath or XML with XPath, and capture a response value for the next request.
+- Import OpenAPI 3.x, Swagger 2.0, Postman v2 or Insomnia v4 files with `Ctrl+Shift+I`. Review the import counts before creating a workspace.
+
+## Your first request
+
+Press `Ctrl+N` for a new request or `Ctrl+Shift+V` to import a cURL command from the clipboard. Review the URL and headers, then press `Ctrl+Enter` to send. Save with `Ctrl+S` and reopen by name with `Ctrl+P`.
+
+To try the same request against two servers, press `Ctrl+E` and define `base_url` in each environment. Use `{{base_url}}/v1/orders` in the URL field and switch environments in the top right.
+
+![A POST request with a JSON order on the left and the local server’s HTTP 201 response on the right](docs/order.jpg)
+
+## Run a collection
+
+Open Request Runner with `Ctrl+Shift+R` or choose `Run folder` from a folder’s menu. Set concurrency to 1 to run requests in order. Use intervals such as `250 ms`, `1.5 s` or `2 min` to space out starts.
+
+The report shows response times, including p95, and requests per second. CSV and JSON exports omit URLs, credentials and response bodies.
+
+## Saving and sharing requests
+
+Press `Ctrl+Shift+P` and choose `Copy redacted cURL` to share a request template. Check the URL path before sharing it.
+
+Saved requests live in SQLite. On Windows, the app protects authentication fields, headers and secret variables with DPAPI. URLs, query parameters and request bodies can still contain readable values.
+
+## Windows startup
+
+The screenshot and measurements are from [RustSomnia 0.1.0](https://github.com/Anerson-Auf/RustSomnia/commit/4dc9626ac77c627b016b598647457cc65bdd5862). The table shows five launches of the release build on Windows 11 with an empty workspace, after one warm-up.
+
+| Measurement | Median of 5 | Range |
+| --- | ---: | ---: |
+| Main window detected | 207.3 ms | 205.3 to 220.3 ms |
+| Window detected and input idle | 209.8 ms | 207.7 to 223.2 ms |
+| Working set after 5 s | 67.34 MiB | 67.27 to 67.41 MiB |
+
+[Reproduce the measurements](docs/windows-startup.md) or [inspect the samples](docs/startup.csv).
+
+## Contributing
+
+Contributions and pull requests are welcome. For a bug fix, include steps to reproduce it and a regression test where practical. For a UI change, show the affected workflow in a screenshot.
+
+### Build from source
+
+RustSomnia uses Rust and GPUI. On Windows, install a recent stable Rust toolchain for MSVC, the Visual Studio C++ build tools and the Windows SDK. Run these commands from the repository root.
+
+```powershell
+cargo run --release --locked -p insomnia-app
+```
+
+### Tests
+
+```powershell
+cargo test --locked -p insomnia-application -p insomnia-storage -p insomnia-ui
+```
+
+The full workspace suite also makes requests to `httpbin.org`.
