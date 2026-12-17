@@ -21,6 +21,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reads_exported_strings_without_coercing_their_types() {
+        let doc = serde_json::json!({"values":["001", "true", "off", "null", "3.1.0", ""]});
+        let yaml = serde_saphyr::to_string(&doc).unwrap();
+        assert_eq!(parse(yaml.as_bytes()).unwrap(), doc);
+    }
+
+    #[test]
     fn rejects_duplicates_multiple_documents_and_external_tags() {
         for input in [
             "host: first\nhost: second",
