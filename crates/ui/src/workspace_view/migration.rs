@@ -93,6 +93,7 @@ fn parse(bytes: &[u8]) -> Result<Preview, String> {
 fn catalog(bytes: &[u8]) -> Result<browser::Catalog, String> {
     let mut links = HashMap::new();
     let mut result = browser::Catalog::new(parse_linked(bytes, &mut links)?);
+    result.duplicate_ids = refresh::duplicate_ids(&links);
     result.links = links;
     Ok(result)
 }

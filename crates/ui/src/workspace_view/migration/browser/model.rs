@@ -10,6 +10,7 @@ pub(super) struct Endpoint {
 }
 
 pub(in crate::workspace_view::migration) struct Catalog {
+    pub(in crate::workspace_view::migration) duplicate_ids: usize,
     pub(in crate::workspace_view::migration) links: HashMap<Uuid, refresh::Source>,
     pub(super) review: Option<refresh::Review>,
     pub(super) preview: Preview,
@@ -69,6 +70,7 @@ impl Catalog {
         let selected = rows.iter().map(|r| r.id).collect();
         Self {
             links: HashMap::new(),
+            duplicate_ids: 0,
             review: None,
             visible: (0..rows.len()).collect(),
             preview,
@@ -100,6 +102,21 @@ impl Catalog {
                     .as_ref()
                     .is_none_or(|review| review.changes[id].allowed())
             }));
+        self.release_unselected();
+    }
+
+    pub(super) fn release_unselected(&mut self) {
+        if let Some(review) = &mut self.review {
+            let unused: Vec<_> = review
+                .manual
+                .keys()
+                .copied()
+                .filter(|id| !self.selected.contains(id))
+                .collect();
+            for id in unused {
+                review.release(id);
+            }
+        }
     }
 
     pub(super) fn toggle(&mut self, id: Uuid) {

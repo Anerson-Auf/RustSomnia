@@ -1,6 +1,7 @@
 use super::*;
 use gpui_component::Disableable;
 use layout::{btn, column, row};
+mod choice;
 mod model;
 pub(super) use model::Catalog;
 
@@ -10,6 +11,7 @@ pub(in crate::workspace_view) struct Browser {
     previous: Option<FocusHandle>,
     scroll: gpui::UniformListScrollHandle,
     cursor: usize,
+    picker: Option<choice::Picker>,
 }
 
 const FILTER: &str = "Filter by method, path, name or folder";
@@ -42,6 +44,7 @@ impl InsomniaAppView {
             previous: w.focused(cx),
             scroll: gpui::UniformListScrollHandle::new(),
             cursor: 0,
+            picker: None,
         });
         focus(&input, w, cx);
         cx.notify();
@@ -154,6 +157,10 @@ impl InsomniaAppView {
         let Some(b) = &mut self.browser else {
             return false;
         };
+        if b.picker.is_some() {
+            self.choice_key(key, w, cx);
+            return true;
+        }
         match key {
             "escape" => self.finish_import(false, w, cx),
             "enter" if ctrl => self.finish_import(true, w, cx),
@@ -167,9 +174,8 @@ impl InsomniaAppView {
                     .scroll_to_item(b.cursor, gpui::ScrollStrategy::Nearest);
             }
             "enter" | "space" if key == "enter" || ctrl => {
-                if let Some(&i) = b.catalog.visible.get(b.cursor) {
-                    b.catalog.toggle(b.catalog.rows[i].id);
-                }
+                let i = b.cursor;
+                self.pick_endpoint(i, w, cx);
             }
             _ => return false,
         }
@@ -179,6 +185,9 @@ impl InsomniaAppView {
 
     pub(in crate::workspace_view) fn browser_view(&self, w: &Window, cx: &Cx) -> gpui::Div {
         let b = self.browser.as_ref().unwrap();
+        if let Some(p) = &b.picker {
+            return p.view(w, cx);
+        }
         let c = &b.catalog;
         let t = Theme::default();
         let width: f32 = w.viewport_size().width.into();
@@ -222,6 +231,7 @@ impl InsomniaAppView {
                 |v, _, _, cx| {
                     if let Some(b) = &mut v.browser {
                         b.catalog.selected.clear();
+                        b.catalog.release_unselected();
                         cx.notify()
                     }
                 },
@@ -272,6 +282,14 @@ impl InsomniaAppView {
                             ))
                         }),
                 )
+            })
+            .when(c.duplicate_ids > 0, |card| {
+                card.child(div().text_xs().text_color(t.accent_hover).child(format!(
+                    "{} {}. {}",
+                    tr("Repeated operation IDs"),
+                    c.duplicate_ids,
+                    tr("Check the method and path before importing")
+                )))
             })
             .child(Input::new(&b.input).aria_label(tr(FILTER)))
             .child(tools)
@@ -386,7 +404,10 @@ impl Browser {
                 .px_2()
                 .gap_2()
                 .rounded_md()
-                .when(change.is_none_or(|c| c.allowed()), |el| el.cursor_pointer())
+                .when(
+                    change.is_none_or(|c| c.allowed() || c == refresh::Change::Ambiguous),
+                    |el| el.cursor_pointer(),
+                )
                 .when(self.cursor == i, |s| s.bg(t.bg_selected))
                 .hover(|s| s.bg(t.bg_hover))
                 .child(
@@ -397,7 +418,13 @@ impl Browser {
                         } else {
                             t.text_muted
                         })
-                        .child(if selected { "✓" } else { "□" }),
+                        .child(if selected {
+                            "✓"
+                        } else if change == Some(refresh::Change::Ambiguous) {
+                            "?"
+                        } else {
+                            "□"
+                        }),
                 )
                 .child(
                     div()
@@ -425,7 +452,7 @@ impl Browser {
                         column()
                             .max_w(px(246.))
                             .text_xs()
-                            .text_color(if c.allowed() {
+                            .text_color(if c.allowed() || c == refresh::Change::Ambiguous {
                                 t.accent_hover
                             } else {
                                 t.text_muted
@@ -442,15 +469,17 @@ impl Browser {
                         .truncate()
                         .text_xs()
                         .text_color(t.text_secondary)
-                        .child(r.folder.clone()),
+                        .child(
+                            self.catalog
+                                .review
+                                .as_ref()
+                                .and_then(|s| s.manual.get(&id))
+                                .unwrap_or(&r.folder)
+                                .clone(),
+                        ),
                 )
                 .on_click(cx.listener(move |v, _, w, cx| {
-                    if let Some(b) = &mut v.browser {
-                        b.cursor = i;
-                        b.catalog.toggle(id);
-                        w.focus(&b.input.focus_handle(cx), cx);
-                        cx.notify();
-                    }
+                    v.pick_endpoint(i, w, cx);
                 })),
         )
     }

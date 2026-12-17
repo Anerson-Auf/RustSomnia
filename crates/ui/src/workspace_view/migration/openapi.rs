@@ -48,6 +48,9 @@ pub(super) fn parse(
     let mut size = 0usize;
     let paths = doc["paths"].as_object().ok_or("Missing paths")?;
     for (path, node) in paths {
+        if path.starts_with("x-") {
+            continue;
+        }
         if !path.starts_with('/')
             || path.starts_with("//")
             || path.contains(['?', '#', '\\'])
@@ -59,11 +62,23 @@ pub(super) fn parse(
             skipped += 1;
             continue;
         };
+        if !node.is_object() {
+            return Err("Expected an object for each OpenAPI path".into());
+        }
         for verb in METHODS {
             let key = method(&verb).to_lowercase();
-            let op = &node[&key];
-            if !op.is_object() {
-                continue;
+            let Some(op) = node.get(&key) else { continue };
+            if !op.is_object() || op.get("operationId").is_some_and(|id| !id.is_string()) {
+                return Err(
+                    "Expected an OpenAPI operation object with an optional string operationId"
+                        .into(),
+                );
+            }
+            if [node, op]
+                .iter()
+                .any(|v| v.get("parameters").is_some_and(|p| !p.is_array()))
+            {
+                return Err("OpenAPI parameters must be an array".into());
             }
             if requests >= 10000 {
                 return Err("Specification exceeds 10,000 operations".into());
@@ -79,6 +94,9 @@ pub(super) fn parse(
             let mut rest = path.as_str();
             while let Some((head, tail)) = rest.split_once('{') {
                 let (param, after) = tail.split_once('}').ok_or("Unclosed path parameter")?;
+                if head.contains('}') || param.trim().is_empty() || param.contains(['{', '/']) {
+                    return Err("Invalid OpenAPI path parameter".into());
+                }
                 route.push_str(head);
                 route.push_str(&format!("{{{{{param}}}}}"));
                 rest = after;
@@ -89,6 +107,9 @@ pub(super) fn parse(
                         secret: false,
                         enabled: false,
                     });
+            }
+            if rest.contains('}') {
+                return Err("Invalid OpenAPI path parameter".into());
             }
             route.push_str(rest);
             req.url = format!("{{{{base_url}}}}{route}");
@@ -224,6 +245,24 @@ components:
         assert_eq!(r.url, "{{base_url}}/users/{{id}}");
         assert_eq!(r.query[0].value, "10");
     }
+    #[test]
+    fn validates_operations_and_reports_duplicate_ids_before_review() {
+        for path in ["/{}", "/{{bad}}", "/foo}", "/{a/b}"] {
+            let doc = serde_json::json!({"openapi":"3.1.0","paths":{(path):{"get":{}}}});
+            assert!(super::catalog(&serde_json::to_vec(&doc).unwrap()).is_err());
+        }
+        for op in [
+            serde_json::json!(42),
+            serde_json::json!({"operationId":true}),
+            serde_json::json!({"parameters":{}}),
+        ] {
+            let doc = serde_json::json!({"openapi":"3.1.0","paths":{"/ping":{"get":{},"post":op}}});
+            assert!(super::catalog(&serde_json::to_vec(&doc).unwrap()).is_err());
+        }
+        let c=super::catalog(br#"{"openapi":"3.0.0","paths":{"x-metadata":{},"/a":{"get":{"operationId":"same"}},"/b":{"post":{"operationId":"same"}}}}"#).unwrap();
+        assert_eq!(c.duplicate_ids, 1);
+    }
+
     #[test]
     fn swagger_json() {
         let p = super::super::parse(

@@ -35,6 +35,17 @@ impl Source {
 
 type Links = HashMap<Uuid, Source>;
 
+pub(super) fn duplicate_ids(links: &Links) -> usize {
+    let mut seen = HashSet::new();
+    let mut duplicates = HashSet::new();
+    for op in links.values().filter_map(|s| s.op.as_ref()) {
+        if !seen.insert(op) {
+            duplicates.insert(op);
+        }
+    }
+    duplicates.len()
+}
+
 fn requests(groups: &[Collection]) -> Vec<&Request> {
     fn collect<'a>(groups: &'a [Collection], out: &mut Vec<&'a Request>) {
         for group in groups {
@@ -72,7 +83,7 @@ pub(super) enum Change {
     Link(Uuid),
     Update(Uuid),
     Local(Uuid),
-    Same,
+    Same(Uuid),
     Ambiguous,
 }
 impl Change {
@@ -82,21 +93,66 @@ impl Change {
             Self::Link(_) => "Link only",
             Self::Update(_) => "Update",
             Self::Local(_) => "Keep local edits",
-            Self::Same => "Unchanged",
-            Self::Ambiguous => "Ambiguous",
+            Self::Same(_) => "Unchanged",
+            Self::Ambiguous => "Choose match",
         }
     }
     pub(super) fn allowed(self) -> bool {
-        !matches!(self, Self::Same | Self::Ambiguous)
+        !matches!(self, Self::Same(_) | Self::Ambiguous)
     }
     fn target(self) -> Option<Uuid> {
         match self {
-            Self::Link(id) | Self::Update(id) | Self::Local(id) => Some(id),
+            Self::Link(id) | Self::Update(id) | Self::Local(id) | Self::Same(id) => Some(id),
             _ => None,
         }
     }
 }
+fn compare(
+    target: Uuid,
+    actual: &Source,
+    base: Option<&Source>,
+    next: &Source,
+) -> (Change, Vec<&'static str>) {
+    let Some(base) = base else {
+        return (Change::Link(target), vec![]);
+    };
+    if base == next {
+        return (Change::Same(target), vec![]);
+    }
+    let mut fields = Vec::new();
+    let mut local = false;
+    for (field, before, now, after) in [
+        ("Method / URL", &base.route, &actual.route, &next.route),
+        ("Name", &base.name, &actual.name, &next.name),
+        ("Query", &base.query, &actual.query, &next.query),
+        ("Headers", &base.headers, &actual.headers, &next.headers),
+        ("Body", &base.body, &actual.body, &next.body),
+    ] {
+        if before != now {
+            local = true;
+        } else if before != after {
+            fields.push(field);
+        }
+    }
+    (
+        if local {
+            Change::Local(target)
+        } else {
+            Change::Update(target)
+        },
+        fields,
+    )
+}
+
+pub(super) struct Choice {
+    pub id: Uuid,
+    pub label: String,
+    pub change: Change,
+    pub fields: Vec<&'static str>,
+}
+
 pub(super) struct Review {
+    pub manual: HashMap<Uuid, String>,
     pub workspace: Uuid,
     pub changes: HashMap<Uuid, Change>,
     pub fields: HashMap<Uuid, Vec<&'static str>>,
@@ -117,6 +173,7 @@ impl Review {
         }
         let mut changes = HashMap::new();
         let mut used = HashMap::new();
+        let mut fields = HashMap::new();
         for (&id, s) in new {
             let by_op = s.op.as_ref().and_then(|op| {
                 if incoming.ops.get(op) == Some(&Some(id)) {
@@ -126,25 +183,16 @@ impl Review {
                 }
             });
             let by_path = previous.paths.get(&s.route).copied();
-            let conflict = by_op.is_some() && by_path.is_some() && by_path != Some(by_op);
+            let conflict =
+                by_op.is_some_and(|target| by_path.is_some() && old[&target].route != s.route);
             let change = if conflict || by_op.is_none() && by_path == Some(None) {
                 Change::Ambiguous
             } else if let Some(target) = by_op.or(by_path.flatten()) {
-                let actual = &local[&target];
-                match old.get(&target) {
-                    None => Change::Link(target),
-                    Some(base) if base == s => Change::Same,
-                    Some(base)
-                        if actual.route != base.route
-                            || actual.name != base.name
-                            || actual.query != base.query
-                            || actual.headers != base.headers
-                            || actual.body != base.body =>
-                    {
-                        Change::Local(target)
-                    }
-                    Some(_) => Change::Update(target),
+                let (change, list) = compare(target, &local[&target], old.get(&target), s);
+                if !list.is_empty() {
+                    fields.insert(id, list);
                 }
+                change
             } else if s
                 .op
                 .as_ref()
@@ -159,44 +207,95 @@ impl Review {
             }
             changes.insert(id, change);
         }
-        for change in changes.values_mut() {
-            if change.target().is_some_and(|id| used[&id] > 1) {
+        for (incoming, change) in &mut changes {
+            if change.allowed() && change.target().is_some_and(|id| used[&id] > 1) {
                 *change = Change::Ambiguous;
+                fields.remove(incoming);
             }
         }
+        let claimed: HashSet<_> = changes.values().filter_map(|c| c.target()).collect();
         let retained = local
             .keys()
-            .filter(|id| old.contains_key(id) && !used.contains_key(id))
+            .filter(|id| old.contains_key(id) && !claimed.contains(id))
             .count();
-        let mut fields = HashMap::new();
-        for (&id, change) in &changes {
-            let Some(target) = change.target() else {
-                continue;
-            };
-            let Some(base) = old.get(&target) else {
-                continue;
-            };
-            let actual = &local[&target];
-            let next = &new[&id];
-            let mut list = Vec::new();
-            for (field, before, now, after) in [
-                ("Method / URL", &base.route, &actual.route, &next.route),
-                ("Name", &base.name, &actual.name, &next.name),
-                ("Query", &base.query, &actual.query, &next.query),
-                ("Headers", &base.headers, &actual.headers, &next.headers),
-                ("Body", &base.body, &actual.body, &next.body),
-            ] {
-                if before == now && before != after {
-                    list.push(field);
-                }
-            }
-            fields.insert(id, list);
-        }
         Self {
+            manual: HashMap::new(),
             workspace: ws.id,
             changes,
             fields,
             retained,
+        }
+    }
+
+    // Build candidates on demand. A spec with many duplicate IDs must not allocate a cross product.
+    pub(super) fn choices(&self, ws: &Workspace, old: &Links, next: &Source) -> Vec<Choice> {
+        let reserved: HashSet<_> = self.changes.values().filter_map(|c| c.target()).collect();
+        let mut choices = Vec::new();
+        let mut groups: Vec<_> = ws.collections.iter().rev().collect();
+        while let Some(group) = groups.pop() {
+            groups.extend(group.collections.iter().rev());
+            for r in &group.requests {
+                if reserved.contains(&r.id) {
+                    continue;
+                }
+                let base = old.get(&r.id);
+                let matches = base.map_or_else(
+                    || digest((&r.method, &r.url)) == next.route,
+                    |b| b.route == next.route || (next.op.is_some() && next.op == b.op),
+                );
+                if !matches {
+                    continue;
+                }
+                let (change, fields) = compare(r.id, &Source::from(r, ""), base, next);
+                if !change.allowed() {
+                    continue;
+                }
+                let name = if r.name.contains("://") || r.name.starts_with("//") || r.name == r.url
+                {
+                    ""
+                } else {
+                    r.name.split(['?', '#']).next().unwrap_or_default()
+                };
+                let label = format!(
+                    "{}  {}  {} / {}",
+                    &r.id.to_string()[..8],
+                    method(&r.method),
+                    group.name,
+                    name
+                );
+                choices.push(Choice {
+                    id: r.id,
+                    label,
+                    change,
+                    fields,
+                });
+            }
+        }
+        choices
+    }
+
+    pub(super) fn resolve(&mut self, source: Uuid, choice: Choice) -> bool {
+        if self.changes.get(&source) != Some(&Change::Ambiguous)
+            || self.changes.values().any(|c| c.target() == Some(choice.id))
+        {
+            return false;
+        }
+        if !matches!(choice.change, Change::Link(_)) {
+            self.retained -= 1;
+        }
+        self.changes.insert(source, choice.change);
+        self.fields.insert(source, choice.fields);
+        self.manual.insert(source, choice.label);
+        true
+    }
+
+    pub(super) fn release(&mut self, source: Uuid) {
+        if self.manual.remove(&source).is_some() {
+            if !matches!(self.changes[&source], Change::Link(_)) {
+                self.retained += 1;
+            }
+            self.changes.insert(source, Change::Ambiguous);
+            self.fields.remove(&source);
         }
     }
 
@@ -315,7 +414,7 @@ mod tests {
         );
         assert_eq!(
             Review::new(&result, &links, &new).changes.values().next(),
-            Some(&Change::Same)
+            Some(&Change::Same(id))
         );
         let saved = serde_json::to_string(&links).unwrap();
         assert!(!saved.contains("demo") && !saved.contains("after"));
@@ -336,6 +435,63 @@ mod tests {
         ws.collections[0].requests.push(copy);
         let review = Review::new(&ws, &Links::new(), &incoming);
         assert_eq!(review.changes.values().next(), Some(&Change::Ambiguous));
+    }
+
+    #[test]
+    fn a_manual_link_survives_duplicate_paths_and_only_updates_the_chosen_copy() {
+        let (mut ws, _) = spec("/orders", "", "first");
+        let mut copy = ws.collections[0].requests[0].clone();
+        copy.id = Uuid::new_v4();
+        copy.name = "second".into();
+        let target = copy.id;
+        ws.collections[0].requests.push(copy);
+        let (next, new) = spec("/orders", "all", "imported");
+        let source = *new.keys().next().unwrap();
+        let old = Links::new();
+        let mut review = Review::new(&ws, &old, &new);
+        let mut choices = review.choices(&ws, &old, &new[&source]);
+        assert_eq!(choices.len(), 2);
+        assert!(review.resolve(source, choices.pop().unwrap()));
+        assert_eq!(review.changes[&source], Change::Link(target));
+        assert!(!review.resolve(source, choices.pop().unwrap()));
+        let (linked, links, updated) = review.apply(&ws, &old, &new, next);
+        assert!(updated.is_empty());
+        assert_eq!(links.len(), 1);
+        assert_eq!(
+            Review::new(&linked, &links, &new).changes[&source],
+            Change::Same(target)
+        );
+        let (latest, changes) = spec("/orders", "all", "changed");
+        let plan = Review::new(&linked, &links, &changes);
+        let (result, _, updated) = plan.apply(&linked, &links, &changes, latest);
+        assert_eq!(updated, HashSet::from([target]));
+        assert_eq!(result.collections[0].requests[0].name, "first");
+        assert_eq!(result.collections[0].requests[1].name, "second");
+    }
+
+    #[test]
+    fn two_incoming_operations_cannot_claim_the_same_local_target() {
+        let (mut ws, old) = spec("/users", "list", "before");
+        let id = ws.collections[0].requests[0].id;
+        ws.collections[0].requests[0].name = "Edited locally".into();
+        let (_, mut new) = spec("/people", "list", "after");
+        let first = *new.keys().next().unwrap();
+        let (_, other) = spec("/users", "other", "second");
+        let second = *other.keys().next().unwrap();
+        new.extend(other);
+        let mut review = Review::new(&ws, &old, &new);
+        assert!(review.changes.values().all(|c| *c == Change::Ambiguous));
+        let a = review.choices(&ws, &old, &new[&first]).pop().unwrap();
+        let b = review.choices(&ws, &old, &new[&second]).pop().unwrap();
+        assert!(review.resolve(first, a));
+        assert_eq!(review.changes[&first], Change::Local(id));
+        assert_eq!(review.retained, 0);
+        assert!(!review.fields[&first].contains(&"Name"));
+        assert!(!review.resolve(second, b));
+        assert!(review.choices(&ws, &old, &new[&second]).is_empty());
+        review.release(first);
+        assert_eq!(review.retained, 1);
+        assert_eq!(review.choices(&ws, &old, &new[&second]).len(), 1);
     }
 
     #[test]
