@@ -34,6 +34,63 @@ fn run(steps: Value, flags: &[&str], code: i32) -> String {
 }
 
 #[test]
+fn rejects_authentication_over_plaintext_before_scripts_or_io() {
+    for flags in [
+        ["--sasl", "PLAIN"],
+        ["--sasl", "SCRAM-SHA-256"],
+        ["--sasl", "SCRAM-SHA-512"],
+        ["--sasl", "OAUTHBEARER"],
+        ["--kafka-ca", "missing.pem"],
+        ["--kafka-key", "missing.pem"],
+    ] {
+        let out = run(json!([]), &["--allow-scripts", flags[0], flags[1]], 2);
+        assert!(out.contains("require kafkas://"), "{out}");
+    }
+}
+
+#[test]
+fn validates_credentials_without_echoing_them_or_starting_a_worker() {
+    for (flag, value, reason) in [
+        ("--sasl", "plain", "invalid Kafka credentials"),
+        ("--sasl", "scram-sha-256", "invalid Kafka credentials"),
+        ("--sasl", "scram-sha-512", "invalid Kafka credentials"),
+        ("--sasl", "oauthbearer", "invalid Kafka credentials"),
+        ("--sasl", "unknown", "Use plain"),
+        ("--kafka-cert", "missing.pem", "together"),
+        ("--kafka-key", "missing.pem", "together"),
+        ("--kafka-ca", "missing.pem", "trust store"),
+    ] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_rustsomnia-run"));
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+        let out = cmd
+            .args([
+                "--kafka",
+                "missing.json",
+                "--topic",
+                "orders",
+                "--allow-scripts",
+                "--broker",
+                "kafkas://127.0.0.1:1",
+                flag,
+                value,
+            ])
+            .env("RUSTSOMNIA_KAFKA_USERNAME", "fixture-only")
+            .env("RUSTSOMNIA_KAFKA_PASSWORD", "")
+            .env("RUSTSOMNIA_KAFKA_TOKEN", "fixture-only invalid")
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2));
+        assert!(err.contains(reason), "{err}");
+        assert!(!err.contains("fixture-only") && out.stdout.is_empty());
+    }
+}
+
+#[test]
 fn checks_all_steps_for_permissions_before_connecting() {
     let steps = json!([
         {"mode":"consume","request":{"topics":["orders"],"stopAfter":{"type":"count","value":2}}},

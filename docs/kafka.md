@@ -37,9 +37,27 @@ A consumer starts at `latest` by default. Choose `beginning` or `offset` in `sta
 
 For outgoing data, strings become UTF-8, objects become JSON and a script can assign a `Uint8Array`. In a JSON file use `keyBytes` or `valueBytes` for a byte array. A received JSON value is decoded, other bytes become a `Uint8Array`. Missing keys stay undefined. Headers are a map of names to strings or byte arrays. Timestamps use Unix milliseconds.
 
+## Broker authentication
+
+Use `kafkas://` for every authenticated connection, including loopback. The CLI verifies the certificate chain and the broker hostname. By default it trusts the system roots. Pass `--kafka-ca roots.pem` to restrict trust to a PEM bundle, and `--kafka-cert client.pem --kafka-key client.key` for mutual TLS. The client certificate and unencrypted PEM key must match. Protect the key with filesystem permissions.
+
+Set credentials in the parent environment before launching the CLI. Keep them out of the steps file and command line.
+
+| Option | Environment variables |
+| --- | --- |
+| `--sasl plain` | `RUSTSOMNIA_KAFKA_USERNAME` and `RUSTSOMNIA_KAFKA_PASSWORD` |
+| `--sasl scram-sha-256` or `--sasl scram-sha-512` | The same username and password |
+| `--sasl oauthbearer` | `RUSTSOMNIA_KAFKA_TOKEN` containing an access token without the Bearer prefix |
+
+```powershell
+rustsomnia-run --kafka checks.json --broker kafkas://broker.example.org:9093 --topic orders --sasl scram-sha-512 --kafka-ca roots.pem --allow-scripts
+```
+
+Omit `--sasl` for TLS alone. The process reads credentials once per run. Use a token valid for the duration of the checks. The JavaScript worker receives neither the process environment nor the TLS configuration.
+
 ## Limits
 
-- Use `kafkas://host:port` with system TLS roots or a literal loopback IP for a plaintext bootstrap server. Only use trusted clusters. The client follows broker addresses from cluster metadata. This mode supports clusters without SASL.
+- Use `kafkas://host:port` with system TLS roots or a literal loopback IP for a plaintext bootstrap server. Only use trusted clusters. The client follows broker addresses from cluster metadata.
 - Topics must already exist. Repeat `--topic` for each one. The producer uses the first partition if omitted. Use `acknowledgements` set to `all` and `compression` set to `none`. Unsupported settings fail before producing. Use uncompressed records for consumption.
 - One invocation accepts 64 steps, 128 KiB of scripts and 2 MiB of input. Each step has 90 seconds, up to 16 topics, 64 partitions and 2 MiB of decoded messages. A record is limited to 256 KiB. Variables live for this invocation. Kafka scripts have no HTTP bridge.
 

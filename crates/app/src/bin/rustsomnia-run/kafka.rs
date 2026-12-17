@@ -1,3 +1,6 @@
+#[path = "kafka_auth.rs"]
+mod auth;
+
 use chrono::{DateTime, Utc};
 use insomnia_ui::workspace_view::batch::KafkaScripts;
 use rskafka::{
@@ -11,12 +14,11 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::Arc,
     time::Duration,
 };
 use tokio::time::{Instant, timeout, timeout_at};
 
-pub(super) const USAGE: &str = "rustsomnia-run --kafka STEPS.json --broker URL --topic NAME [--topic NAME] --allow-scripts [--allow-writes]";
+pub(super) const USAGE: &str = "rustsomnia-run --kafka STEPS.json --broker URL --topic NAME [--topic NAME] --allow-scripts [--allow-writes] [--sasl MECHANISM] [--kafka-ca FILE] [--kafka-cert FILE --kafka-key FILE]";
 const INPUT: &str = "Invalid Kafka step";
 const DENIED: &str = "Kafka operation outside the approved broker, topics or write permissions";
 const TRANSPORT: &str = "Kafka operation failed";
@@ -45,6 +47,7 @@ struct Access {
     broker: String,
     topics: BTreeSet<String>,
     writes: bool,
+    security: auth::Security,
 }
 impl Access {
     fn endpoint(&self) -> Result<(String, bool)> {
@@ -96,26 +99,15 @@ impl Access {
     }
 
     async fn connect(&self) -> Result<Client> {
-        let (addr, tls) = self.endpoint()?;
-        let mut builder = ClientBuilder::new(vec![addr])
+        let (addr, _) = self.endpoint()?;
+        let builder = ClientBuilder::new(vec![addr])
             .client_id("RustSomnia")
             .max_message_size(4 * 1024 * 1024);
-        if tls {
-            let mut roots = rustls::RootCertStore::empty();
-            roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
-            if roots.is_empty() {
-                return Err("Missing system TLS roots");
-            }
-            let options = rustls::ClientConfig::builder_with_provider(Arc::new(
-                rustls::crypto::aws_lc_rs::default_provider(),
-            ))
-            .with_safe_default_protocol_versions()
-            .map_err(|_| TRANSPORT)?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-            builder = builder.tls_config(Arc::new(options));
-        }
-        builder.build().await.map_err(|_| TRANSPORT)
+        self.security
+            .apply(builder)
+            .build()
+            .await
+            .map_err(|_| TRANSPORT)
     }
 }
 
@@ -432,6 +424,7 @@ mod tests {
                 broker: broker.to_string(),
                 topics: BTreeSet::new(),
                 writes: false,
+                security: auth::Security::default(),
             };
             assert!(a.endpoint().is_err());
         }
@@ -464,7 +457,9 @@ pub(super) async fn run(mut args: impl Iterator<Item = String>) -> Result<bool> 
         broker: String::new(),
         topics: BTreeSet::new(),
         writes: false,
+        security: auth::Security::default(),
     };
+    let mut auth = auth::Settings::default();
     let mut scripts = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -482,6 +477,12 @@ pub(super) async fn run(mut args: impl Iterator<Item = String>) -> Result<bool> 
                 access.topics.insert(topic);
             }
             "--broker" if access.broker.is_empty() => access.broker = args.next().ok_or(USAGE)?,
+            "--sasl" if auth.mechanism.is_none() => {
+                auth.mechanism = Some(args.next().ok_or(USAGE)?)
+            }
+            "--kafka-ca" if auth.ca.is_none() => auth.ca = Some(args.next().ok_or(USAGE)?),
+            "--kafka-cert" if auth.cert.is_none() => auth.cert = Some(args.next().ok_or(USAGE)?),
+            "--kafka-key" if auth.key.is_none() => auth.key = Some(args.next().ok_or(USAGE)?),
             "--allow-writes" => access.writes = true,
             "--allow-scripts" => scripts = true,
             _ => return Err(USAGE),
@@ -490,7 +491,7 @@ pub(super) async fn run(mut args: impl Iterator<Item = String>) -> Result<bool> 
     if !scripts || access.topics.is_empty() {
         return Err(USAGE);
     }
-    access.endpoint()?;
+    access.security = auth.configure(access.endpoint()?.1)?;
     let steps: Vec<Step> =
         serde_json::from_slice(&super::read(&file, 2 * 1024 * 1024)?).map_err(|_| INPUT)?;
     if !(1..=64).contains(&steps.len()) {
