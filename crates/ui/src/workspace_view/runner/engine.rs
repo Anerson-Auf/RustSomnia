@@ -31,7 +31,7 @@ pub(super) struct Plan {
     pub stop_on_error: bool,
 }
 
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, Default, serde::Serialize)]
 pub(super) struct Record {
     pub number: usize,
     pub target: usize,
@@ -43,6 +43,7 @@ pub(super) struct Record {
     pub success: bool,
 }
 
+#[derive(Default)]
 pub(super) struct Outcome {
     pub failure: Option<&'static str>,
     pub record: Record,

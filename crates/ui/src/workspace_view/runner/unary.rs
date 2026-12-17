@@ -23,7 +23,7 @@ impl Unary {
     ) -> Outcome {
         let target = plan.order[index];
         let step = &plan.targets[target].step;
-        let start = Instant::now();
+        let start = std::time::Instant::now();
         let reply = tokio::time::timeout(plan.timeout, async {
             let options = rpc::CallOptions::parse(&self.metadata, &self.deadline)?;
             rpc::invoke_with(
@@ -71,10 +71,13 @@ impl Unary {
             Ok(Err(_)) => (Some("gRPC call failed"), None),
             Err(_) => (Some("gRPC call timed out"), None),
         };
+        if let Some(message) = failure {
+            record.issue = Some(message);
+        }
         Outcome {
             record,
-            failure,
             preview,
+            ..Default::default()
         }
     }
 }
