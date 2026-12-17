@@ -1,5 +1,4 @@
-use insomnia_domain::{Body, Header, Headers, Request, SomniaMethod};
-use uuid::Uuid;
+use insomnia_domain::{Body, Header, Request, SomniaMethod};
 pub const METHODS: [SomniaMethod; 7] = [
     SomniaMethod::Get,
     SomniaMethod::Post,
@@ -23,16 +22,7 @@ pub fn method(m: &SomniaMethod) -> &'static str {
     }
 }
 pub fn blank() -> Request {
-    Request {
-        id: Uuid::new_v4(),
-        name: "Untitled".into(),
-        url: String::new(),
-        method: SomniaMethod::Get,
-        headers: Headers { entries: vec![] },
-        query: vec![],
-        auth: None,
-        body: None,
-    }
+    Request::default()
 }
 pub fn parse_curl(text: &str) -> Result<Request, String> {
     let words = shlex::split(&text.replace("\\\r\n", "").replace("\\\n", ""))

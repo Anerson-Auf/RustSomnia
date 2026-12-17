@@ -7,6 +7,7 @@ use tokio::{
     time::{Instant, sleep_until, timeout},
 };
 
+#[derive(Default)]
 pub(super) struct Target {
     pub step: scenario::Step,
     pub request: Request,
@@ -14,7 +15,7 @@ pub(super) struct Target {
     pub delay: Duration,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(super) struct Plan {
     pub checks: Arc<insomnia_plugin_host::Checks>,
     pub workspace: Uuid,

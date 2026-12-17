@@ -13,6 +13,17 @@ struct Preview {
     requests: usize,
     skipped: usize,
 }
+pub(super) fn batch_collection(bytes: &[u8]) -> Result<Workspace, &'static str> {
+    let data: Value = serde_json::from_slice(bytes).map_err(|_| "Invalid collection JSON")?;
+    if !data["info"].is_object() {
+        return Err("Expected Postman v2 JSON");
+    }
+    let preview = postman::parse(&data).map_err(|_| "Cannot read collection")?;
+    if preview.skipped != 0 {
+        return Err("Unsupported request in collection");
+    }
+    Ok(preview.workspace)
+}
 fn string(v: &Value, key: &str) -> String {
     v[key]
         .as_str()

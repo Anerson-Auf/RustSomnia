@@ -70,6 +70,22 @@ RustSomnia uses Rust and GPUI. On Windows, install a recent stable Rust toolchai
 cargo run --release --locked -p insomnia-app
 ```
 
+### Run a collection in CI
+
+The console runner uses the desktop HTTP scheduler in an isolated session. Give it a trusted Postman v2 JSON file. Requests may use `{{base_url}}` for the required origin.
+
+```powershell
+cargo run --release --locked -p insomnia-app --bin rustsomnia-run -- collection.json --origin http://127.0.0.1:8080 --status 2xx --junit result.xml
+```
+
+Use `--env-file vars.json` for a local JSON object with string values. Keep it out of Git. Use a fresh path for each JUnit report. Reports contain request numbers, timing and failure categories. They omit labels, bodies, URLs and input values.
+
+Use `--checks checks.json` for [ordered step checks](docs/cli-checks.md). A successful request can pass a JSON value to the next one. When a chain fails, the JUnit report lists the remaining steps as skipped.
+
+The runner validates every request before starting. Requests must stay on the selected origin. Only GET, HEAD and OPTIONS run unless you explicitly add `--allow-writes`. Review the collection before enabling writes. Optional flags include `--timeout` in seconds, `--concurrency` from 1 to 32 and `--content-type`.
+
+Exit codes are 0 for success, 1 for failed checks or transport errors and 2 for invalid input or a runner error.
+
 ### Tests
 
 ```powershell
