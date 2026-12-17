@@ -7,6 +7,7 @@ mod browser;
 pub(super) use browser::Browser;
 mod openapi;
 mod postman;
+pub(crate) mod refresh;
 
 struct Preview {
     workspace: Workspace,
@@ -85,12 +86,25 @@ fn request(v: &Value) -> Option<Request> {
     }
     Some(r)
 }
+#[cfg(test)]
 fn parse(bytes: &[u8]) -> Result<Preview, String> {
+    parse_linked(bytes, &mut HashMap::new())
+}
+fn catalog(bytes: &[u8]) -> Result<browser::Catalog, String> {
+    let mut links = HashMap::new();
+    let mut result = browser::Catalog::new(parse_linked(bytes, &mut links)?);
+    result.links = links;
+    Ok(result)
+}
+fn parse_linked(
+    bytes: &[u8],
+    links: &mut HashMap<Uuid, refresh::Source>,
+) -> Result<Preview, String> {
     let data: Value = serde_json::from_slice(bytes)
         .or_else(|_| serde_yaml_ng::from_slice(bytes))
         .map_err(|_| "Choose valid OpenAPI YAML/JSON, Postman or Insomnia JSON")?;
     if data["openapi"].is_string() || data["swagger"].is_string() {
-        return openapi::parse(&data);
+        return openapi::parse(&data, links);
     }
     if data["item"].is_array() && data["info"].is_object() {
         return postman::parse(&data);
@@ -232,18 +246,16 @@ impl InsomniaAppView {
                     if bytes.len() as u64 > MAX {
                         return Err("Choose an export smaller than 16 MiB".into());
                     }
-                    parse(&bytes).map(browser::Catalog::new)
+                    catalog(&bytes)
                 })
                 .await
                 .unwrap_or_else(|_| Err("Import interrupted".into()))
             } else {
                 match tokio::spawn(async move { services.fetch_spec(source.unwrap()).await }).await
                 {
-                    Ok(Ok(bytes)) => tokio::task::spawn_blocking(move || {
-                        parse(&bytes).map(browser::Catalog::new)
-                    })
-                    .await
-                    .unwrap_or_else(|_| Err("Import interrupted".into())),
+                    Ok(Ok(bytes)) => tokio::task::spawn_blocking(move || catalog(&bytes))
+                        .await
+                        .unwrap_or_else(|_| Err("Import interrupted".into())),
                     Ok(Err(e)) => Err(e),
                     Err(_) => Err("Import interrupted".into()),
                 }

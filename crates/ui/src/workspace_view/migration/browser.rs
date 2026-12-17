@@ -47,20 +47,92 @@ impl InsomniaAppView {
         cx.notify();
     }
 
+    fn toggle_refresh(&mut self, cx: &mut Cx) {
+        let Some(b) = &self.browser else { return };
+        let review = b
+            .catalog
+            .review
+            .is_none()
+            .then(|| refresh::Review::new(self.ws(), &self.desktop.openapi, &b.catalog.links));
+        let c = &mut self.browser.as_mut().unwrap().catalog;
+        c.selected.clear();
+        if review.is_none() {
+            c.selected.extend(c.rows.iter().map(|r| r.id));
+        }
+        c.review = review;
+        cx.notify();
+    }
+
     fn finish_import(&mut self, save: bool, w: &mut Window, cx: &mut Cx) {
         let Some(b) = &self.browser else { return };
         if save && (self.writing || b.catalog.selected.is_empty()) {
             return;
         }
-        let b = self.browser.take().unwrap();
+        if save
+            && let Some(review) = &b.catalog.review
+            && (review.workspace != self.ws().id
+                || self.runner_busy()
+                || self
+                    .tabs
+                    .iter()
+                    .any(|t| t.dirty || t.running.is_some() || t.live.is_some()))
+        {
+            return self.note(
+                tr("Finish requests and save drafts before updating"),
+                true,
+                cx,
+            );
+        }
+        let mut b = self.browser.take().unwrap();
         w.focus(b.previous.as_ref().unwrap_or(&self.root), cx);
         if !save {
             return self.note(tr("Import cancelled"), false, cx);
+        }
+        let mut links = std::mem::take(&mut b.catalog.links);
+        links.retain(|id, _| b.catalog.selected.contains(id));
+        if let Some(review) = b.catalog.review.take() {
+            let (ws, changed, ids) = review.apply(
+                self.ws(),
+                &self.desktop.openapi,
+                &links,
+                b.catalog.into_workspace(),
+            );
+            self.repeat = None;
+            self.persist(
+                ws,
+                move |v, w, cx| {
+                    v.desktop.openapi.extend(changed);
+                    v.revision += 1;
+                    let mut stale = false;
+                    for i in 0..v.tabs.len() {
+                        let t = &v.tabs[i];
+                        if !ids.contains(&t.id) {
+                            continue;
+                        }
+                        if t.dirty || t.running.is_some() || t.live.is_some() {
+                            stale = true;
+                            continue;
+                        }
+                        if let Some((folder, r)) = locate(&v.ws().collections, t.id) {
+                            v.tabs[i] = Tab::new(r.clone(), Some(folder), true, w, cx);
+                        }
+                    }
+                    if stale {
+                        v.note(tr("Updated. Open edits were kept"), false, cx);
+                    }
+                    cx.notify();
+                },
+                w,
+                cx,
+            );
+            return;
         }
         let index = self.workspaces.len();
         self.persist(
             b.catalog.into_workspace(),
             move |v, w, cx| {
+                v.desktop.openapi.extend(links);
+                v.revision += 1;
                 if v.runner_busy() || v.tabs.iter().any(|t| t.dirty || t.running.is_some()) {
                     v.note("Imported. Open the workspace from Switch.", false, cx)
                 } else {
@@ -182,6 +254,25 @@ impl InsomniaAppView {
                             .on_click(cx.listener(|v, _, w, cx| v.finish_import(false, w, cx))),
                     ),
             )
+            .when(!c.links.is_empty(), |card| {
+                card.child(
+                    row()
+                        .gap_2()
+                        .child(
+                            btn("refresh-openapi", tr("Update current"), "Update current")
+                                .selected(c.review.is_some())
+                                .on_click(cx.listener(|v, _, _, cx| v.toggle_refresh(cx))),
+                        )
+                        .child(div().truncate().text_xs().child(self.ws().name.clone()))
+                        .when_some(c.review.as_ref(), |s, review| {
+                            s.child(format!(
+                                "{} {}",
+                                tr("Kept outside the spec"),
+                                review.retained
+                            ))
+                        }),
+                )
+            })
             .child(Input::new(&b.input).aria_label(tr(FILTER)))
             .child(tools)
             .child(
@@ -218,7 +309,11 @@ impl InsomniaAppView {
             )
             .child(
                 row()
-                    .child(div().flex_1().truncate().child(tr("New workspace")))
+                    .child(div().flex_1().truncate().child(tr(if c.review.is_some() {
+                        "Existing environment and local edits stay in place"
+                    } else {
+                        "New workspace"
+                    })))
                     .child(
                         btn("import-cancel", tr("Cancel"), "Cancel")
                             .on_click(cx.listener(|v, _, w, cx| v.finish_import(false, w, cx))),
@@ -226,8 +321,19 @@ impl InsomniaAppView {
                     .child(
                         btn(
                             "import-confirm",
-                            format!("{}  Ctrl+Enter", tr("Import selected")),
-                            "Import selected",
+                            format!(
+                                "{}  Ctrl+Enter",
+                                tr(if c.review.is_some() {
+                                    "Apply selected"
+                                } else {
+                                    "Import selected"
+                                })
+                            ),
+                            if c.review.is_some() {
+                                "Apply selected"
+                            } else {
+                                "Import selected"
+                            },
                         )
                         .primary()
                         .disabled(c.selected.is_empty() || self.writing)
@@ -251,7 +357,22 @@ impl Browser {
         let id = r.id;
         let selected = self.catalog.selected.contains(&id);
         let t = Theme::default();
-        let label = format!("{} {} {} {}", method(&r.method), r.path, r.name, r.folder);
+        let change = self.catalog.review.as_ref().map(|s| s.changes[&id]);
+        let fields = self
+            .catalog
+            .review
+            .as_ref()
+            .and_then(|s| s.fields.get(&id))
+            .map(|fields| fields.iter().map(|f| tr(f)).collect::<Vec<_>>().join(", "))
+            .unwrap_or_default();
+        let label = format!(
+            "{} {} {} {} {}",
+            change.map_or("", |c| tr(c.label())),
+            method(&r.method),
+            r.path,
+            r.name,
+            r.folder
+        );
         Some(
             row()
                 .id(SharedString::from(format!("endpoint-{id}")))
@@ -265,7 +386,7 @@ impl Browser {
                 .px_2()
                 .gap_2()
                 .rounded_md()
-                .cursor_pointer()
+                .when(change.is_none_or(|c| c.allowed()), |el| el.cursor_pointer())
                 .when(self.cursor == i, |s| s.bg(t.bg_selected))
                 .hover(|s| s.bg(t.bg_hover))
                 .child(
@@ -299,6 +420,22 @@ impl Browser {
                             )
                         }),
                 )
+                .when_some(change, |el, c| {
+                    el.child(
+                        column()
+                            .max_w(px(246.))
+                            .text_xs()
+                            .text_color(if c.allowed() {
+                                t.accent_hover
+                            } else {
+                                t.text_muted
+                            })
+                            .child(tr(c.label()))
+                            .when(!fields.is_empty(), |el| {
+                                el.child(div().truncate().child(fields))
+                            }),
+                    )
+                })
                 .child(
                     div()
                         .max_w(px(170.))

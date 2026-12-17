@@ -16,7 +16,10 @@ fn sample(v: &Value) -> String {
     }
     String::new()
 }
-pub(super) fn parse(doc: &Value) -> Result<Preview, String> {
+pub(super) fn parse(
+    doc: &Value,
+    links: &mut HashMap<Uuid, refresh::Source>,
+) -> Result<Preview, String> {
     let swagger = doc["swagger"] == "2.0";
     if !swagger && !string(doc, "openapi").starts_with("3.") {
         return Err("Expected OpenAPI 3.x or Swagger 2.0".into());
@@ -45,6 +48,13 @@ pub(super) fn parse(doc: &Value) -> Result<Preview, String> {
     let mut size = 0usize;
     let paths = doc["paths"].as_object().ok_or("Missing paths")?;
     for (path, node) in paths {
+        if !path.starts_with('/')
+            || path.starts_with("//")
+            || path.contains(['?', '#', '\\'])
+            || path.chars().any(char::is_control)
+        {
+            return Err("Expected an OpenAPI path starting with a single slash".into());
+        }
         let Some(node) = reference(doc, node) else {
             skipped += 1;
             continue;
@@ -158,6 +168,10 @@ pub(super) fn parse(doc: &Value) -> Result<Preview, String> {
             if size > 32 * 1024 * 1024 {
                 return Err("Expanded operations exceed 32 MiB".into());
             }
+            links.insert(
+                req.id,
+                refresh::Source::from(&req, op["operationId"].as_str().unwrap_or_default()),
+            );
             let group = op["tags"][0].as_str().unwrap_or("Requests");
             groups
                 .entry(group)

@@ -132,6 +132,25 @@ pub(super) fn tr(text: &str) -> &str {
         "Open a saved request" => "Открыть сохранённый запрос",
         "Import file" => "Импорт",
         "Browse requests" => "Выбор запросов",
+        "Add" => "Добавить",
+        "Update" => "Обновить",
+        "Unchanged" => "Без изменений",
+        "Link only" => "Только связать",
+        "Method / URL" => "Метод / URL",
+        "Name" => "Имя",
+        "Query" => "Параметры",
+        "Ambiguous" => "Неоднозначно",
+        "Keep local edits" => "Сохранить правки",
+        "Kept outside the spec" => "Сохранено вне схемы",
+        "Update current" => "Обновить текущее",
+        "Finish requests and save drafts before updating" => {
+            "Перед обновлением завершите запросы и сохраните черновики"
+        }
+        "Updated. Open edits were kept" => "Обновлено. Правки на вкладках сохранены",
+        "Existing environment and local edits stay in place" => {
+            "Окружение и локальные правки сохранятся"
+        }
+        "Apply selected" => "Применить выбранное",
         "Filter by method, path, name or folder" => "Поиск по методу, пути, названию или папке",
         "Only matches" => "Только найденные",
         "Add matches" => "Добавить найденные",
