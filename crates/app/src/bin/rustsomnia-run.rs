@@ -12,7 +12,9 @@ mod kafka;
 
 #[path = "rustsomnia-run/cloud.rs"]
 mod cloud;
-const USAGE: &str = "rustsomnia-run --postman-cloud MANIFEST.json --origin URL [OPTIONS]\nrustsomnia-run --install-postman-sandbox\nrustsomnia-run COLLECTION.json --origin URL [--env-file FILE] [--postman-globals FILE] [--vault-env NAME=VARIABLE] [--postman-packages FILE] [--postman-datasets FILE] [--checks FILE | --scenario FILE] [--junit FILE] [--status 2xx] [--content-type MIME] [--timeout SECONDS] [--concurrency N] [--allow-writes] [--allow-actions] [--allow-scripts | --skip-postman-scripts]";
+#[path = "rustsomnia-run/views.rs"]
+mod views;
+const USAGE: &str = "rustsomnia-run --postman-cloud MANIFEST.json --origin URL [OPTIONS]\nrustsomnia-run --install-postman-sandbox\nrustsomnia-run COLLECTION.json --origin URL [--env-file FILE] [--postman-globals FILE] [--vault-env NAME=VARIABLE] [--postman-packages FILE] [--postman-datasets FILE] [--postman-cli PATH --postman-view ALIAS=DATASET_ID/VIEW] [--checks FILE | --scenario FILE] [--junit FILE] [--status 2xx] [--content-type MIME] [--timeout SECONDS] [--concurrency N] [--allow-writes] [--allow-actions] [--allow-scripts | --skip-postman-scripts]";
 
 fn read(path: &str, max: u64) -> Result<Vec<u8>, &'static str> {
     let mut bytes = Vec::new();
@@ -95,7 +97,13 @@ async fn run() -> Result<bool, &'static str> {
     };
     let mut junit = None;
     let mut seen = std::collections::HashSet::new();
+    let mut cli = None;
+    let mut views = Vec::new();
     while let Some(arg) = args.next() {
+        if arg == "--postman-view" {
+            views.push(views::View::parse(&args.next().ok_or(USAGE)?)?);
+            continue;
+        }
         if arg == "--vault-env" {
             let binding = args.next().ok_or(USAGE)?;
             let (name, value) = cloud::vault(&binding)?;
@@ -126,6 +134,7 @@ async fn run() -> Result<bool, &'static str> {
         let value = args.next().ok_or(USAGE)?;
         match arg.as_str() {
             "--origin" => options.origin = value,
+            "--postman-cli" => cli = Some(std::path::PathBuf::from(value)),
             "--postman-globals" if manifest.is_none() => {
                 let value = serde_json::from_slice(&read(&value, 1024 * 1024)?)
                     .map_err(|_| "Expected exported Postman globals")?;
@@ -169,6 +178,20 @@ async fn run() -> Result<bool, &'static str> {
     }
     if options.origin.is_empty() {
         return Err(USAGE);
+    }
+    if !views.is_empty() || cli.is_some() {
+        if !options.allow_scripts || !(1..=4).contains(&views.len()) || options.skip_postman_scripts
+        {
+            return Err("Supply up to four saved views and --allow-scripts");
+        }
+        let program = cli.ok_or("Specify an absolute Postman CLI path with --postman-cli")?;
+        for view in views {
+            if options.datasets.contains_key(&view.alias) {
+                return Err("Duplicate dataset name");
+            }
+            let data = view.load(&program).await?;
+            options.datasets.insert(view.alias, data);
+        }
     }
     let bytes = if let Some(file) = manifest {
         let config = cloud::Config::parse(&read(&file, 64 * 1024)?)?;
