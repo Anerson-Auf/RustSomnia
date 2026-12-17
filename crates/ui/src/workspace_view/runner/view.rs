@@ -145,6 +145,15 @@ impl Runner {
             btn("copy-rules", tr("Copy checks"), "Copy checks")
                 .on_click(cx.listener(|v, _, _, cx| v.copy_rules(cx))),
         );
+        for (id, label, export) in [
+            ("run-file-in", "Open scenario file", false),
+            ("run-file-out", "Export scenario", true),
+        ] {
+            tools = tools.child(
+                btn(id, tr(label), label)
+                    .on_click(cx.listener(move |v, _, w, cx| v.scenario_file(export, w, cx))),
+            )
+        }
         tools = tools.child(div().flex_1()).child(
             div()
                 .text_xs()

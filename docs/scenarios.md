@@ -44,3 +44,27 @@ For a fresh request key and the server's tracking ID, add this property to the J
 Use `{{hook_key}}` in the current request and `{{hook_trace}}` in a later step. Before supports `uuid` and `unix_seconds`. After supports `status`, `request_id` (X-Request-ID) and `e_tag` (ETag) from successful 2xx responses. Use at most 12 action names prefixed with `hook_` per step. Keep them out of host names and header names.
 
 Review both the actions and their destinations. The desktop asks for confirmation on every run. The CLI blocks actions until you pass `--allow-actions`. This feature cannot execute imported scripts or call external programs.
+
+## One file for the desktop and CI
+
+Choose Export scenario in Runner. Review input rows before saving. The file is plain JSON and includes the scenario name, request names and paths, IDs, timings, checks, column mappings and all attached rows. It excludes request bodies, authentication, environment variables, action permissions and outputs. Store it privately if the input rows are sensitive.
+
+Open scenario file resolves links without sending any requests. The local ID takes precedence if the method still matches. In a separate import, a unique method and full path identify a request. Missing or ambiguous links block the run. The file defines execution order.
+
+```powershell
+rustsomnia-run collection.json --origin http://127.0.0.1:8080 --scenario scenario.json --junit report.xml
+```
+
+Use the same Postman collection and supply matching environment values. The scenario sets concurrency, timeout, timings and checks. The CLI still requires explicit write and action permissions. A minimal file for two input rows looks like this.
+
+```json
+{
+  "name": "availability",
+  "steps": [
+    {"request": {"method": "GET", "path": ["Shop", "Inventory", "List"]}, "checks": {"status": 200}}
+  ],
+  "data": {"columns": ["region"], "rows": [["north"], ["south"]]}
+}
+```
+
+Use `{{row.region}}` in the request path or query. The scenario file limit is 5 MiB and the run limit is 10,000 requests.

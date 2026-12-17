@@ -5,6 +5,16 @@ pub(super) fn tr(text: &str) -> &str {
         return text;
     }
     match text {
+        "Open scenario file" => "Открыть файл сценария",
+        "Export scenario" => "Экспорт сценария",
+        "Export scenario as plain JSON?" => "Экспортировать сценарий в открытом виде?",
+        "Includes names, checks and all input rows. Remove sensitive data first." => {
+            "Файл содержит имена, проверки и все строки данных. Сначала удалите конфиденциальную информацию."
+        }
+        "Scenario exported" => "Сценарий экспортирован",
+        "Scenario request missing" => "Запрос сценария не найден",
+        "Ambiguous scenario request path" => "Путь к запросу неоднозначен",
+        "Duplicate scenario request" => "Повтор запроса в сценарии",
         "Scenario name" => "Название сценария",
         "Next name" => "Следующее имя",
         "Next saved scenario name" => "Следующее название сценария",

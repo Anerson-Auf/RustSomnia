@@ -6,7 +6,8 @@ const BAD: &str = "Use CSV with headers or a JSON array of flat objects";
 const LIMIT: &str = "Use 1–10000 rows, up to 64 columns and 100000 cells";
 const SIZE: usize = 4 * 1024 * 1024;
 
-#[derive(Debug)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Table {
     pub columns: Vec<String>,
     pub rows: Vec<Vec<String>>,
@@ -44,7 +45,7 @@ impl<'de> serde::Deserialize<'de> for Object {
     }
 }
 impl Table {
-    fn push(&mut self, values: Vec<String>) -> Result<(), &'static str> {
+    pub(super) fn push(&mut self, values: Vec<String>) -> Result<(), &'static str> {
         let width = self.columns.len();
         if self.rows.len() >= 10000
             || !(1..=64).contains(&width)
