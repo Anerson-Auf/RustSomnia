@@ -1,5 +1,6 @@
 mod automation;
 mod commands;
+mod environment;
 mod generate;
 pub(crate) mod session;
 use session::Desktop;
@@ -115,6 +116,7 @@ pub struct InsomniaAppView {
     message: Option<(String, bool)>,
     writing: bool,
     sidebar: bool,
+    inherited: std::cell::OnceCell<Environment>,
     stack: bool,
     left: f32,
     right: f32,
@@ -179,6 +181,7 @@ impl InsomniaAppView {
             message: None,
             writing: false,
             sidebar: true,
+            inherited: Default::default(),
             stack: false,
             left: 250.,
             right: 470.,
@@ -237,12 +240,6 @@ impl InsomniaAppView {
     }
     fn ws(&self) -> &Workspace {
         &self.workspaces[self.workspace]
-    }
-    fn environment(&self) -> Option<&Environment> {
-        self.ws()
-            .environments
-            .iter()
-            .find(|env| Some(env.id) == self.ws().active_environment)
     }
     fn scope(&self) -> crate::bridge::SessionScope {
         crate::bridge::SessionScope(self.ws().id, self.environment().map(|e| e.id))
@@ -418,6 +415,7 @@ impl InsomniaAppView {
                 v.writing = false;
                 match result {
                     Ok(value) => {
+                        v.inherited.take();
                         v.note("Saved", false, cx);
                         after(v, value, w, cx);
                     }
