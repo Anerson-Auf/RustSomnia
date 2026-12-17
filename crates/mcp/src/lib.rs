@@ -24,7 +24,10 @@ const LOST: &str = "MCP session expired. Reconnect before calling again.";
 const NETWORK: &str = "MCP connection failed";
 type Result<T> = std::result::Result<T, &'static str>;
 
+type Access =
+    Arc<dyn Fn() -> std::pin::Pin<Box<dyn Future<Output = Result<String>> + Send>> + Send + Sync>;
 struct Http {
+    access: Option<Access>,
     http: Client,
     url: Url,
     session: Option<HeaderValue>,
@@ -42,6 +45,7 @@ pub struct Session {
     generation: u64,
     catalog: BTreeMap<String, String>,
     advertised: [bool; 3],
+    activity: Arc<std::sync::Mutex<std::collections::VecDeque<String>>>,
 }
 
 fn endpoint(address: &str) -> Result<Url> {
@@ -148,6 +152,19 @@ async fn parse(mut response: Response, id: u64) -> Result<Value> {
 }
 
 impl Http {
+    async fn authorize(&self, req: reqwest::RequestBuilder) -> Result<reqwest::RequestBuilder> {
+        if let Some(access) = &self.access {
+            let value = access().await?;
+            if value.is_empty()
+                || value.len() > 16384
+                || !value.bytes().all(|b| b.is_ascii_graphic())
+            {
+                return Err("Invalid OAuth credential");
+            }
+            return Ok(req.bearer_auth(value));
+        }
+        Ok(req)
+    }
     fn request(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
         let mut req = req.header(PROTOCOL, self.version);
         if let Some(session) = &self.session {
@@ -167,7 +184,13 @@ impl Http {
         if method != "initialize" {
             req = self.request(req);
         }
-        let response = req.json(&message).send().await.map_err(|_| NETWORK)?;
+        let response = self
+            .authorize(req)
+            .await?
+            .json(&message)
+            .send()
+            .await
+            .map_err(|_| NETWORK)?;
         if response.status().as_u16() == 404 && self.session.is_some() {
             return Err(LOST);
         }
@@ -195,14 +218,58 @@ impl Http {
 impl Session {
     async fn rpc(&self, name: &str, params: Value) -> Result<Value> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
-        match &*self.transport {
-            Transport::Http(http) => parse(http.post(name, params, Some(id)).await?, id).await,
+        let start = std::time::Instant::now();
+        let reply = match &*self.transport {
+            Transport::Http(http) => match http.post(name, params, Some(id)).await {
+                Ok(response) => parse(response, id).await,
+                Err(e) => Err(e),
+            },
             Transport::Stdio(io) => io.send(name, params, Some(id)).await,
+        };
+        let mut log = self.activity.lock().unwrap_or_else(|e| e.into_inner());
+        if log.len() == 128 {
+            log.pop_front();
         }
+        log.push_back(format!(
+            "#{id}  {name}  {} ms  {}",
+            start.elapsed().as_millis(),
+            if reply.is_ok() { "OK" } else { "Error" }
+        ));
+        reply
+    }
+
+    pub fn activity(&self) -> String {
+        self.activity
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     pub async fn connect(address: &str, timeout: Duration) -> Result<Self> {
+        Self::connect_inner(endpoint(address)?, timeout, None).await
+    }
+
+    pub async fn connect_oauth<F, Fut>(
+        address: &str,
+        timeout: Duration,
+        origin: &str,
+        access: F,
+    ) -> Result<Self>
+    where
+        F: Fn() -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<String>> + Send + 'static,
+    {
         let url = endpoint(address)?;
+        if url.origin().ascii_serialization() != origin {
+            return Err("OAuth login belongs to another origin");
+        }
+        Self::connect_inner(url, timeout, Some(Arc::new(move || Box::pin(access())))).await
+    }
+
+    async fn connect_inner(url: Url, timeout: Duration, access: Option<Access>) -> Result<Self> {
         let http = Client::builder()
             .no_proxy()
             .redirect(Policy::none())
@@ -211,6 +278,7 @@ impl Session {
             .build()
             .map_err(|_| NETWORK)?;
         Self::initialize(Transport::Http(Http {
+            access,
             http,
             url,
             session: None,
@@ -270,6 +338,7 @@ impl Session {
             transport: Arc::new(transport),
             advertised,
             next: Arc::new(AtomicU64::new(2)),
+            activity: Default::default(),
             generation: 0,
             catalog: BTreeMap::new(),
         }
@@ -282,6 +351,7 @@ impl Session {
             transport: self.transport.clone(),
             advertised: self.advertised,
             next: self.next.clone(),
+            activity: self.activity.clone(),
             generation: 0,
             catalog: BTreeMap::new(),
         }
@@ -431,11 +501,13 @@ impl Session {
     pub async fn close(&self) {
         match &*self.transport {
             Transport::Http(http) if http.session.is_some() => {
-                let _ = http
-                    .request(http.http.delete(http.url.clone()))
-                    .timeout(Duration::from_secs(3))
-                    .send()
-                    .await;
+                let _ = tokio::time::timeout(Duration::from_secs(3), async {
+                    let request = http.request(http.http.delete(http.url.clone()));
+                    if let Ok(request) = http.authorize(request).await {
+                        let _ = request.send().await;
+                    }
+                })
+                .await;
             }
             Transport::Stdio(io) => io.close().await,
             _ => {}

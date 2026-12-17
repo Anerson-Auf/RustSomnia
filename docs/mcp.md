@@ -6,6 +6,14 @@ Press `Ctrl+Shift+P` and choose `MCP tools`. Choose HTTP for a running service o
 
 Enter a trusted Streamable HTTP endpoint, for example `http://127.0.0.1:8000/mcp`. Connect lists advertised tools, resources and prompts. The client accepts JSON and SSE responses over HTTPS or literal loopback IPs over HTTP, with no URL credentials, query strings, cookies, workspace authentication or redirects.
 
+Use `Connect with OAuth` to explicitly reuse the active HTTP request's login on its original server. A different scheme, host or port is rejected before looking up credentials. Normal Connect stays anonymous. The client asks the login service for a current token on each HTTP operation.
+
+## Connection profiles
+
+Save a named HTTP address or stdio command in protected local storage. Profiles are scoped to workspace and environment. Loading one fills the fields without starting a process or contacting a server. Profiles never include OAuth grants or launch permission. Review the arguments before approving a launch.
+
+Choose `Activity` to see the last 128 catalog and call operations with elapsed time and transport status. The log excludes request arguments, returned content, resource addresses and tokens.
+
 ## Local stdio
 
 1. Select `stdio`. Enter an absolute path to a trusted executable, for example `C:\Tools\inventory.exe` on Windows.

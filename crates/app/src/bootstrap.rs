@@ -206,6 +206,10 @@ impl AppServices for AppContainer {
     ) -> BoxFuture<'_, Result<insomnia_application::ports::WorkspaceEdit, StorageError>> {
         Box::pin(self.storage.edit_workspace(workspace, edit))
     }
+
+    fn mcp_access(&self, grant: Uuid) -> BoxFuture<'_, Result<String, String>> {
+        Box::pin(crate::oauth::access(&self.storage, grant))
+    }
     fn login(
         &self,
         config: insomnia_ui::bridge::Login,

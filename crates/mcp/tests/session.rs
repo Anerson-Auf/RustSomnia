@@ -6,7 +6,7 @@ use tokio::{
     net::TcpListener,
 };
 
-async fn server(listener: TcpListener) {
+async fn server(listener: TcpListener, oauth: bool) {
     for step in 1..=6 {
         let (mut client, _) = listener.accept().await.unwrap();
         let mut bytes = Vec::new();
@@ -25,7 +25,9 @@ async fn server(listener: TcpListener) {
         ];
         client.read_exact(&mut body).await.unwrap();
         let input: Value = serde_json::from_slice(&body).unwrap_or_default();
-        assert!(!headers.contains("authorization:") && !headers.contains("cookie:"));
+        assert!(!headers.contains("cookie:"));
+        assert_eq!(headers.contains("authorization: bearer test-only"), oauth);
+        assert_eq!(headers.contains("authorization:"), oauth);
         if step != 1 {
             assert!(
                 headers.contains("mcp-session-id: fixture")
@@ -82,10 +84,35 @@ async fn server(listener: TcpListener) {
 }
 
 #[tokio::test]
+async fn oauth_is_opt_in_origin_pinned_and_hidden_from_activity() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let addr = format!("{origin}/mcp");
+    let limit = Duration::from_secs(5);
+    assert!(
+        Session::connect_oauth(&addr, limit, "https://other.invalid", || async {
+            panic!("invalid origin reached token provider")
+        })
+        .await
+        .is_err()
+    );
+    let fixture = tokio::spawn(server(listener, true));
+    let session =
+        Session::connect_oauth(&addr, limit, &origin, || async { Ok("test-only".into()) })
+            .await
+            .unwrap();
+    session.call("stock", r#"{"sku":"PEN"}"#).await.unwrap();
+    let log = session.activity();
+    assert!(log.contains("tools/call") && !log.contains("PEN") && !log.contains("test-only"));
+    session.close().await;
+    tokio::time::timeout(limit, fixture).await.unwrap().unwrap();
+}
+
+#[tokio::test]
 async fn initialize_page_inspect_call_and_close() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = format!("http://{}/mcp", listener.local_addr().unwrap());
-    let fixture = tokio::spawn(server(listener));
+    let fixture = tokio::spawn(server(listener, false));
     let session = Session::connect(&addr, Duration::from_secs(5))
         .await
         .unwrap();
