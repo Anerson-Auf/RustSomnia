@@ -551,6 +551,33 @@ impl InsomniaAppView {
                     .child(format!("{e} · showing previous response")),
             )
         })
+        .when(
+            t.method == SomniaMethod::Get
+                && t.running.is_none()
+                && r.can_compare(t.revision, self.scope().1),
+            |s| {
+                s.child(
+                    row()
+                        .gap_1()
+                        .flex_shrink_0()
+                        .child(
+                            btn(
+                                "compare-get",
+                                tr("Send GET and compare"),
+                                "Send GET and compare",
+                            )
+                            .selected(true)
+                            .on_click(cx.listener(|v, _, w, cx| v.send_comparison(w, cx))),
+                        )
+                        .child(div().flex_1().truncate().text_xs().child(format!(
+                                "{} → {}",
+                                r.environment,
+                                self.environment()
+                                    .map_or_else(|| tr("No environment"), |e| e.name.as_str())
+                            ))),
+                )
+            },
+        )
         .child(bar)
         .when(res.full_body.is_some(), |el| {
             el.child(

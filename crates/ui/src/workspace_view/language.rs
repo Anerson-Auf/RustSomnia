@@ -430,6 +430,13 @@ pub(super) fn tr(text: &str) -> &str {
         "Connect" => "Подключить",
         "Disconnect" => "Отключить",
         "Compare" => "Сравнить",
+        "Ignore JSON fields" => "Исключить поля JSON",
+        "Filter diff" => "Сравнить",
+        "Ignore fields, e.g. request_id, timestamp" => {
+            "Исключить поля, например request_id, timestamp"
+        }
+        "Use a shorter list of fields" => "Сократите список полей",
+        "Send GET and compare" => "Отправить GET и сравнить",
         "Copy" => "Копия",
         "Format" => "Формат",
         "No environment" => "Без окружения",

@@ -38,6 +38,12 @@ Open a file with `Ctrl+Shift+I` or import a specification by URL. All requests s
 
 Use the arrow keys to navigate, `Ctrl+Space` to toggle a row and `Ctrl+Enter` to import. `Esc` cancels. The new workspace keeps the selected requests in their folders and includes the imported environments. Check variables and authentication before sending.
 
+## Compare environments
+
+Send a GET, switch environments with `Ctrl+E` and choose `Send GET and compare` on the same tab. Review the destination and request credentials before sending. The second request uses the newly selected variables, cookie session and transport profile. Editing the request hides the shortcut until the next send.
+
+Diff shows the environment names, HTTP statuses and times. Enter comma-separated field names such as `request_id, timestamp` and choose `Filter diff` to ignore them throughout both JSON documents. Clear the field and apply again to restore the full comparison. Filtering requires complete JSON responses.
+
 ## Run a collection
 
 Use the CSV / JSON button to run the selected requests once per data row. For example, load a CSV with a `sku` header and use `{{row.sku}}` in the path. Review the [input format and retry behavior](docs/runner-inputs.md) before sending.
