@@ -206,7 +206,11 @@ impl InsomniaAppView {
             w.prevent_default();
             return;
         }
-        if self.runner_visible() {
+        if self.browser.is_some() {
+            if !self.browser_key(key, m.control || m.platform, w, cx) {
+                return;
+            }
+        } else if self.runner_visible() {
             if !self.runner_key(key, m.control, m.shift, w, cx) {
                 return;
             }

@@ -53,7 +53,7 @@ pub(super) fn input(f: &Field, name: &'static str) -> gpui::Div {
         .min_w_0()
         .child(Input::new(f).small().aria_label(name))
 }
-fn method_color(m: &SomniaMethod) -> Hsla {
+pub(super) fn method_color(m: &SomniaMethod) -> Hsla {
     let t = Theme::default();
     match m {
         SomniaMethod::Get => t.method_get,
@@ -737,7 +737,9 @@ impl Render for InsomniaAppView {
                     cx,
                 )),
         );
-        if self.runner_visible() {
+        if self.browser.is_some() {
+            root = root.child(self.browser_view(w, cx))
+        } else if self.runner_visible() {
             root = root.child(self.runner_view(w, cx))
         } else if self.panel.is_some() {
             root = root.child(self.panel_view(w, cx))

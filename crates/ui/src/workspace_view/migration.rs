@@ -3,6 +3,8 @@
 use super::*;
 use serde_json::Value;
 use std::collections::HashMap;
+mod browser;
+pub(super) use browser::Browser;
 mod openapi;
 mod postman;
 
@@ -230,16 +232,18 @@ impl InsomniaAppView {
                     if bytes.len() as u64 > MAX {
                         return Err("Choose an export smaller than 16 MiB".into());
                     }
-                    parse(&bytes)
+                    parse(&bytes).map(browser::Catalog::new)
                 })
                 .await
                 .unwrap_or_else(|_| Err("Import interrupted".into()))
             } else {
                 match tokio::spawn(async move { services.fetch_spec(source.unwrap()).await }).await
                 {
-                    Ok(Ok(bytes)) => tokio::task::spawn_blocking(move || parse(&bytes))
-                        .await
-                        .unwrap_or_else(|_| Err("Import interrupted".into())),
+                    Ok(Ok(bytes)) => tokio::task::spawn_blocking(move || {
+                        parse(&bytes).map(browser::Catalog::new)
+                    })
+                    .await
+                    .unwrap_or_else(|_| Err("Import interrupted".into())),
                     Ok(Err(e)) => Err(e),
                     Err(_) => Err("Import interrupted".into()),
                 }
@@ -251,44 +255,7 @@ impl InsomniaAppView {
                     return;
                 }
             };
-            let detail = format!(
-                concat!(
-                    "{} HTTP requests · {} environments · {} skipped resources\n",
-                    "Review authentication and variables before sending. ",
-                    "Scripts, local files and saved responses are excluded."
-                ),
-                preview.requests,
-                preview.workspace.environments.len(),
-                preview.skipped
-            );
-            let Ok(choice) = cx.update(|w, cx| {
-                w.prompt(
-                    PromptLevel::Info,
-                    "Import into a new workspace?",
-                    Some(&detail),
-                    &["Cancel", "Import"],
-                    cx,
-                )
-            }) else {
-                return;
-            };
-            if matches!(choice.await, Ok(1)) {
-                let _ = this.update_in(cx, |v, w, cx| {
-                    let index = v.workspaces.len();
-                    v.persist(
-                        preview.workspace,
-                        move |v, w, cx| {
-                            if v.tabs.iter().any(|t| t.dirty || t.running.is_some()) {
-                                v.note("Imported. Open the workspace from Switch.", false, cx)
-                            } else {
-                                v.switch_workspace(index, w, cx)
-                            }
-                        },
-                        w,
-                        cx,
-                    );
-                });
-            }
+            let _ = this.update_in(cx, |v, w, cx| v.browse_import(preview, w, cx));
         })
         .detach()
     }

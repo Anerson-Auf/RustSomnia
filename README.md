@@ -10,7 +10,7 @@ Open `Assets` on the latest release, download `Rustsomnia-<version>-windows-x64-
 - Organize requests in nested folders. Switch environments without editing URLs, inherit folder settings and preview the resolved URL with `Ctrl+Shift+L`.
 - Run a request or a folder with configurable concurrency and delays. Retry failures and export timings and statuses to CSV or JSON.
 - Compare responses with history, query JSON with JSONPath or XML with XPath, and capture a response value for the next request.
-- Import OpenAPI 3.x, Swagger 2.0, Postman v2 or Insomnia v4 files with `Ctrl+Shift+I`. Review the import counts before creating a workspace.
+- Browse requests from OpenAPI 3.x, Swagger 2.0, Postman v2 or Insomnia v4 files with `Ctrl+Shift+I`. Choose which requests to import into a new workspace.
 
 ## Your first request
 
@@ -19,6 +19,12 @@ Press `Ctrl+N` for a new request or `Ctrl+Shift+V` to import a cURL command from
 To try the same request against two servers, press `Ctrl+E` and define `base_url` in each environment. Use `{{base_url}}/v1/orders` in the URL field and switch environments in the top right.
 
 ![A POST request with a JSON order on the left and the local server’s HTTP 201 response on the right](docs/order.jpg)
+
+## Pick endpoints to import
+
+Open a file with `Ctrl+Shift+I` or import a specification by URL. All requests start selected. Filter by method, path, name or folder. For example, type `GET orders` and choose `Only matches`. Change the filter and choose `Add matches` to include another group.
+
+Use the arrow keys to navigate, `Ctrl+Space` to toggle a row and `Ctrl+Enter` to import. `Esc` cancels. The new workspace keeps the selected requests in their folders and includes the imported environments. Check variables and authentication before sending.
 
 ## Run a collection
 
