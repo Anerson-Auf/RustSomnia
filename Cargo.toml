@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-exclude = ["compat/ashpd"]
+exclude = ["compat/ashpd", "compat/paste"]
 members = [
     "crates/domain",
     "crates/advanced-auth",
@@ -36,3 +36,5 @@ insomnia-ui = { path = "crates/ui" }
 [patch.crates-io]
 # gpui-base still requests ashpd 0.13 for the Linux reduced-motion preference.
 ashpd = { path = "compat/ashpd" }
+# Only paste! and item! are used by gpui-component and rav1e.
+paste = { path = "compat/paste" }
