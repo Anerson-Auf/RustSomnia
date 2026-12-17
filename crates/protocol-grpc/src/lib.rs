@@ -38,6 +38,18 @@ impl FileResolver for Selected {
 
 /// A schema can import well-known types and other files explicitly selected alongside it.
 pub fn local(files: Vec<PathBuf>) -> Result<Schema> {
+    if let [file] = files.as_slice()
+        && file
+            .extension()
+            .and_then(|v| v.to_str())
+            .is_some_and(|ext| matches!(ext, "binpb" | "protoset" | "fds"))
+    {
+        let mut bytes = Vec::new();
+        std::fs::File::open(file)
+            .and_then(|f| f.take((MAX + 1) as u64).read_to_end(&mut bytes))
+            .map_err(|_| INVALID)?;
+        return Schema::from_descriptor(&bytes);
+    }
     let mut selected = BTreeMap::new();
     if files.is_empty() || files.len() > 64 {
         return Err("Choose up to 64 .proto files".into());
@@ -75,6 +87,7 @@ fn compile(sources: BTreeMap<String, String>) -> Result<Schema> {
 
 #[derive(Clone)]
 pub struct Schema {
+    pool: DescriptorPool,
     methods: BTreeMap<String, MethodDescriptor>,
 }
 impl Schema {
@@ -92,7 +105,20 @@ impl Schema {
         if methods.is_empty() {
             return Err("No callable gRPC methods".into());
         }
-        Ok(Self { methods })
+        Ok(Self { methods, pool })
+    }
+    pub fn from_descriptor(bytes: &[u8]) -> Result<Self> {
+        if bytes.len() > MAX {
+            return Err("Schema exceeds 4 MiB".into());
+        }
+        Self::new(DescriptorPool::decode(bytes).map_err(|_| INVALID)?)
+    }
+    pub fn descriptor(&self) -> Result<Vec<u8>> {
+        let bytes = self.pool.encode_to_vec();
+        if bytes.len() > MAX {
+            return Err("Schema exceeds 4 MiB".into());
+        }
+        Ok(bytes)
     }
     pub fn methods(&self) -> impl Iterator<Item = &str> {
         self.methods.keys().map(String::as_str)

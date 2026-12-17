@@ -1,4 +1,5 @@
 mod live;
+mod saved;
 use super::*;
 use gpui_component::Disableable;
 use insomnia_protocol_grpc as rpc;
@@ -18,6 +19,7 @@ pub(super) struct Client {
     inspection: Option<Code>,
     show_headers: bool,
     filter: Field,
+    label: Field,
     schema: Option<std::sync::Arc<rpc::Schema>>,
     remote: Option<String>,
     methods: Vec<String>,
@@ -34,6 +36,8 @@ pub(super) struct Client {
 enum ResultData {
     Schema(rpc::Schema, Option<String>),
     Reply(rpc::Reply),
+    Stored,
+    Restored(Box<(saved::Call, rpc::Schema)>),
 }
 
 impl Client {
@@ -59,6 +63,20 @@ impl Client {
                 self.refresh(cx);
                 self.output = code(String::new(), true, w, cx);
                 self.message = tr("Select a method").into();
+            }
+            ResultData::Stored => self.message = tr("Saved locally").into(),
+            ResultData::Restored(data) => {
+                let (call, schema) = *data;
+                self.address = field(&call.address, "https://grpc.example.com", false, w, cx);
+                self.deadline = field(&call.deadline, tr("Deadline, seconds"), false, w, cx);
+                self.metadata = field(&call.metadata, "Metadata JSON", false, w, cx);
+                self.label = field(&call.name, tr("Saved call name"), false, w, cx);
+                self.input = code(call.body, true, w, cx);
+                self.remote = Some(call.address);
+                self.schema = Some(std::sync::Arc::new(schema));
+                self.selected = Some(call.method);
+                self.refresh(cx);
+                self.message = tr("Call restored").into();
             }
             ResultData::Reply(text) => {
                 self.inspection = Some(code(text.metadata, true, w, cx));
@@ -141,7 +159,7 @@ impl Client {
                 ),
             )
             .child(
-                btn("rpc-local", tr("Open .proto"), "Open .proto")
+                btn("rpc-local", tr("Schema file"), "Open .proto or .binpb")
                     .disabled(busy)
                     .on_click(cx.listener(|v, _, w, cx| v.rpc_files(w, cx))),
             )
@@ -274,6 +292,7 @@ impl Client {
             .border_1()
             .border_color(theme.border)
             .child(top)
+            .child(self.saved_controls(cx))
             .child(
                 row()
                     .gap_2()
@@ -357,6 +376,7 @@ impl InsomniaAppView {
             inspection: None,
             show_headers: false,
             filter,
+            label: field("", tr("Saved call name"), false, w, cx),
             schema: None,
             remote: None,
             methods: Vec::new(),
