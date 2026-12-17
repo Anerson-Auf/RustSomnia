@@ -819,12 +819,6 @@ impl InsomniaAppView {
         })
         .detach();
     }
-    fn can_switch(&self) -> bool {
-        !self.runner_busy()
-            && !self.writing
-            && !self.login_pending
-            && !self.tabs.iter().any(|t| t.dirty || t.running.is_some())
-    }
     pub(super) fn switch_workspace(&mut self, i: usize, w: &mut Window, cx: &mut Cx) {
         if self.workspace == i {
             return;
