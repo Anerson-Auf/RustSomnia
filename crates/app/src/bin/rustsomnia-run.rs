@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-const USAGE: &str = "rustsomnia-run COLLECTION.json --origin URL [--env-file FILE] [--junit FILE] [--status 2xx] [--content-type MIME] [--timeout SECONDS] [--concurrency N] [--allow-writes]";
+const USAGE: &str = "rustsomnia-run COLLECTION.json --origin URL [--env-file FILE] [--checks FILE] [--junit FILE] [--status 2xx] [--content-type MIME] [--timeout SECONDS] [--concurrency N] [--allow-writes]";
 
 fn read(path: &str, max: u64) -> Result<Vec<u8>, &'static str> {
     let mut bytes = Vec::new();
@@ -37,6 +37,7 @@ async fn run() -> Result<bool, &'static str> {
         concurrency: 1,
         allow_writes: false,
         variables: Default::default(),
+        rules: None,
     };
     let mut junit = None;
     let mut seen = std::collections::HashSet::new();
@@ -56,6 +57,7 @@ async fn run() -> Result<bool, &'static str> {
                     .map_err(|_| "Expected a JSON object with string values")?
             }
             "--junit" => junit = Some(value),
+            "--checks" => options.rules = Some(read(&value, 1024 * 1024)?),
             "--status" => options.status = value,
             "--content-type" => options.media_type = value,
             "--timeout" => options.timeout_seconds = value.parse().map_err(|_| USAGE)?,
@@ -82,7 +84,10 @@ async fn run() -> Result<bool, &'static str> {
             .and_then(|_| file.sync_all())
             .map_err(|_| "Cannot write JUnit report")?;
     }
-    println!("{} requests, {} failed", result.tests, result.failures);
+    println!(
+        "{} requests, {} failed, {} skipped",
+        result.tests, result.failures, result.skipped
+    );
     Ok(result.failures == 0)
 }
 

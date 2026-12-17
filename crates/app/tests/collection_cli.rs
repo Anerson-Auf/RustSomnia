@@ -118,3 +118,109 @@ fn actual_http_success_failure_and_redacted_junit() {
     }
     server.join().unwrap();
 }
+#[test]
+fn cli_passes_output_and_skips_failed_dependencies() {
+    let dir = tempfile::tempdir().unwrap();
+    fixture(
+        &dir,
+        r#"{"request":{"method":"POST","url":"{{base_url}}/orders"}},{"request":{"method":"GET","url":"{{base_url}}/orders/{{order_id}}"}}"#,
+    );
+    std::fs::write(dir.path().join("checks.json"),r#"[{"status":201,"pointer":"/id","capture":"order_id"},{"status":200,"pointer":"/id","expected":"{{order_id}}"}]"#).unwrap();
+    std::fs::write(dir.path().join("vars.json"), r#"{"order_id":"stale"}"#).unwrap();
+    let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+    socket.set_nonblocking(true).unwrap();
+    let origin = format!("http://{}", socket.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        for (verb, status, body) in [
+            ("POST /orders ", 201, r#"{"id":"sample-123"}"#),
+            ("GET /orders/sample-123 ", 200, r#"{"id":"sample-123"}"#),
+            ("POST /orders ", 201, "{}"),
+        ] {
+            let start = std::time::Instant::now();
+            let mut socket = loop {
+                match socket.accept() {
+                    Ok((c, _)) => break c,
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::WouldBlock
+                            && start.elapsed() < Duration::from_secs(12) =>
+                    {
+                        std::thread::sleep(Duration::from_millis(10))
+                    }
+                    _ => panic!("Missing step"),
+                }
+            };
+            socket.set_nonblocking(false).unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut buf = Vec::new();
+            while !buf.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                socket.read_exact(&mut byte).unwrap();
+                buf.push(byte[0]);
+                assert!(buf.len() < 8192);
+            }
+            assert!(buf.starts_with(verb.as_bytes()));
+            write!(socket,"HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    for (name, expected) in [("ok.xml", 0), ("skip.xml", 1)] {
+        let out = run(
+            &dir,
+            &origin,
+            &[
+                "--allow-writes",
+                "--checks",
+                "checks.json",
+                "--env-file",
+                "vars.json",
+                "--junit",
+                name,
+            ],
+        );
+        assert_eq!(out.status.code(), Some(expected), "{out:?}");
+        let xml = std::fs::read_to_string(dir.path().join(name)).unwrap();
+        assert_eq!(xml.contains("<skipped "), expected == 1);
+        assert_eq!(xml.contains("JSON field missing"), expected == 1);
+        assert!(!xml.contains("sample-123") && !xml.contains("stale"));
+    }
+    server.join().unwrap();
+}
+
+#[test]
+fn cli_checks_are_validated_before_the_first_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", socket.local_addr().unwrap());
+    socket.set_nonblocking(true).unwrap();
+    for (second, rules) in [
+        ("{{base_url}}/orders", r#"[{"bad":1},{}]"#),
+        ("{{base_url}}/orders", r#"[{}]"#),
+        (
+            "{{base_url}}/orders",
+            r#"[{"pointer":"/id","capture":"base_url"},{}]"#,
+        ),
+        (
+            "{{base_url}}.{{server}}/orders",
+            r#"[{"pointer":"/id","capture":"server"},{}]"#,
+        ),
+        (
+            "{{base_url}}/orders",
+            r#"[{"pointer":"/id","expected":"{{id}}"},{"pointer":"/id","capture":"id"}]"#,
+        ),
+    ] {
+        fixture(
+            &dir,
+            &format!(
+                r#"{{"request":{{"method":"GET","url":"{{{{base_url}}}}/first"}}}},{{"request":{{"method":"GET","url":"{second}"}}}}"#
+            ),
+        );
+        std::fs::write(dir.path().join("rules.json"), rules).unwrap();
+        let out = run(&dir, &origin, &["--checks", "rules.json"]);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert_eq!(
+            socket.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
+}

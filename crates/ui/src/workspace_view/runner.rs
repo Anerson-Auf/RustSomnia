@@ -1,5 +1,6 @@
 mod engine;
 mod report;
+mod scenario;
 mod view;
 use super::*;
 use engine::{Outcome, Plan, Target};
@@ -12,6 +13,7 @@ struct Entry {
     id: Uuid,
     label: String,
     selected: bool,
+    step: scenario::Step,
     delay: Option<Field>,
 }
 
@@ -228,6 +230,7 @@ impl InsomniaAppView {
             entries.push(Entry {
                 id,
                 label,
+                step: scenario::Step::default(),
                 selected: if folder.is_some() {
                     inside
                 } else {
@@ -309,6 +312,8 @@ impl InsomniaAppView {
         let parallel = number(parallel, 1, 32, "Concurrency must be 1–32", cx)? as usize;
         let interval = delay(interval, cx)?;
         let timeout = Duration::from_secs(number(limit, 1, 3600, "Timeout must be 1–3600 s", cx)?);
+        let chained = scenario::validate_steps(&runner.entries, parallel)?;
+        let mut env = self.environment().cloned();
         let selected = runner.entries.iter().filter(|item| item.selected);
         let order = order(selected.clone().count(), iterations)?;
         fn index<'a>(nodes: &'a [Collection], saved: &mut HashMap<Uuid, (Uuid, &'a Request)>) {
@@ -332,7 +337,13 @@ impl InsomniaAppView {
             if request.method.is_stream() || request.url.trim().is_empty() {
                 return Err("Check selected HTTP request URLs");
             }
+            if !entry.step.capture.is_empty()
+                && let Some(env) = &mut env
+            {
+                env.variables.remove(&entry.step.capture);
+            }
             targets.push(Target {
+                step: entry.step.clone(),
                 request,
                 options: self.desktop.profiles.get(&self.profile_key(id)).cloned(),
                 delay: entry
@@ -346,13 +357,14 @@ impl InsomniaAppView {
         Ok(Plan {
             checks: Arc::new(checks),
             workspace: self.ws().id,
-            env: self.environment().cloned(),
+            env,
+            chained,
             targets: Arc::new(targets),
             order,
             parallel,
             interval,
             timeout,
-            stop_on_error: runner.stop_on_error,
+            stop_on_error: chained || runner.stop_on_error,
         })
     }
 
