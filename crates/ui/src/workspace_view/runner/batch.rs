@@ -1,5 +1,6 @@
 //! Run a trusted Postman collection with the desktop HTTP scheduler, without a window.
 pub use super::javascript::datasets::Dataset;
+pub use super::javascript::events::KafkaScripts;
 pub use super::javascript::sandbox::{MAX_ARCHIVE, POSTMAN_ARCHIVE, install_postman};
 use super::*;
 use insomnia_application::{

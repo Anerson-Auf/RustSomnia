@@ -111,6 +111,8 @@ The desktop [gRPC Runner](grpc.md#postman-scripts) also offers an On message hoo
 
 See [MCP session scripts](mcp.md#session-scripts) for the four connection and call events in the MCP dialog.
 
+For a Kafka producer or a bounded consumer, see [Kafka script checks](kafka.md).
+
 ### Collection flow
 
 In a pre-request script, `pm.execution.skipRequest()` skips the current send and its tests. Use `pm.execution.setNextRequest("id-or-name")` in either phase to choose a request in the same selection and iteration. IDs take precedence over names. Unknown and ambiguous destinations fail the step. The last choice wins. Passing `null` finishes the current iteration.
