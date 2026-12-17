@@ -273,6 +273,11 @@ pub(super) fn tr(text: &str) -> &str {
         "New run" => "Новый запуск",
         "Diff" => "Сравнить",
         "View response" => "Открыть ответ",
+        "Loading preview…" => "Загрузка предпросмотра…",
+        "Visualizer input" => "Поле визуализатора",
+        "Visualizer stopped or exceeded its limits" => {
+            "Визуализатор остановлен или превысил лимиты"
+        }
         "Compare with selected response" => "Сравнить с выбранным ответом",
         "Export timings and statuses" => "Экспорт времени и статусов",
         "Preview memory limit reached" => "Лимит памяти для предпросмотра исчерпан",

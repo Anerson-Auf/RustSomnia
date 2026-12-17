@@ -77,6 +77,7 @@ impl InsomniaAppView {
         let Some(out) = report.rows.get(i) else {
             return;
         };
+        report.live = None;
         if report.selected == Some(i) && !compare {
             report.selected = None;
             report.detail = None;
@@ -103,6 +104,11 @@ impl InsomniaAppView {
             tr("Preview memory limit reached").to_owned()
         };
         report.show_html = !compare && out.html.is_some();
+        if report.show_html
+            && let Some(input) = &out.interactive
+        {
+            report.live = Some(interaction::Panel::open(input.clone(), w, cx));
+        }
         report.detail = Some(code(text, false, w, cx));
         cx.notify();
     }

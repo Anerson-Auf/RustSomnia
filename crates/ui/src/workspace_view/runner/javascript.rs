@@ -6,7 +6,7 @@ pub(super) mod datasets;
 pub(in crate::workspace_view) mod events;
 mod requests;
 pub(super) mod sandbox;
-mod visualizer;
+pub(super) mod visualizer;
 mod worker;
 pub use worker::run_script_worker;
 
@@ -251,6 +251,7 @@ pub(super) struct Run {
     pub state: Option<serde_json::Value>,
     pub visualizer: Option<String>,
     pub html: Option<String>,
+    pub interactive: Option<String>,
 }
 fn request_auth(auth: &Auth) -> serde_json::Value {
     match auth {
@@ -464,6 +465,7 @@ impl Run {
             if let Some(html) = data.get("html").and_then(|v| v.as_str()) {
                 // Even a compromised worker can only send a bounded, inert document.
                 self.html = Some(visualizer::sanitize(html).ok_or("Invalid visualizer output")?);
+                self.interactive = data.get("session").map(serde_json::Value::to_string);
             } else {
                 self.visualizer = serde_json::to_string_pretty(&data).ok();
             }

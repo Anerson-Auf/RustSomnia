@@ -68,7 +68,28 @@ pm.visualizer.set(
 
 Open the row in Runner to see the table. Use View response to switch back to the original body. Diff compares the original responses. In the CLI, add `--visualizer orders.html` to save previews in request order. Choose a new file and keep it private. Rendered data may contain sensitive response values. JUnit excludes the previews.
 
-Runner compiles Handlebars and runs inline JavaScript from the template in a separate worker context. Use `pm.getData((err, data) => { ... })` and DOM methods to populate the view. Data fields cannot introduce executable scripts. `pm.visualizer.clear()` removes the preview. The final snapshot supports text formatting, lists and tables. It strips attributes, styles, external resources and executable content. There is no browser, canvas, remote library loading or continued interaction after rendering. Each preview is limited to 128 KiB and shares the 8 MiB Runner preview budget with responses.
+Runner compiles Handlebars and runs inline JavaScript from the template in a separate worker context. Use `pm.getData((err, data) => { ... })` and DOM methods to populate the view. Data fields cannot introduce executable scripts. `pm.visualizer.clear()` removes the preview. The desktop keeps a separate JavaScript session while the result is selected. Buttons, text fields, checkboxes, radio buttons, selection lists and expandable sections drive events in that document. Click a selection list to cycle through its options. Switching to the raw response and back keeps the session. Selecting another row closes it. Reopening the row starts a fresh session without repeating the HTTP request.
+
+```js
+pm.visualizer.set(`
+    <button id="next">Next order</button>
+    <p id="order"></p>
+    <script>
+      pm.getData((err, data) => {
+        let i = 0
+        const title = document.getElementById("order")
+        const show = () => { title.textContent = data.orders[i].name }
+        show()
+        document.getElementById("next").addEventListener("click", () => {
+          i = (i + 1) % data.orders.length
+          show()
+        })
+      })
+    </script>
+`, {orders: [{name:"Tea"}, {name:"Coffee"}]})
+```
+
+The desktop displays sanitized formatting, lists and tables with up to 32 native controls. Only inline scripts from the original template run, in an isolated process without network or vault access. Bind events with JavaScript. Inline HTML event attributes, styles, canvas and remote libraries are unavailable. The exported HTML file is a static snapshot. Each preview is limited to 128 KiB and shares the 8 MiB Runner preview budget with responses.
 
 For an offline install place [handlebars-4.7.10.tgz](https://registry.npmjs.org/handlebars/-/handlebars-4.7.10.tgz) and [linkedom-0.18.15.tgz](https://registry.npmjs.org/linkedom/-/linkedom-0.18.15.tgz) next to the sandbox archive. Runner verifies both before use. With only the older sandbox installed Runner shows the template and data as text.
 

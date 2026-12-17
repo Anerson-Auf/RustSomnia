@@ -91,7 +91,7 @@ fn worker(input: String) -> Option<String> {
 }
 
 // Line frames keep the worker alive while Runner checks and executes a request.
-fn read_frame(limit: usize) -> Option<String> {
+pub(super) fn read_frame(limit: usize) -> Option<String> {
     use std::io::BufRead;
     let mut line = String::new();
     std::io::stdin()
@@ -117,6 +117,16 @@ fn exchange(call: String) -> Option<String> {
 
 // Both binaries branch here before opening a database or creating any windows.
 pub fn run_script_worker() -> bool {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|s| s == super::visualizer::FLAG)
+    {
+        let _ = std::thread::Builder::new()
+            .stack_size(12 * 1024 * 1024)
+            .spawn(super::visualizer::serve)
+            .and_then(|t| t.join().map_err(|_| std::io::Error::other(INVALID)));
+        return true;
+    }
     if std::env::args_os().nth(1).is_none_or(|s| s != FLAG) {
         return false;
     }
