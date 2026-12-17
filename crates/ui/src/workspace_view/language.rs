@@ -11,6 +11,35 @@ pub(super) fn tr(text: &str) -> &str {
         }
         "Request Runner" => "Серийный запуск HTTP",
         "Run folder…" => "Запустить папку…",
+        "Load iteration data" => "Загрузить данные для повторов",
+        "Row" => "Строка",
+        "Reading data file" => "Чтение файла",
+        "Run once per input row with {{row.name}}" => {
+            "Запуск для каждой строки файла с переменными {{row.name}}"
+        }
+        "Previous column" => "Предыдущий столбец",
+        "Next column" => "Следующий столбец",
+        "Previous row" => "Предыдущая строка",
+        "Next row" => "Следующая строка",
+        "Column variable" => "Имя переменной",
+        "Reveal" => "Показать",
+        "Show or hide this value" => "Показать или скрыть значение",
+        "Remove data" => "Убрать данные",
+        "Keep input variables out of the server address" => {
+            "Не подставляйте данные из файла в адрес сервера"
+        }
+        "Use CSV with headers or a JSON array of flat objects" => {
+            "Нужен CSV с заголовками или массив JSON с плоскими объектами"
+        }
+        "Use 1–10000 rows, up to 64 columns and 100000 cells" => {
+            "Допустимо от 1 до 10 000 строк, до 64 столбцов и 100 000 ячеек"
+        }
+        "Choose a data file up to 4 MiB" => "Выберите файл до 4 МиБ",
+        "Use unique, nonempty column names" => "Укажите непустые имена столбцов без повторов",
+        "Cannot read data file" => "Не удалось прочитать файл",
+        "Assign a unique name to each column using letters, digits or underscores" => {
+            "Для каждого столбца нужно своё имя из латинских букв, цифр и подчёркиваний"
+        }
         "Iterations" => "Повторы",
         "Expected status" => "Ожидаемый статус",
         "Content-Type (optional)" => "Content-Type (необязательно)",

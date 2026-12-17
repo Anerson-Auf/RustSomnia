@@ -19,7 +19,8 @@ pub(super) struct Plan {
     pub workspace: Uuid,
     pub env: Option<Environment>,
     pub targets: Arc<Vec<Target>>,
-    pub order: Vec<usize>,
+    pub order: Arc<[usize]>,
+    pub inputs: Option<Arc<data::Inputs>>,
     pub parallel: usize,
     pub interval: Duration,
     pub timeout: Duration,
@@ -56,6 +57,7 @@ fn preview(response: &ExecutionResponse) -> String {
 
 async fn execute(services: SharedServices, plan: Arc<Plan>, index: usize) -> Outcome {
     let target = plan.order[index];
+    let plan = plan.for_row(index);
     let item = &plan.targets[target];
     let start = Instant::now();
     let result = timeout(
@@ -192,7 +194,8 @@ mod tests {
                 options: None,
                 delay: Duration::ZERO,
             }]),
-            order: vec![0; 15],
+            order: vec![0; 15].into(),
+            inputs: None,
             parallel,
             interval: Duration::ZERO,
             timeout: Duration::from_secs(1),

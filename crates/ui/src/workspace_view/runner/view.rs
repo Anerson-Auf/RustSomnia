@@ -204,6 +204,7 @@ impl Runner {
         column()
             .flex_1()
             .gap_2()
+            .child(self.dataset.view(cx))
             .children(controls)
             .child(div().text_xs().text_color(t.text_secondary).child(tr(
                 "Concurrency 1 runs in order. Interval sets minimum spacing between starts.",
@@ -342,11 +343,17 @@ impl Report {
                             .rounded_md()
                             .when(select, |s| s.bg(t.bg_selected))
                             .child(
-                                btn(("inspect", i), format!("#{}", rec.number), "View response")
-                                    .selected(select)
-                                    .on_click(cx.listener(move |v, _, w, cx| {
+                                btn(
+                                    ("inspect", i),
+                                    report.plan_row_label(rec.number),
+                                    "View response",
+                                )
+                                .selected(select)
+                                .on_click(
+                                    cx.listener(move |v, _, w, cx| {
                                         v.inspect_result(i, false, w, cx)
-                                    })),
+                                    }),
+                                ),
                             )
                             .child(
                                 div()
