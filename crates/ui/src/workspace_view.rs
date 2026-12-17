@@ -134,6 +134,7 @@ pub struct InsomniaAppView {
     update_phase: UpdatePhase,
     held: Option<String>,
     runner: Option<runner::Runner>,
+    browser: Option<migration::Browser>,
     repeat: Option<(Uuid, Uuid, Duration)>,
 }
 impl InsomniaAppView {
@@ -197,6 +198,7 @@ impl InsomniaAppView {
             update_phase: UpdatePhase::Idle,
             held: None,
             runner: None,
+            browser: None,
             repeat: None,
         };
         view.restore(w, cx);

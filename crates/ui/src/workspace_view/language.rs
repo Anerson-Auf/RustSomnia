@@ -131,6 +131,23 @@ pub(super) fn tr(text: &str) -> &str {
         "+ Folder" => "+ Папка",
         "Open a saved request" => "Открыть сохранённый запрос",
         "Import file" => "Импорт",
+        "Browse requests" => "Выбор запросов",
+        "Filter by method, path, name or folder" => "Поиск по методу, пути, названию или папке",
+        "Only matches" => "Только найденные",
+        "Add matches" => "Добавить найденные",
+        "No matches" => "Ничего не найдено",
+        "Found" => "Найдено",
+        "Selected" => "Выбрано",
+        "Skipped" => "Пропущено",
+        "Import selected" => "Импортировать",
+        "New workspace" => "Новое рабочее пространство",
+        "Check authentication and variables before sending." => {
+            "Проверьте авторизацию и переменные перед отправкой."
+        }
+        "Close the current dialog and retry the import" => {
+            "Закройте текущее окно и повторите импорт"
+        }
+        "Import cancelled" => "Импорт отменён",
         "Side by side" => "Рядом",
         "Stack" => "Друг под другом",
         "Exit Zen" => "Выйти из Zen",
