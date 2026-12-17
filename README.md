@@ -52,7 +52,7 @@ On startup, RustSomnia loads the last active workspace and lists the others by n
 
 Press `Ctrl+Shift+P` and choose `Copy redacted cURL` to share a request template. Check the URL path before sharing it.
 
-Saved requests live in SQLite. On startup and workspace switches, RustSomnia loads the folder tree, names, methods and URLs for search. Only restored tabs need their bodies, headers, query fields and credentials immediately. Opening a request fetches its details on demand. Runner fetches selected requests together before the first send. On Windows, the app protects authentication fields, headers and secret variables with DPAPI. URLs, query parameters and request bodies can still contain readable values.
+Saved requests live in SQLite. On startup and workspace switches, RustSomnia loads the folder tree, names, methods and URLs for search. Only restored tabs need their bodies, headers, query fields and credentials immediately. Opening a request fetches its details on demand. Runner fetches selected requests together before the first send. On Windows, the app protects authentication fields, nonempty header lists (including disabled headers) and secret variables with DPAPI. Empty lists use `[]`. Existing encrypted lists remain readable. URLs, query parameters and request bodies can still contain readable values.
 
 ## Import a browser recording
 
