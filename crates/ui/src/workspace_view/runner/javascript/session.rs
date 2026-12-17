@@ -157,6 +157,41 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "Requires the verified visualizer bundles and runner binary"]
+    async fn reset_respects_cancellation_and_radio_groups_belong_to_their_form() {
+        let template = r#"<form id="a">
+<input id="name" value="old"/><input id="check" type="checkbox" checked/>
+<select><option value="A">Alpha</option><option value="B" selected>Beta</option></select>
+<input type="radio" name="color" checked><input type="radio" name="color">
+<button type="reset">Reset</button><button type="submit">Submit</button></form>
+<form id="b"><input type="radio" name="color" checked></form>
+<p id="info"></p>
+<script>
+const name=document.getElementById("name");
+const show=v=>{document.getElementById('info').textContent=v};
+document.getElementById('a').addEventListener('reset',e=>{show('reset');if(name.value==='keep') e.preventDefault()});
+document.getElementById('a').addEventListener('submit',e=>{e.preventDefault();show(name.value+':'+document.querySelector("select").value)});
+</script>"#;
+        let input = serde_json::json!({"template":template}).to_string();
+        let (mut session, frame) = Session::start(&input).await.unwrap();
+        assert_eq!(frame.controls.len(), 8);
+        let id = |i: usize| frame.controls[i].id;
+        for (i, value) in [(0, "keep"), (1, ""), (2, "0"), (4, ""), (5, "")] {
+            session.dispatch(id(i), value).await.unwrap();
+        }
+        let edited = session.dispatch(id(6), "").await.unwrap();
+        assert!(edited.html.contains("keep:A"));
+        assert!(!edited.controls[1].checked && !edited.controls[3].checked);
+        assert!(edited.controls[4].checked && edited.controls[7].checked);
+        session.dispatch(id(0), "clear").await.unwrap();
+        session.dispatch(id(5), "").await.unwrap();
+        let reset = session.dispatch(id(6), "").await.unwrap();
+        assert!(reset.html.contains("old:B"));
+        assert!(reset.controls[1].checked && reset.controls[3].checked);
+        assert!(!reset.controls[4].checked && reset.controls[7].checked);
+    }
+
+    #[tokio::test]
+    #[ignore = "Requires the verified visualizer bundles and runner binary"]
     async fn interrupts_runaway_event_handlers() {
         let input=serde_json::json!({"template":"<button>Go</button><script>document.querySelector('button').addEventListener('click',()=>{while(true){}})</script>"}).to_string();
         let (mut session, frame) = Session::start(&input).await.unwrap();
