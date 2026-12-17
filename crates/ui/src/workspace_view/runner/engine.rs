@@ -43,7 +43,7 @@ pub(super) struct Record {
 }
 
 pub(super) struct Outcome {
-    pub failure: Option<&'static str>,
+    pub failure: Option<insomnia_plugin_host::Failure>,
     pub record: Record,
     pub preview: Option<String>,
     pub finished: Duration,
@@ -95,7 +95,7 @@ async fn execute(
                 .iter()
                 .find(|h| h.name.eq_ignore_ascii_case("content-type"))
                 .map(|h| h.value.as_str());
-            let failure = plan.checks.failure(response.status, content_type);
+            let failure = plan.checks.evaluate(response.status, content_type);
             (
                 Some(response.status),
                 response.body_size,

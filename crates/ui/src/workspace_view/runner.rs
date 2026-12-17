@@ -1,6 +1,7 @@
 mod data;
 mod dataset;
 mod engine;
+mod plugins;
 mod report;
 mod scenario;
 mod view;
@@ -52,6 +53,7 @@ struct Report {
 }
 
 pub(super) struct Runner {
+    plugins: plugins::Library,
     visible: bool,
     confirming: bool,
     entries: Vec<Entry>,
@@ -108,7 +110,7 @@ impl InsomniaAppView {
     }
     pub(super) fn runner_label(&self) -> String {
         if let Some(report) = self.runner.as_ref().and_then(|r| r.report.as_ref()) {
-            return format!("Runner · {}/{}", report.rows.len(), report.plan.order.len());
+            return format!("Runner  {}/{}", report.rows.len(), report.plan.order.len());
         }
         "Runner".into()
     }
@@ -131,6 +133,10 @@ impl InsomniaAppView {
         }
         if key == "escape" {
             self.close_runner(w, cx);
+        } else if r.plugins.open {
+            return false;
+        } else if ctrl && key == "p" && r.report.is_none() {
+            self.manage_plugins(w, cx);
         } else if key == "enter" && ctrl && shift {
             if let Some(job) = &r.job {
                 job.abort.abort();
@@ -198,6 +204,12 @@ impl InsomniaAppView {
         if let Some(r) = &mut self.runner {
             if r.confirming {
                 return;
+            }
+            if r.plugins.open {
+                r.plugins.open = false;
+                r.message = None;
+                focus(&r.settings[0], w, cx);
+                return cx.notify();
             }
             if r.job.is_some() {
                 r.visible = false;
@@ -315,6 +327,7 @@ impl InsomniaAppView {
         let scroll = gpui::UniformListScrollHandle::new();
         scroll.scroll_to_item(cursor, gpui::ScrollStrategy::Nearest);
         self.runner = Some(Runner {
+            plugins: plugins::Library::default(),
             cursor,
             scroll,
             visible: true,
@@ -334,7 +347,8 @@ impl InsomniaAppView {
 
     fn plan(&self, runner: &Runner, cx: &App) -> Result<Plan, &'static str> {
         let [iterations, parallel, interval, limit, status, media] = &runner.settings;
-        let checks = insomnia_plugin_host::Checks::http(&read(status, cx), &read(media, cx))?;
+        let mut checks = insomnia_plugin_host::Checks::http(&read(status, cx), &read(media, cx))?;
+        runner.plugins.register(&mut checks);
         let iterations = number(iterations, 1, 10_000, "Iterations must be 1–10,000", cx)? as usize;
         let parallel = number(parallel, 1, 32, "Concurrency must be 1–32", cx)? as usize;
         let interval = delay(interval, cx)?;
@@ -405,7 +419,7 @@ impl InsomniaAppView {
 
     pub(super) fn start_runner(&mut self, retry: bool, w: &mut Window, cx: &mut Cx) {
         let Some(r) = &self.runner else { return };
-        if self.runner_busy() || !r.visible {
+        if self.runner_busy() || !r.visible || r.plugins.open {
             return;
         }
         if r.editor.is_some() {
@@ -466,8 +480,10 @@ impl InsomniaAppView {
         let prod = self.is_production();
         if writes > 0 || prod {
             let detail = format!(
-                "{} · {} HTTP · {} {}",
-                plan.env.as_ref().map_or("—", |e| e.name.as_str()),
+                "{}, {} HTTP, {} {}",
+                plan.env
+                    .as_ref()
+                    .map_or_else(|| tr("No environment"), |e| e.name.as_str()),
                 plan.order.len(),
                 writes,
                 tr("potential writes")

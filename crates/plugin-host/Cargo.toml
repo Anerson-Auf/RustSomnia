@@ -7,3 +7,7 @@ rust-version.workspace = true
 
 [dependencies]
 insomnia-plugin-api = { workspace = true }
+wasmi = { version = "2.0.6", default-features = false, features = ["stable", "std", "validate", "portable-dispatch"] }
+
+[dev-dependencies]
+wat = "1.264"

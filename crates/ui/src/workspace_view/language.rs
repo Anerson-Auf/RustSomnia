@@ -122,13 +122,44 @@ pub(super) fn tr(text: &str) -> &str {
         "Use a media type like application/json" => "Укажите тип данных, например application/json",
         "Unexpected status" => "Другой статус",
         "Unexpected Content-Type" => "Другой Content-Type",
+        "Plugins" => "Плагины",
+        "Plugins  Ctrl+P" => "Плагины  Ctrl+P",
+        "Done" => "Готово",
+        "Response checks" => "Проверки ответа",
+        "Add .wasm" => "Добавить .wasm",
+        "Enable" => "Включить",
+        "HTTP status" => "Код ответа",
+        "Disable" => "Выключить",
+        "Enabled" => "Включён",
+        "Disabled" => "Выключен",
+        "No plugins installed" => "Плагины не установлены",
+        "Select the fields each check can read, then enable it." => {
+            "Выберите доступные поля для каждого плагина и включите его."
+        }
+        "Share status" => "Передавать код ответа",
+        "Share media type" => "Передавать тип данных",
+        "Closing Runner resets permissions and disables saved checks." => {
+            "При закрытии серии плагины отключаются, права сбрасываются."
+        }
+        "Plugins are removed when you close Runner." => "Плагины действуют до закрытия серии.",
+        "Plugin check failed" => "Проверка не пройдена",
+        "Plugin execution failed" => "Ошибка плагина",
+        "Plugin exceeds 128 KiB" => "Плагин больше 128 КиБ",
+        "Invalid WebAssembly check" => "Некорректный модуль проверки WebAssembly",
+        "Unsupported plugin imports" => "Модуль запрашивает недоступные функции",
+        "Cannot load plugins" => "Не удалось загрузить плагины",
+        "Cannot save plugins" => "Не удалось сохранить плагины",
+        "Choose a local .wasm file" => "Выберите локальный файл .wasm",
+        "Plugin already installed" => "Плагин уже установлен",
+        "Up to four plugins per workspace" => "До четырёх плагинов в каждом пространстве",
+        "Loading plugins…" => "Загрузка плагинов…",
         "Concurrency" => "Параллельно",
         "Interval, ms" => "Интервал, мс",
         "Timeout, s" => "Тайм-аут, с",
         "Delay, ms" => "Задержка, мс",
         "Clear delay" => "Убрать задержку",
         "+ Delay" => "+ Задержка",
-        "Wait before each start, ms" => "Задержка перед стартом · 250 мс, 1,5 с, 2 мин",
+        "Wait before each start, ms" => "Задержка перед стартом, например 250 мс, 1,5 с, 2 мин",
         "Concurrency 1 runs in order. Interval sets minimum spacing between starts." => {
             "При параллельности 1 запросы идут по очереди. Интервал задаёт минимальную паузу между стартами."
         }
