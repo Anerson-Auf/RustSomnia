@@ -30,7 +30,7 @@ pub(super) struct Plan {
     pub stop_on_error: bool,
 }
 
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, Default, serde::Serialize)]
 pub(super) struct Record {
     pub number: usize,
     pub target: usize,
@@ -42,6 +42,7 @@ pub(super) struct Record {
     pub success: bool,
 }
 
+#[derive(Default)]
 pub(super) struct Outcome {
     pub failure: Option<insomnia_plugin_host::Failure>,
     pub record: Record,
@@ -94,15 +95,10 @@ async fn execute(
             record: Record {
                 number: index + 1,
                 target,
-                status: None,
-                elapsed_ms: 0,
-                bytes: 0,
                 issue: Some(issue),
-                success: false,
+                ..Default::default()
             },
-            failure: None,
-            preview: None,
-            finished: Duration::ZERO,
+            ..Default::default()
         };
     }
     let mut after = (!scripts.after.trim().is_empty()).then(|| (request.clone(), env.clone()));
