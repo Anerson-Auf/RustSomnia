@@ -1,16 +1,20 @@
 use super::*;
 use gpui_component::Disableable;
-use insomnia_mcp::Session;
+use insomnia_mcp::{Launch, Session};
 use layout::{btn, column, row};
 use std::sync::Arc;
 
 pub(super) struct Tools {
+    local: bool,
+    executable: Field,
+    parameters: Field,
     address: Field,
     filter: Field,
     names: Vec<String>,
     selected: Option<String>,
     scroll: gpui::UniformListScrollHandle,
     session: Option<Arc<Session>>,
+    monitor: Option<gpui::Task<()>>,
     schema: Code,
     args: Code,
     reply: Code,
@@ -80,6 +84,14 @@ impl Tools {
         let size = w.viewport_size();
         let busy = self.job.is_some();
         let linked = self.session.is_some();
+        let changed = self.session.as_ref().is_some_and(|s| s.catalog_changed());
+        let closed = self.session.as_ref().is_some_and(|s| s.disconnected());
+        let mut status = self.message.clone();
+        if !busy && closed {
+            status = tr("MCP server stopped. Disconnect and start again").into();
+        } else if !busy && changed {
+            status = tr("Tool list changed. Refresh before calling").into();
+        }
         let tools = gpui::uniform_list(
             "mcp-tools",
             self.names.len(),
@@ -114,27 +126,49 @@ impl Tools {
         )
         .track_scroll(&self.scroll)
         .size_full();
+        let (input, hint, connect) = if self.local {
+            (&self.executable, "Local executable", "Start server")
+        } else {
+            (&self.address, "MCP endpoint", "Connect")
+        };
         let top = row()
             .flex_shrink_0()
             .gap_2()
             .child("MCP")
             .child(
+                btn("mcp-http", "HTTP", "Streamable HTTP")
+                    .disabled(busy || linked)
+                    .selected(!self.local)
+                    .on_click(cx.listener(|v, _, w, cx| v.switch_mcp(false, w, cx))),
+            )
+            .child(
+                btn("mcp-stdio", "stdio", "stdio")
+                    .disabled(busy || linked)
+                    .selected(self.local)
+                    .on_click(cx.listener(|v, _, w, cx| v.switch_mcp(true, w, cx))),
+            )
+            .child(
                 div().flex_1().child(
-                    Input::new(&self.address)
+                    Input::new(input)
                         .disabled(busy || linked)
                         .small()
-                        .aria_label(tr("MCP endpoint")),
+                        .aria_label(tr(hint)),
                 ),
             )
             .when(!linked, |s| {
                 s.child(
-                    btn("mcp-connect", tr("Connect"), "Connect")
+                    btn("mcp-connect", tr(connect), connect)
                         .disabled(busy)
                         .on_click(cx.listener(|v, _, w, cx| v.connect_mcp(w, cx))),
                 )
             })
             .when(linked, |s| {
                 s.child(
+                    btn("mcp-refresh", tr("Refresh tools"), "Refresh tools")
+                        .disabled(busy || closed)
+                        .on_click(cx.listener(|v, _, w, cx| v.reload_mcp(w, cx))),
+                )
+                .child(
                     btn("mcp-disconnect", tr("Disconnect"), "Disconnect")
                         .on_click(cx.listener(|v, _, w, cx| v.open_mcp(w, cx))),
                 )
@@ -183,12 +217,12 @@ impl Tools {
                             .truncate()
                             .text_xs()
                             .text_color(t.accent_hover)
-                            .child(self.message.clone()),
+                            .child(status),
                     )
                     .child(
                         btn("mcp-call", tr("Call tool"), "Call tool")
                             .primary()
-                            .disabled(busy || self.selected.is_none())
+                            .disabled(busy || closed || changed || self.selected.is_none())
                             .on_click(cx.listener(|v, _, w, cx| v.confirm_mcp(w, cx))),
                     ),
             )
@@ -220,6 +254,12 @@ impl Tools {
             .border_1()
             .border_color(t.border)
             .child(top)
+            .when(self.local,|s|s.child(row().gap_2().flex_shrink_0()
+                .child(div().text_xs().child(tr("Server arguments")))
+                .child(div().flex_1().child(Input::new(&self.parameters).disabled(busy||linked)
+                    .small().aria_label(tr("Server arguments")))))
+                .when(!linked,|s|s.child(div().text_xs().text_color(t.text_secondary).child(
+                    tr("Use a trusted executable and a JSON array of strings. The process runs with your permissions. Avoid secrets in arguments.")))))
             .child(
                 row()
                     .flex_1()
@@ -247,6 +287,19 @@ impl InsomniaAppView {
             .as_ref()
             .map(|m| read(&m.address, cx))
             .unwrap_or_else(|| "http://127.0.0.1:8000/mcp".into());
+        let local = self.mcp.as_ref().is_some_and(|m| m.local);
+        let program = self
+            .mcp
+            .as_ref()
+            .map(|m| read(&m.executable, cx))
+            .unwrap_or_default();
+        let parameters = self
+            .mcp
+            .as_ref()
+            .map(|m| read(&m.parameters, cx))
+            .unwrap_or_else(|| "[]".into());
+        let executable = field(&program, tr("Local executable"), false, w, cx);
+        let parameters = field(&parameters, r#"["--stdio"]"#, false, w, cx);
         let address = field(&url, "https://example.com/mcp", false, w, cx);
         let filter = field("", tr("Filter tools"), false, w, cx);
         cx.subscribe(&filter, |v, _, ev: &InputEvent, cx| {
@@ -258,14 +311,18 @@ impl InsomniaAppView {
             }
         })
         .detach();
-        focus(&address, w, cx);
+        focus(if local { &executable } else { &address }, w, cx);
         self.mcp = Some(Tools {
+            local,
+            executable,
+            parameters,
             address,
             filter,
             names: Vec::new(),
             selected: None,
             scroll: gpui::UniformListScrollHandle::new(),
             session: None,
+            monitor: None,
             schema: code(String::new(), false, w, cx),
             args: code("{}".into(), true, w, cx),
             reply: code(String::new(), false, w, cx),
@@ -315,8 +372,27 @@ impl InsomniaAppView {
                 match answer {
                     Ok(Data::Connected(session)) => {
                         m.session = Some(Arc::new(session));
+                        m.selected = None;
+                        m.schema = code(String::new(), false, w, cx);
+                        m.args = code("{}".into(), true, w, cx);
                         m.refresh(cx);
                         m.message = format!("{} {}", tr("Tools"), m.names.len());
+                        m.monitor =
+                            m.session
+                                .as_ref()
+                                .and_then(|s| s.changes())
+                                .map(|mut updates| {
+                                    cx.spawn(async move |this, cx| {
+                                        loop {
+                                            let ended = updates.changed().await.is_err();
+                                            if this.update(cx, |_, cx| cx.notify()).is_err()
+                                                || ended
+                                            {
+                                                return;
+                                            }
+                                        }
+                                    })
+                                });
                     }
                     Ok(Data::Reply(text)) => {
                         m.reply = code(display(&text), text.len() < 65536, w, cx);
@@ -332,29 +408,106 @@ impl InsomniaAppView {
         })
         .detach();
     }
+    fn switch_mcp(&mut self, local: bool, w: &mut Window, cx: &mut Cx) {
+        let Some(m) = self
+            .mcp
+            .as_mut()
+            .filter(|m| m.job.is_none() && m.session.is_none())
+        else {
+            return;
+        };
+        m.local = local;
+        m.message.clear();
+        m.reply = code(String::new(), false, w, cx);
+        focus(if local { &m.executable } else { &m.address }, w, cx);
+        cx.notify();
+    }
+
+    fn reload_mcp(&mut self, w: &mut Window, cx: &mut Cx) {
+        let Some(session) = self.mcp.as_ref().and_then(|m| m.session.clone()) else {
+            return;
+        };
+        self.mcp_job(w, cx, async move {
+            session.refresh().await.map(Data::Connected)
+        });
+    }
+
     fn connect_mcp(&mut self, w: &mut Window, cx: &mut Cx) {
         let Some(m) = &self.mcp else {
             return;
         };
+        if m.session.is_some() || m.job.is_some() {
+            return;
+        }
+        if m.local {
+            return self.launch_mcp(w, cx);
+        }
         let address = read(&m.address, cx);
         let limit = Duration::from_secs(self.timeout);
         self.mcp_job(w, cx, async move {
             Session::connect(&address, limit).await.map(Data::Connected)
         });
     }
+    fn launch_mcp(&mut self, w: &mut Window, cx: &mut Cx) {
+        let Some(m) = self.mcp.as_mut() else { return };
+        let path = read(&m.executable, cx);
+        let args = read(&m.parameters, cx);
+        let launch = match Launch::new(&path, &args) {
+            Ok(l) => l,
+            Err(error) => {
+                m.message = tr(error).into();
+                m.reply = code(m.message.clone(), false, w, cx);
+                return cx.notify();
+            }
+        };
+        let field = m.executable.entity_id();
+        let prompt = w.prompt(
+            PromptLevel::Warning,
+            tr("Start this local MCP server with your permissions? It can read and change files."),
+            Some(&launch.review()),
+            &[tr("Cancel"), tr("Start server")],
+            cx,
+        );
+        cx.spawn_in(w, async move |this, cx| {
+            if matches!(prompt.await, Ok(1)) {
+                let _ = this.update_in(cx, |v, w, cx| {
+                    if !v.mcp.as_ref().is_some_and(|m| {
+                        m.local
+                            && m.job.is_none()
+                            && m.session.is_none()
+                            && m.executable.entity_id() == field
+                            && read(&m.executable, cx) == path
+                            && read(&m.parameters, cx) == args
+                    }) {
+                        return;
+                    }
+                    let limit = Duration::from_secs(v.timeout);
+                    v.mcp_job(w, cx, async move {
+                        Session::spawn(launch, limit).await.map(Data::Connected)
+                    });
+                });
+            }
+        })
+        .detach();
+    }
+
     fn confirm_mcp(&mut self, w: &mut Window, cx: &mut Cx) {
         let Some(m) = &self.mcp else { return };
         let (Some(session), Some(name)) = (m.session.clone(), m.selected.clone()) else {
             return;
         };
-        if m.job.is_some() {
+        if m.job.is_some() || session.catalog_changed() || session.disconnected() {
             return;
         }
         let args = m.args.read(cx).value().to_string();
         let details = format!("{}\n{}", session.endpoint(), name);
         let prompt = w.prompt(
             PromptLevel::Warning,
-            tr("Call this tool with the displayed arguments? It may change remote data."),
+            tr(if m.local {
+                "Call this local tool with the displayed arguments? It may change files."
+            } else {
+                "Call this tool with the displayed arguments? It may change remote data."
+            }),
             Some(&details),
             &[tr("Cancel"), tr("Call tool")],
             cx,

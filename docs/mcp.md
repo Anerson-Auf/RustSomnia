@@ -1,9 +1,27 @@
 # Inspect MCP tools
 
-Press `Ctrl+Shift+P` and choose `MCP tools`. Enter a trusted Streamable HTTP endpoint, for example `http://127.0.0.1:8000/mcp`. Connect fetches tool definitions. It does not run tools. The client supports HTTPS and literal loopback IPs over HTTP, with no URL credentials, query strings, cookies, workspace authentication or redirects.
+Press `Ctrl+Shift+P` and choose `MCP tools`. Choose HTTP for a running service or stdio to start a local program.
+
+## HTTP
+
+Enter a trusted Streamable HTTP endpoint, for example `http://127.0.0.1:8000/mcp`. Connect fetches tool definitions. The client accepts JSON and SSE responses over HTTPS or literal loopback IPs over HTTP, with no URL credentials, query strings, cookies, workspace authentication or redirects.
+
+## Local stdio
+
+1. Select `stdio`. Enter an absolute path to a trusted executable, for example `C:\Tools\inventory.exe` on Windows.
+2. Enter arguments as a JSON array, for example `["--stdio", "--warehouse", "West store"]` or `[]`. Use a separate element for each argument. Use absolute paths for scripts and data files. Avoid secrets in arguments because they can be visible in process listings.
+3. Choose `Start server` and check the program and arguments before approving the launch. This starts real code with your account's permissions, even if you never call a tool. An interpreter also runs the script you specify.
+
+The client starts the executable directly in its own directory. On Windows it accepts local EXE paths. It passes through basic path, home, locale and temporary directory settings. The process can access your files and network. Only use programs you trust. Launch settings are kept in the open dialog.
+
+The server reads and writes one UTF-8 JSON-RPC message per line. Send diagnostics to stderr, which RustSomnia discards. The client answers ping and declines unsupported server requests. After a tool list change, choose `Refresh tools` and review the new definition. Refresh clears the current selection and arguments.
+
+Disconnect closes stdin and waits briefly for the server to exit. If it stays open the client stops it. A canceled or timed-out call ends the stdio session to avoid reusing a late reply.
+
+## Review a call
 
 Filter the list by name. Select a tool to view its definition and input schema, then enter a JSON object in the arguments editor. Review both the destination and arguments before choosing `Call tool` and confirming. Tools can change remote data. Treat descriptions and results as untrusted text. The client does not execute content returned by a server.
 
 The result pane shows the JSON result, including tool-reported errors. Disconnect clears the catalog, arguments and results. The client attempts to close a server-issued session. Reconnect if the session has expired. Canceling a local request cannot undo actions already taken by the server.
 
-This client supports JSON and SSE responses to POST, with protocol versions 2025-11-25, 2025-06-18 and 2025-03-26. Discovery is limited to 32 pages, 1,024 tools and 2 MiB of definitions. A call accepts 256 KiB of input and a response up to 1 MiB. There is no local process transport or automatic tool execution.
+Both transports support protocol versions 2025-11-25, 2025-06-18 and 2025-03-26. Discovery is limited to 32 pages, 1,024 tools and 2 MiB of definitions. A call accepts 256 KiB of input and a response up to 1 MiB. Discovery never calls a tool automatically.

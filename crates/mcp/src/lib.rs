@@ -1,15 +1,18 @@
-//! Interactive MCP tool discovery and explicit calls over Streamable HTTP.
+//! Interactive MCP tool discovery and explicit calls over Streamable HTTP and stdio.
+mod stdio;
 use reqwest::{
     Client, Response,
     header::{ACCEPT, CONTENT_TYPE, HeaderValue},
     redirect::Policy,
 };
 use serde_json::{Value, json};
+use std::sync::Arc;
 use std::{
     collections::{BTreeMap, HashSet},
     sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
+pub use stdio::Launch;
 use url::Url;
 
 const LIMIT: usize = 1024 * 1024;
@@ -21,12 +24,22 @@ const LOST: &str = "MCP session expired. Reconnect before calling again.";
 const NETWORK: &str = "MCP connection failed";
 type Result<T> = std::result::Result<T, &'static str>;
 
-pub struct Session {
+struct Http {
     http: Client,
     url: Url,
     session: Option<HeaderValue>,
     version: &'static str,
-    next: AtomicU64,
+}
+
+enum Transport {
+    Http(Http),
+    Stdio(stdio::Process),
+}
+
+pub struct Session {
+    transport: Arc<Transport>,
+    next: Arc<AtomicU64>,
+    generation: u64,
     tools: BTreeMap<String, String>,
 }
 
@@ -133,7 +146,7 @@ async fn parse(mut response: Response, id: u64) -> Result<Value> {
     result(serde_json::from_slice(&bytes).map_err(|_| INVALID)?, id)
 }
 
-impl Session {
+impl Http {
     fn request(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
         let mut req = req.header(PROTOCOL, self.version);
         if let Some(session) = &self.session {
@@ -163,12 +176,30 @@ impl Session {
         Ok(response)
     }
 
+    async fn initialize(mut self, params: Value) -> Result<(Self, Value)> {
+        let init = self.post("initialize", params, Some(1)).await?;
+        if let Some(id) = init.headers().get(SESSION) {
+            if id.is_empty() || id.len() > 1024 || !id.as_bytes().iter().all(u8::is_ascii_graphic) {
+                return Err(INVALID);
+            }
+            let mut secret = id.clone();
+            secret.set_sensitive(true);
+            self.session = Some(secret);
+        }
+        let info = parse(init, 1).await?;
+        Ok((self, info))
+    }
+}
+
+impl Session {
     async fn rpc(&self, name: &str, params: Value) -> Result<Value> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
-        parse(self.post(name, params, Some(id)).await?, id).await
+        match &*self.transport {
+            Transport::Http(http) => parse(http.post(name, params, Some(id)).await?, id).await,
+            Transport::Stdio(io) => io.send(name, params, Some(id)).await,
+        }
     }
 
-    /// Initialize once and discover all pages. No remote tool runs during discovery.
     pub async fn connect(address: &str, timeout: Duration) -> Result<Self> {
         let url = endpoint(address)?;
         let http = Client::builder()
@@ -178,25 +209,37 @@ impl Session {
             .timeout(timeout)
             .build()
             .map_err(|_| NETWORK)?;
-        let mut client = Self {
+        Self::initialize(Transport::Http(Http {
             http,
             url,
             session: None,
             version: VERSION,
-            next: AtomicU64::new(2),
-            tools: BTreeMap::new(),
-        };
-        let init=client.post("initialize",json!({"protocolVersion":VERSION,"capabilities":{},"clientInfo":{"name":"RustSomnia","version":env!("CARGO_PKG_VERSION")}}),Some(1)).await?;
-        if let Some(id) = init.headers().get(SESSION) {
-            if id.is_empty() || id.len() > 1024 || !id.as_bytes().iter().all(u8::is_ascii_graphic) {
-                return Err(INVALID);
+        }))
+        .await
+    }
+
+    /// Starts a trusted executable with the privileges of the current user.
+    /// Callers must get permission for this exact program and argument list.
+    pub async fn spawn(launch: Launch, timeout: Duration) -> Result<Self> {
+        Self::initialize(Transport::Stdio(stdio::Process::start(launch, timeout)?)).await
+    }
+
+    async fn initialize(transport: Transport) -> Result<Self> {
+        let params = json!({
+            "protocolVersion":VERSION, "capabilities":{},
+            "clientInfo":{"name":"RustSomnia","version":env!("CARGO_PKG_VERSION")}
+        });
+        let (mut transport, info) = match transport {
+            Transport::Http(http) => {
+                let (http, info) = http.initialize(params).await?;
+                (Transport::Http(http), info)
             }
-            let mut secret = id.clone();
-            secret.set_sensitive(true);
-            client.session = Some(secret);
-        }
-        let info = parse(init, 1).await?;
-        client.version = match info["protocolVersion"].as_str() {
+            Transport::Stdio(io) => {
+                let info = io.send("initialize", params, Some(1)).await?;
+                (Transport::Stdio(io), info)
+            }
+        };
+        let version = match info["protocolVersion"].as_str() {
             Some(VERSION) => VERSION,
             Some("2025-06-18") => "2025-06-18",
             Some("2025-03-26") => "2025-03-26",
@@ -205,17 +248,67 @@ impl Session {
         if !info["capabilities"]["tools"].is_object() {
             return Err("Server does not advertise tools");
         }
-        let ready = client
-            .post("notifications/initialized", json!({}), None)
-            .await?;
-        if ready.status().as_u16() != 202 {
-            return Err(INVALID);
+        match &mut transport {
+            Transport::Http(http) => {
+                http.version = version;
+                let ready = http
+                    .post("notifications/initialized", json!({}), None)
+                    .await?;
+                if ready.status().as_u16() != 202 {
+                    return Err(INVALID);
+                }
+            }
+            Transport::Stdio(io) => {
+                io.send("notifications/initialized", json!({}), None)
+                    .await?;
+            }
+        }
+        Self {
+            transport: Arc::new(transport),
+            next: Arc::new(AtomicU64::new(2)),
+            generation: 0,
+            tools: BTreeMap::new(),
+        }
+        .discover()
+        .await
+    }
+
+    pub async fn refresh(&self) -> Result<Self> {
+        Self {
+            transport: self.transport.clone(),
+            next: self.next.clone(),
+            generation: 0,
+            tools: BTreeMap::new(),
+        }
+        .discover()
+        .await
+    }
+
+    pub fn disconnected(&self) -> bool {
+        matches!(&*self.transport, Transport::Stdio(io) if io.closed())
+    }
+
+    /// Signals tool catalog changes. Closing the channel indicates server exit.
+    pub fn changes(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        match &*self.transport {
+            Transport::Stdio(io) => Some(io.changes()),
+            Transport::Http(_) => None,
+        }
+    }
+
+    pub fn catalog_changed(&self) -> bool {
+        matches!(&*self.transport,Transport::Stdio(io) if io.generation()!=self.generation)
+    }
+
+    async fn discover(mut self) -> Result<Self> {
+        if let Transport::Stdio(io) = &*self.transport {
+            self.generation = io.generation();
         }
         let mut params = json!({});
         let mut seen = HashSet::new();
         let mut budget = 2 * LIMIT;
         for _ in 0..32 {
-            let list = client.rpc("tools/list", params).await?;
+            let list = self.rpc("tools/list", params).await?;
             for tool in list["tools"].as_array().ok_or(INVALID)? {
                 let name = tool["name"].as_str().ok_or(INVALID)?;
                 if name.is_empty()
@@ -231,12 +324,12 @@ impl Session {
                 budget = budget
                     .checked_sub(text.len())
                     .ok_or("Tool catalog exceeds 2 MiB")?;
-                if client.tools.len() >= 1024 || client.tools.insert(name.into(), text).is_some() {
+                if self.tools.len() >= 1024 || self.tools.insert(name.into(), text).is_some() {
                     return Err("Duplicate tool or too many tools");
                 }
             }
             let Some(cursor) = list.get("nextCursor") else {
-                return Ok(client);
+                return Ok(self);
             };
             let cursor = cursor.as_str().ok_or(INVALID)?;
             if cursor.len() > 4096 || !seen.insert(cursor.to_owned()) {
@@ -253,9 +346,15 @@ impl Session {
         self.tools.get(name).map(String::as_str)
     }
     pub fn endpoint(&self) -> &str {
-        self.url.as_str()
+        match &*self.transport {
+            Transport::Http(http) => http.url.as_str(),
+            Transport::Stdio(io) => io.program(),
+        }
     }
     pub async fn call(&self, name: &str, arguments: &str) -> Result<String> {
+        if self.catalog_changed() {
+            return Err("Tool list changed. Refresh before calling");
+        }
         if !self.tools.contains_key(name) {
             return Err("Select a listed tool");
         }
@@ -273,16 +372,19 @@ impl Session {
     }
 
     pub async fn close(&self) {
-        if self.session.is_some() {
-            let _ = self
-                .request(self.http.delete(self.url.clone()))
-                .timeout(Duration::from_secs(3))
-                .send()
-                .await;
+        match &*self.transport {
+            Transport::Http(http) if http.session.is_some() => {
+                let _ = http
+                    .request(http.http.delete(http.url.clone()))
+                    .timeout(Duration::from_secs(3))
+                    .send()
+                    .await;
+            }
+            Transport::Stdio(io) => io.close().await,
+            _ => {}
         }
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

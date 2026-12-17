@@ -9,7 +9,7 @@ Open `Assets` on the latest release, download `Rustsomnia-<version>-windows-x64-
 - Send HTTP requests, exchange WebSocket messages and follow server-sent events.
 - Organize requests in nested folders. Switch environments without editing URLs, inherit folder settings and preview the resolved URL with `Ctrl+Shift+L`.
 - Run a request or a folder with configurable concurrency and delays. Retry failures and export timings and statuses to CSV or JSON.
-- [Inspect MCP tools](docs/mcp.md), review their input schemas and confirm each call.
+- [Inspect MCP tools](docs/mcp.md) over HTTP or local stdio, review their input schemas and confirm each call.
 - Compare responses with history, query JSON with JSONPath or XML with XPath, and capture a response value for the next request.
 - Browse requests from OpenAPI 3.x, Swagger 2.0, Postman v2 or Insomnia v4 files with `Ctrl+Shift+I`. Choose which requests to import into a new workspace.
 

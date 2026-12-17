@@ -3118,8 +3118,10 @@ version = "0.2.5"
 dependencies = [
  "reqwest",
  "serde_json",
+ "tempfile",
  "tokio",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6646,6 +6648,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-sys 0.61.2",
