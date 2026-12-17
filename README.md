@@ -10,6 +10,7 @@ Open Environments with `Ctrl+E` and choose `Use as base` to share enabled, non-s
 
 - Send HTTP requests, exchange WebSocket messages and follow server-sent events.
 - Organize requests in nested folders. Switch environments without editing URLs, inherit folder settings and preview the resolved URL with `Ctrl+Shift+L`.
+- [Send once](docs/single-auth.md) with Digest, AWS Signature V4, OAuth 1.0 or Windows NTLM without saving credentials.
 - Run a request or a folder with configurable concurrency and delays. Retry failures and export timings and statuses to CSV or JSON.
 - Compare responses with history, query JSON with JSONPath or XML with XPath, and capture a response value for the next request.
 - [Mock a JSON response](docs/local-mock.md) on localhost. Switch between success, error and delay without changing the URL.

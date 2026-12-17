@@ -111,6 +111,7 @@ impl InsomniaAppView {
         !self.writing
             && self.login_pending.is_none()
             && !self.runner_busy()
+            && self.single.is_none()
             && !self.tabs.iter().any(|t| t.dirty || t.running.is_some())
     }
 

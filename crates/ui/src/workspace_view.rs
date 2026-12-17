@@ -34,6 +34,7 @@ use crate::{
     transfer::{self, METHODS, method},
 };
 use commands::*;
+mod single;
 use gpui::{
     App, ClipboardItem, Context, Entity, FocusHandle, Focusable, Hsla, KeystrokeEvent, MouseButton,
     MouseMoveEvent, PromptLevel, SharedString, Window, div, prelude::*, px, relative,
@@ -123,6 +124,7 @@ pub struct InsomniaAppView {
     login_pending: Option<automation::PendingLogin>,
     notice_id: u64,
     message: Option<(String, bool)>,
+    single: Option<single::Single>,
     writing: bool,
     saved_revision: u64,
     git_sync: Option<git_sync::Client>,
@@ -185,6 +187,7 @@ impl InsomniaAppView {
             login_pending: None,
             notice_id: 0,
             message: None,
+            single: None,
             writing: false,
             saved_revision: 0,
             git_sync: None,

@@ -912,6 +912,9 @@ impl Render for InsomniaAppView {
         } else if self.panel.is_some() {
             root = root.child(self.panel_view(w, cx))
         }
+        if let Some(single) = &self.single {
+            root = root.child(single.view(w, cx))
+        }
         root.into_any_element()
     }
 }

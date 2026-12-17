@@ -33,6 +33,7 @@ pub(super) enum Action {
     Duplicate,
     Rename,
     FocusUrl,
+    SingleAuth,
     Previous,
     Next,
     Find,
@@ -110,6 +111,11 @@ pub(super) const COMMANDS: &[(Action, &str, &str)] = &[
     (Environment, "Environments", "Ctrl+E"),
     (Cookies, "Manage session cookies", "Ctrl+Shift+K"),
     (Variables, "Insert variable", "Ctrl+Space"),
+    (
+        SingleAuth,
+        "Send once with Digest, NTLM, AWS or OAuth 1.0…",
+        "",
+    ),
     (Workspace, "Switch workspace", ""),
     (Folder, "New folder", ""),
     (Move, "Move to folder", ""),
@@ -236,6 +242,11 @@ impl InsomniaAppView {
             if !self.runner_key(key, m.control, m.shift, w, cx) {
                 return;
             }
+        } else if self.single.is_some() {
+            if key != "escape" {
+                return;
+            }
+            self.close_single(w, cx);
         } else if self.panel.is_some() {
             if !self.panel_key(key, m.control, m.shift, w, cx) {
                 return;
@@ -290,6 +301,7 @@ impl InsomniaAppView {
             Runner => return self.open_runner(None, w, cx),
             Settings => return self.show(Menu::Settings, w, cx),
             Shortcuts => return self.show(Menu::Keys, w, cx),
+            SingleAuth => return self.open_single(w, cx),
             Reopen => return self.reopen(w, cx),
             Favorites => return self.show(Menu::Favorites, w, cx),
             Zen => {
