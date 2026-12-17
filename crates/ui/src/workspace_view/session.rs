@@ -54,6 +54,8 @@ pub(crate) struct Desktop {
     pub confirm_prod: bool,
     pub base_environments: HashMap<Uuid, Uuid>,
     pub profiles: HashMap<String, crate::bridge::Transport>,
+    pub auth_modes: HashMap<String, automation::Policy>,
+    pub shared_logins: HashMap<String, Uuid>,
     pub defaults: HashMap<Uuid, automation::Defaults>,
     pub captures: HashMap<Uuid, (String, String)>,
 }

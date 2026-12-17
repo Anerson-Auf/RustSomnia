@@ -120,14 +120,68 @@ impl InsomniaAppView {
                     })),
             )
         }
-        let view = column().flex_1().gap_2().child(bar);
+        use automation::Policy;
+        let mut modes = row().flex_wrap().gap_1();
+        for (name, mode) in [
+            ("Inherit", Policy::Inherit),
+            ("Request only", Policy::Own),
+            ("Disable auth", Policy::Off),
+        ] {
+            modes = modes.child(
+                btn(name, tr(name), name)
+                    .selected(self.auth_policy(id) == mode)
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        v.desktop.auth_modes.insert(v.profile_key(id), mode);
+                        v.revision += 1;
+                        cx.notify();
+                    })),
+            );
+        }
+        if let Some(folder) = t.folder {
+            let key = self.profile_key(folder);
+            let shared = self.desktop.shared_logins.contains_key(&key);
+            if shared
+                || self
+                    .desktop
+                    .profiles
+                    .get(&self.profile_key(id))
+                    .is_some_and(|p| p.oauth.is_some())
+            {
+                let label = if shared {
+                    "Stop sharing OAuth"
+                } else {
+                    "Share OAuth with folder"
+                };
+                modes = modes.child(btn("folder-login", tr(label), label).on_click(cx.listener(
+                    move |v, _, _, cx| {
+                        if v.profile_key(folder) != key {
+                            return;
+                        }
+                        if shared {
+                            v.desktop.shared_logins.remove(&key);
+                        } else {
+                            v.desktop.shared_logins.insert(key.clone(), id);
+                        }
+                        v.revision += 1;
+                        cx.notify();
+                    },
+                )));
+            }
+        }
+        let view = column().flex_1().gap_2().child(modes);
+        if self.auth_policy(id) == Policy::Off {
+            return view.child(tr(
+                "Request and folder authorization disabled for this environment",
+            ));
+        }
+        let view = view.child(bar);
         let line = |label: &'static str, f: &Field| {
             row()
                 .child(div().w(px(90.)).child(label))
                 .child(input(f, label))
         };
         match t.auth {
-            AuthMode::None => view.child("No authentication configured."),
+            AuthMode::None => view.child(tr("No explicit request credentials")),
             AuthMode::Basic => view
                 .child(line("Username", &t.user))
                 .child(line("Password", &t.password)),

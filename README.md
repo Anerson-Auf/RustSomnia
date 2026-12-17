@@ -44,6 +44,12 @@ Send a GET, switch environments with `Ctrl+E` and choose `Send GET and compare` 
 
 Diff shows the environment names, HTTP statuses and times. Enter comma-separated field names such as `request_id, timestamp` and choose `Filter diff` to ignore them throughout both JSON documents. Clear the field and apply again to restore the full comparison. Filtering requires complete JSON responses.
 
+## Share an OAuth login
+
+Sign in on a saved request, open its Auth tab and choose `Share OAuth with folder`. The current environment and nested folders use that login for requests without their own authorization. The closest shared login wins. The server origin stays pinned. Proxies and client certificates stay with their original requests.
+
+Choose `Request only` to skip inherited credentials, or `Disable auth` to skip request authorization, the Authorization header and OAuth in this environment. Cookies, client certificates and custom headers are separate. Use `Stop sharing OAuth` to remove the folder link. Runner uses the same policy.
+
 ## Run a collection
 
 Use the CSV / JSON button to run the selected requests once per data row. For example, load a CSV with a `sku` header and use `{{row.sku}}` in the path. Review the [input format and retry behavior](docs/runner-inputs.md) before sending.

@@ -124,7 +124,10 @@ impl InsomniaAppView {
             .unwrap_or_else(|| "No environment".into());
         let keep_history = !self.desktop.no_history;
         let sent = keep_history.then(|| request.clone());
-        let options = self.desktop.profiles.get(&self.profile_key(id)).cloned();
+        let options = match self.request_profile(&request, t.folder) {
+            Ok(p) => p,
+            Err(e) => return self.note(tr(e), true, cx),
+        };
 
         let services = self.services.clone();
         let workspace = self.ws().id;

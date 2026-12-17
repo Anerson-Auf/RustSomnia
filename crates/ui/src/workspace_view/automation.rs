@@ -16,6 +16,8 @@ pub(crate) struct Defaults {
     pub bearer: String,
     pub headers: Vec<Header>,
 }
+mod profiles;
+pub(crate) use profiles::Policy;
 fn chain(nodes: &[Collection], folder: Uuid, out: &mut Vec<Uuid>) -> bool {
     for n in nodes {
         out.push(n.id);
@@ -216,7 +218,24 @@ impl InsomniaAppView {
         if let Some(folder) = folder {
             chain(&self.ws().collections, folder, &mut ids);
         }
-        inherit(request, &ids, &self.desktop.defaults)
+        let policy = self.auth_policy(request.id);
+        let auth = request.auth.is_some();
+        let explicit = request
+            .headers
+            .entries
+            .iter()
+            .any(|h| h.name.eq_ignore_ascii_case("authorization"));
+        let mut defaults = inherit(request, &ids, &self.desktop.defaults);
+        if policy == Policy::Off || (policy == Policy::Own && !auth) {
+            defaults.auth = None;
+        }
+        if policy == Policy::Off || (policy == Policy::Own && !explicit) {
+            defaults
+                .headers
+                .entries
+                .retain(|h| !h.name.eq_ignore_ascii_case("authorization"));
+        }
+        defaults
     }
     pub(super) fn preview_url(&mut self, w: &mut Window, cx: &mut Cx) {
         let Some(t) = self.current() else { return };
