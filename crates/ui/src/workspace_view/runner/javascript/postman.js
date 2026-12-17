@@ -106,6 +106,7 @@
                 for (const [k,v] of Object.entries(reply.state.vault)) vault.set(k,v)
             }
             if (reply.state?.jar) jar.splice(0,jar.length,...reply.state.jar)
+            if (reply.response) stream(reply.response, reply.response.bytes)
             emit(channel, id, null, reply.response, reply.mutations ? {variableMutations:reply.mutations} : undefined)
         }, 0)
     }
@@ -208,6 +209,13 @@
         for (const pair of request.query) url.query.add(pair)
         req.url = url.toJSON()
     }
+    function stream(res, bytes) {
+        const Buffer = root.require("buffer").Buffer
+        res.stream = bytes == null ? Buffer.from(res.body ?? "", "utf8") : Buffer.from(bytes, "base64")
+        delete res.body
+        delete res.bytes
+    }
+    if (response) stream(context.response, response.bytes)
     const original = new sdk.Request({url:req.url, auth:req.auth}).toJSON()
     emit("initialize", {})
     const size = response ? "pm.response.responseSize = " + Number(response.size) + ";\n" : ""

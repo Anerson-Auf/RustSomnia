@@ -153,7 +153,6 @@ impl Host<'_> {
             if response.full_body.is_some() || response.body_size != response.body.len() as u64 {
                 return Err(FAILED);
             }
-            let body = std::str::from_utf8(&response.body).map_err(|_| FAILED)?;
             if let Some((index, t)) = item {
                 child
                     .phase(
@@ -171,10 +170,10 @@ impl Host<'_> {
                 .iter()
                 .map(|h| json!({"key":h.name,"value":h.value}))
                 .collect::<Vec<_>>();
-            Ok(
-                json!({"response":{"code":response.status,"body":body,"responseTime":elapsed,"responseSize":response.body_size,
-                "header":headers},"mutations":child.mutations,"state":child.state}),
-            )
+            let mut data = json!({"code":response.status,"responseTime":elapsed,"responseSize":response.body_size,
+                "header":headers});
+            attach_body(&mut data, &response.body)?;
+            Ok(json!({"response":data,"mutations":child.mutations,"state":child.state}))
         })
     }
 }

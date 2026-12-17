@@ -87,6 +87,54 @@ impl Run {
 
 #[test]
 #[ignore = "Requires the pinned sandbox. See docs/javascript.md"]
+fn exposes_the_exact_bytes_on_direct_and_scripted_responses() {
+    let run = Run::new();
+    let listener = run.listener.try_clone().unwrap();
+    let server = std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        for _ in 0..3 {
+            let mut socket = loop {
+                assert!(Instant::now() < deadline);
+                if let Ok((socket, _)) = listener.accept() {
+                    break socket;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            socket.set_nonblocking(false).unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut reader = std::io::BufReader::new(&socket);
+            let mut headers = String::new();
+            while !headers.ends_with("\r\n\r\n") {
+                assert!(reader.read_line(&mut headers).unwrap() > 0)
+            }
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 4\r\nConnection: close\r\n\r\n\0\xffA\x02").unwrap();
+        }
+    });
+    let doc = json!({"info":{"name":"Files"},"item":[
+        {"name":"Direct","request":{"method":"GET","url":"{{base_url}}/raw"},"event":[
+            event("prerequest",r#"
+                const first = await pm.sendRequest('{{base_url}}/inline')
+                pm.expect(first.stream[1]).to.eql(255)
+                const second = await pm.execution.runRequest('nested')
+                pm.expect(second.stream.toString('hex')).to.eql('00ff4102')
+            "#),
+            event("test",r#"
+                pm.expect(pm.response.stream.toString('hex')).to.eql('00ff4102')
+                pm.expect(pm.response.responseSize).to.eql(4)
+                pm.execution.setNextRequest(null)
+            "#)
+        ]},
+        {"id":"nested","name":"Nested","request":{"method":"GET","url":"{{base_url}}/nested"},
+            "event":[event("test","pm.expect(pm.response.stream.length).to.eql(4)")]}
+    ]});
+    run.run(doc, &[], 0);
+    server.join().unwrap();
+}
+
+#[test]
+#[ignore = "Requires the pinned sandbox. See docs/javascript.md"]
 fn edits_structured_parameters_and_auth_once_without_sending_disabled_values() {
     let run = Run::new();
     let server = run.server(1);
@@ -414,6 +462,7 @@ fn official_sdk_persists_scopes_and_checks_responses_without_changing_the_server
         pm.test('timer',done=>setTimeout(done,5))
         pm.test.skip('pending')
         pm.expect(pm.response.responseSize).to.equal(9)
+        pm.expect(pm.response.stream.toString('utf8')).to.equal(pm.response.text())
         pm.expect(pm.response.status).to.equal('OK')
         pm.expect(pm.cookies.get('id')).to.equal('cookie')
         pm.expect(await pm.vault.get('temp')).to.equal('local-only')

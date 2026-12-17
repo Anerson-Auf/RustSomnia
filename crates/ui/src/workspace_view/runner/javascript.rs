@@ -279,6 +279,18 @@ fn form_body(body: &Body) -> Option<serde_json::Value> {
     }
 }
 
+fn attach_body(target: &mut serde_json::Value, bytes: &[u8]) -> Result<(), &'static str> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    match std::str::from_utf8(bytes) {
+        Ok(body) => target["body"] = body.into(),
+        Err(_) if sandbox::installed()?.is_some() => {
+            target["bytes"] = STANDARD.encode(bytes).into()
+        }
+        Err(_) => return Err("JavaScript requires UTF-8"),
+    }
+    Ok(())
+}
+
 impl Run {
     pub(super) async fn phase(
         &mut self,
@@ -317,11 +329,10 @@ impl Run {
             if r.body_size != r.body.len() as u64 || r.full_body.is_some() {
                 return Err("JavaScript requires a complete response");
             }
-            let body = std::str::from_utf8(&r.body).map_err(|_| "JavaScript requires UTF-8")?;
-            Some(
-                json!({"status":r.status,"body":body,"elapsed":elapsed,"size":r.body_size,
-                "headers":r.headers.iter().map(|h|json!({"key":h.name,"value":h.value})).collect::<Vec<_>>()}),
-            )
+            let mut data = json!({"status":r.status,"elapsed":elapsed,"size":r.body_size,
+                "headers":r.headers.iter().map(|h|json!({"key":h.name,"value":h.value})).collect::<Vec<_>>()});
+            attach_body(&mut data, &r.body)?;
+            Some(data)
         } else {
             None
         };
