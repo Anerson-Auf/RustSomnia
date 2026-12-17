@@ -11,6 +11,7 @@ mod language;
 mod layout;
 mod media;
 use language::tr;
+mod git_sync;
 mod migration;
 mod panels;
 mod portable;
@@ -115,6 +116,7 @@ pub struct InsomniaAppView {
     notice_id: u64,
     message: Option<(String, bool)>,
     writing: bool,
+    git_sync: Option<git_sync::Client>,
     sidebar: bool,
     stack: bool,
     left: f32,
@@ -179,6 +181,7 @@ impl InsomniaAppView {
             notice_id: 0,
             message: None,
             writing: false,
+            git_sync: None,
             sidebar: true,
             stack: false,
             left: 250.,

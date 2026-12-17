@@ -28,3 +28,4 @@ shlex = "2"
 similar = "2.7"
 url = "2"
 gpui-kit-assets = "=0.9.1"
+rustsomnia-sync = { path = "../sync" }

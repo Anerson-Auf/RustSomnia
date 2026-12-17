@@ -24,6 +24,7 @@ pub(super) enum Action {
     Generate,
     Migrate,
     ExportCollection,
+    GitSync,
     Export,
     Save,
     Send,
@@ -96,6 +97,7 @@ pub(super) const COMMANDS: &[(Action, &str, &str)] = &[
     (Generate, "Generate code template…", ""),
     (Export, "Copy redacted cURL", ""),
     (ExportCollection, "Export collection template for Git…", ""),
+    (GitSync, "Git sync", ""),
     (FormatBody, "Format JSON", "Ctrl+Shift+F"),
     (Runner, "Request Runner", "Ctrl+Shift+R"),
     (Repeat, "Start / stop periodic requests", ""),
@@ -211,6 +213,14 @@ impl InsomniaAppView {
     pub(super) fn keyboard(&mut self, e: &KeystrokeEvent, w: &mut Window, cx: &mut Cx) {
         let key = e.keystroke.key.as_str();
         let m = e.keystroke.modifiers;
+        if self.git_sync.as_ref().is_some_and(|s| s.visible) {
+            if key == "escape" {
+                self.hide_sync(w, cx);
+                cx.stop_propagation();
+                w.prevent_default();
+            }
+            return;
+        }
         if matches!(self.update_phase, super::UpdatePhase::Restarting) {
             cx.stop_propagation();
             w.prevent_default();
@@ -293,6 +303,7 @@ impl InsomniaAppView {
             Generate => return self.show(Menu::Generate, w, cx),
             Migrate => return self.import_collection(w, cx),
             ExportCollection => return self.export_collection(w, cx),
+            GitSync => return self.open_sync(w, cx),
             Import => {
                 let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
                     return self.note("Copy a cURL command first", true, cx);

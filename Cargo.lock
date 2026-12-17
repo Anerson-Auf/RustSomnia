@@ -3183,6 +3183,7 @@ dependencies = [
  "insomnia-domain",
  "insomnia-plugin-host",
  "quick-xml",
+ "rustsomnia-sync",
  "serde",
  "serde_json",
  "serde_json_path",
@@ -5620,6 +5621,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustsomnia-sync"
+version = "0.2.5"
+dependencies = [
+ "base64 0.23.1",
+ "insomnia-domain",
+ "ring",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6635,6 +6651,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-sys 0.61.2",
