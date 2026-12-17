@@ -8,6 +8,8 @@ pub(super) use rules::Rules;
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(super) struct Step {
+    #[serde(skip_serializing_if = "javascript::Scripts::empty")]
+    pub javascript: javascript::Scripts,
     pub status: Option<u16>,
     pub max_ms: Option<u64>,
     pub header: String,
@@ -35,7 +37,10 @@ impl Step {
         self.outputs().next().is_some()
     }
     pub(super) fn capture_bytes(&self, preview: usize) -> usize {
-        if self.pointer.is_empty() && self.rules.no_json() {
+        if self.pointer.is_empty()
+            && self.rules.no_json()
+            && self.javascript.after.trim().is_empty()
+        {
             preview
         } else {
             preview.max(self.json_limit())
@@ -82,6 +87,7 @@ impl Step {
         if self.max_ms == Some(0) {
             return Err("Use a positive time limit");
         }
+        self.javascript.validate()?;
         self.rules.actions.validate()?;
         if self.capture.starts_with("hook_")
             || self.rules.captures.keys().any(|k| k.starts_with("hook_"))
@@ -102,7 +108,9 @@ impl Step {
         if self.pointer.is_empty()
             && (!self.expected.is_empty()
                 || !self.capture.is_empty()
-                || (self.rules.empty() && self.json_limit_kib.is_some()))
+                || (self.rules.empty()
+                    && self.javascript.after.trim().is_empty()
+                    && self.json_limit_kib.is_some()))
         {
             return Err("Select a JSON field first");
         }
@@ -210,16 +218,19 @@ pub(super) fn validate_steps(entries: &[Entry], parallel: usize) -> Result<bool,
             }
         }
     }
-    if !names.is_empty() && parallel != 1 {
+    let scripted = entries
+        .iter()
+        .any(|e| e.selected && !e.step.javascript.empty());
+    if (scripted || !names.is_empty()) && parallel != 1 {
         return Err("Set concurrency to 1 to pass values");
     }
-    Ok(!names.is_empty())
+    Ok(scripted || !names.is_empty())
 }
 
 // Owned by a single invocation, never by the plan kept for retry or by the desktop.
 pub(super) struct Outputs {
     id: Uuid,
-    values: std::sync::Mutex<HashMap<String, String>>,
+    values: std::sync::Mutex<HashMap<String, Option<String>>>,
 }
 
 impl Outputs {
@@ -245,6 +256,10 @@ impl Outputs {
                 vars.clear();
             }
             for (name, value) in vars.iter() {
+                let Some(value) = value else {
+                    env.variables.remove(name);
+                    continue;
+                };
                 env.variables.insert(
                     name.clone(),
                     EnvironmentValue {
@@ -257,11 +272,28 @@ impl Outputs {
         }
         env
     }
+    pub(super) fn publish(
+        &self,
+        changes: HashMap<String, Option<String>>,
+    ) -> Result<(), &'static str> {
+        if changes.is_empty() {
+            return Ok(());
+        }
+        let mut vars = self.values.lock().unwrap_or_else(|e| e.into_inner());
+        vars.extend(changes);
+        if vars.len() > 1024
+            || vars.values().flatten().map(String::len).sum::<usize>() > 1024 * 1024
+        {
+            vars.clear();
+            return Err("JavaScript variable limit exceeded");
+        }
+        Ok(())
+    }
     pub(super) fn put(&self, name: &str, value: String) {
         self.values
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(name.to_string(), value);
+            .insert(name.to_string(), Some(value));
     }
 }
 

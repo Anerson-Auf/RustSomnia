@@ -40,8 +40,8 @@ pub(super) fn tr(text: &str) -> &str {
         "Open scenario file" => "Открыть файл сценария",
         "Export scenario" => "Экспорт сценария",
         "Export scenario as plain JSON?" => "Экспортировать сценарий в открытом виде?",
-        "Includes names, built-in checks and all input rows. WebAssembly plugins stay local. Remove sensitive data first." => {
-            "В файл попадут имена, встроенные проверки и все строки данных. Плагины WebAssembly останутся на этом компьютере. Удалите конфиденциальные данные перед экспортом."
+        "Includes names, script source, checks and all input rows. WebAssembly plugins stay local. Remove sensitive data first." => {
+            "В файл попадут имена, исходный код скриптов, проверки и все строки данных. Плагины WebAssembly останутся на этом компьютере. Удалите конфиденциальные данные перед экспортом."
         }
         "Scenario exported" => "Сценарий экспортирован",
         "Scenario request missing" => "Запрос сценария не найден",
@@ -628,6 +628,41 @@ pub(super) fn tr(text: &str) -> &str {
         "No matches" => "Ничего не найдено",
         "Found" => "Найдено",
         "Selected" => "Выбрано",
+        "Use concurrency 1 for JavaScript" => "Для JavaScript укажите один одновременный запрос",
+        "Use Export scenario to include script source" => {
+            "Для сохранения исходного кода скриптов используйте экспорт сценария"
+        }
+        "Before request JS" => "JS до запроса",
+        "After response JS" => "JS после ответа",
+        "Import scripts into Runner" => "Импортировать скрипты в Runner",
+        "JavaScript excluded by default" => "По умолчанию JavaScript отключён",
+        "Review JavaScript in step checks before running" => {
+            "Перед запуском проверьте JavaScript в настройках шага"
+        }
+        "External or invalid scripts cannot be imported" => {
+            "Внешние или некорректные скрипты импортировать нельзя"
+        }
+        "Omissions before script import" => "Пропуски до импорта скриптов",
+        "JavaScript can read enabled variables and responses and change outgoing data. Run only trusted scripts." => {
+            "JavaScript может читать активные переменные и ответы, изменять отправляемые данные. Запускайте только доверенные скрипты."
+        }
+        "Allow JavaScript for this run?" => "Разрешить JavaScript для этого запуска?",
+        "JavaScript requires one fixed HTTP origin without Host overrides" => {
+            "Используйте один фиксированный адрес сервера без замены Host"
+        }
+        "JavaScript exceeds 128 KiB per step" => "Лимит JavaScript на шаг 128 КиБ",
+        "JavaScript exceeds 2 MiB per run" => "Лимит JavaScript на запуск 2 МиБ",
+        "JavaScript variable limit exceeded" => "Превышен лимит переменных JavaScript",
+        "Invalid JavaScript or unavailable worker" => {
+            "Ошибка синтаксиса JavaScript или процесс недоступен"
+        }
+        "Pre-request JavaScript failed" => "Ошибка JavaScript до запроса",
+        "After-response JavaScript failed" => "Ошибка JavaScript после ответа",
+        "Invalid JavaScript output" => "Некорректный результат JavaScript",
+        "Invalid JavaScript variable" => "Недопустимая переменная JavaScript",
+        "Invalid JavaScript header" => "Недопустимый заголовок JavaScript",
+        "JavaScript requires a complete response" => "Для JavaScript нужен полный ответ",
+        "JavaScript requires UTF-8" => "Для JavaScript требуется UTF-8",
         "Skipped Postman scripts" => "Пропущенные скрипты Postman",
         "Skipped requests or scripts" => "Пропущено запросов или скриптов",
         "Import selected" => "Импортировать",

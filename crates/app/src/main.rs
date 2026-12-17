@@ -6,6 +6,9 @@ use gpui_platform::current_platform;
 use insomnia_app::bootstrap::{AppContainer, default_database_path};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if insomnia_ui::workspace_view::run_script_worker() {
+        return Ok(());
+    }
     if std::env::args_os().nth(1).is_some_and(|s| s == "--version") {
         println!("Rustsomnia {}", env!("CARGO_PKG_VERSION"));
         return Ok(());

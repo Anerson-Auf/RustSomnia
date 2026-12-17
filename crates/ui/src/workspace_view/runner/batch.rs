@@ -14,6 +14,7 @@ pub struct Options {
     pub concurrency: usize,
     pub allow_writes: bool,
     pub skip_postman_scripts: bool,
+    pub allow_scripts: bool,
     pub allow_actions: bool,
     pub variables: HashMap<String, String>,
     pub rules: Option<Vec<u8>>,
@@ -55,7 +56,8 @@ fn prepare(bytes: &[u8], mut options: Options) -> Result<(Plan, Vec<String>), &'
     {
         return Err("Use a server origin without credentials or path");
     }
-    let (mut ws, scripts) = migration::batch_collection(bytes, options.skip_postman_scripts)?;
+    let (mut ws, scripts, mut imported) =
+        migration::batch_collection(bytes, options.skip_postman_scripts, options.allow_scripts)?;
     let mut env = ws
         .environments
         .pop()
@@ -142,8 +144,21 @@ fn prepare(bytes: &[u8], mut options: Options) -> Result<(Plan, Vec<String>), &'
             target.step = step;
         }
     }
-    for target in &requests {
+    for target in &mut requests {
+        if let Some(mut hooks) = imported.remove(&target.request.id) {
+            let native = &target.step.javascript;
+            if hooks.before != native.before {
+                hooks.append(true, &native.before);
+            }
+            if hooks.after != native.after {
+                hooks.append(false, &native.after);
+            }
+            target.step.javascript = hooks;
+        }
         let step = &target.step;
+        if !step.javascript.empty() && !options.allow_scripts {
+            return Err("Review JavaScript and pass --allow-scripts");
+        }
         step.validate()?;
         if !step.rules.actions.empty() && !options.allow_actions {
             return Err("Review step actions and pass --allow-actions");
@@ -155,7 +170,8 @@ fn prepare(bytes: &[u8], mut options: Options) -> Result<(Plan, Vec<String>), &'
             env.variables.remove(name);
         }
     }
-    let chained = !captures.is_empty();
+    let scripted = javascript::enabled(&requests, Some(&env))?;
+    let chained = scripted || !captures.is_empty();
     if chained && options.concurrency != 1 {
         return Err("Set concurrency to 1 to pass values");
     }
@@ -197,7 +213,8 @@ fn prepare(bytes: &[u8], mut options: Options) -> Result<(Plan, Vec<String>), &'
                     "Use a fixed origin or {{base_url}}/ and static header names for chains",
                 );
             }
-            if item.step.reference().is_some()
+            if !scripted
+                && item.step.reference().is_some()
                 && item.step.expected_variable(Some(bindings)).is_none()
             {
                 return Err("Expected value must come from the environment or an earlier step");
@@ -211,8 +228,24 @@ fn prepare(bytes: &[u8], mut options: Options) -> Result<(Plan, Vec<String>), &'
                     "Potential write blocked. Review the collection and pass --allow-writes",
                 );
             }
-            let req = RequestPreparation::prepare(r, Some(bindings))
-                .map_err(|_| "Missing, disabled or malformed variable")?;
+            let req = if scripted {
+                // Script variables are dynamic. Keep the server fixed and revalidate the real request at dispatch.
+                let mut probe = bindings.clone();
+                let mut left = 128;
+                loop {
+                    match RequestPreparation::prepare(r,Some(&probe)){
+                        Ok(req)=>break req,
+                        Err(insomnia_application::request_preparation::PreparationError::MissingVariable(name)) if left>0 && !name.is_empty() && !name.starts_with("row.")=>{
+                            probe.variables.insert(name,EnvironmentValue{value:"1".into(),enabled:true,secret:true});
+                            left-=1;
+                        }
+                        _=>return Err("Missing, disabled or malformed variable"),
+                    }
+                }
+            } else {
+                RequestPreparation::prepare(r, Some(bindings))
+                    .map_err(|_| "Missing, disabled or malformed variable")?
+            };
             RequestValidator::validate(&req).map_err(|_| "Invalid request template")?;
             let url = Url::parse(&req.url).map_err(|_| "Invalid request URL")?;
             if url.origin() != origin.origin()

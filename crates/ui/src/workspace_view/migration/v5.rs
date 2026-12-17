@@ -1,6 +1,7 @@
 use super::*;
 
 struct Import {
+    hooks: HashMap<Uuid, Scripts>,
     remaining: usize,
     bytes: usize,
     requests: usize,
@@ -137,6 +138,19 @@ impl Import {
             }
             self.visit(child)?;
             if let Some(r) = self.http(child, parents, bindings)? {
+                let mut scripts = Scripts::default();
+                for scope in parents.iter().copied().chain(std::iter::once(child)) {
+                    for (key, before) in [("preRequest", true), ("afterResponse", false)] {
+                        if let Some(source) = scope["scripts"][key].as_str() {
+                            self.charge(source.len())?;
+                            scripts.append(before, source);
+                        }
+                    }
+                }
+                if !scripts.empty() {
+                    scripts.validate()?;
+                    self.hooks.insert(r.id, scripts);
+                }
                 self.requests += 1;
                 folder.requests.push(r);
             } else {
@@ -324,6 +338,7 @@ pub(super) fn parse(data: &Value) -> Result<Preview, String> {
         .as_array()
         .ok_or("Missing Insomnia collection")?;
     let mut import = Import {
+        hooks: HashMap::new(),
         remaining: 10000,
         bytes: 16 * 1024 * 1024,
         requests: 0,
@@ -350,6 +365,8 @@ pub(super) fn parse(data: &Value) -> Result<Preview, String> {
         requests: import.requests,
         skipped: import.skipped,
         scripts: vec![],
+        hooks: import.hooks,
+        unsupported_js: false,
     })
 }
 

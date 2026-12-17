@@ -229,7 +229,9 @@ impl Runner {
                         line = line.child(
                             btn(
                                 ("step-edit", i),
-                                if !e.step.chained() {
+                                if !e.step.javascript.empty() {
+                                    "JavaScript".to_owned()
+                                } else if !e.step.chained() {
                                     tr("Checks").to_owned()
                                 } else {
                                     format!("→ {}", e.step.outputs().collect::<Vec<_>>().join(", "))
@@ -293,7 +295,10 @@ impl Runner {
         )
         .track_scroll(&self.scroll)
         .size_full();
-        let chained = self.entries.iter().any(|e| e.step.chained());
+        let chained = self
+            .entries
+            .iter()
+            .any(|e| e.step.chained() || e.selected && !e.step.javascript.empty());
         let stop = tr("Stop on error");
         column()
             .flex_1()

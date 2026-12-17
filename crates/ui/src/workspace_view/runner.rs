@@ -1,6 +1,7 @@
 mod data;
 mod dataset;
 mod engine;
+pub(crate) mod javascript;
 mod plugins;
 mod portable;
 mod report;
@@ -268,7 +269,15 @@ impl InsomniaAppView {
             entries.push(Entry {
                 id,
                 label,
-                step: scenario::Step::default(),
+                step: scenario::Step {
+                    javascript: self
+                        .desktop
+                        .runner_scripts
+                        .get(&id)
+                        .cloned()
+                        .unwrap_or_default(),
+                    ..Default::default()
+                },
                 selected: if folder.is_some() {
                     inside
                 } else {
@@ -408,6 +417,7 @@ impl InsomniaAppView {
                     .unwrap_or_default(),
             });
         }
+        javascript::enabled(&targets, env.as_ref())?;
         if targets.iter().any(|t| !t.step.rules.actions.empty()) {
             for item in &targets {
                 scenario::actions::destination(&item.request)?;
@@ -556,8 +566,9 @@ impl InsomniaAppView {
             .iter()
             .filter(|t| !t.step.rules.actions.empty())
             .count();
+        let js = plan.targets.iter().find(|t| !t.step.javascript.empty());
         let prod = self.is_production();
-        if writes > 0 || prod || actions > 0 {
+        if writes > 0 || prod || actions > 0 || js.is_some() {
             let detail = format!(
                 "{}\n{} HTTP, {} {}\n{} {}",
                 plan.env
@@ -569,10 +580,23 @@ impl InsomniaAppView {
                 actions,
                 tr("steps with temporary variable actions")
             );
+            let detail = if let Some(item) = js {
+                let host = javascript::origin(&item.request, plan.env.as_ref()).unwrap_or_default();
+                format!(
+                    "{detail}\n{}\n{host}",
+                    tr(
+                        "JavaScript can read enabled variables and responses and change outgoing data. Run only trusted scripts."
+                    )
+                )
+            } else {
+                detail
+            };
             let prompt = w.prompt(
                 PromptLevel::Warning,
                 tr(if prod {
                     "Run against production?"
+                } else if js.is_some() {
+                    "Allow JavaScript for this run?"
                 } else if actions > 0 {
                     "Allow step actions for this run?"
                 } else {
