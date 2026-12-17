@@ -18,8 +18,11 @@ pub(in crate::workspace_view::migration) struct Catalog {
 
 // Keep query strings, fragments and URL credentials out of the list and search index.
 fn path(url: &str) -> &str {
-    let url = url.split(['?', '#']).next().unwrap_or_default();
-    if let Some((_, rest)) = url.split_once("://") {
+    let url = url.trim().split(['?', '#']).next().unwrap_or_default();
+    if let Some(rest) = url
+        .strip_prefix("//")
+        .or_else(|| url.split_once("://").map(|(_, rest)| rest))
+    {
         return rest.find('/').map_or("/", |i| &rest[i..]);
     }
     url.strip_prefix("{{base_url}}").unwrap_or(url)
@@ -29,7 +32,11 @@ fn collect(groups: &[Collection], rows: &mut Vec<Endpoint>) {
     for group in groups {
         for req in &group.requests {
             let path = path(&req.url).to_owned();
-            let name = if req.name.contains("://") || req.name == req.url || req.name == path {
+            let name = if req.name.contains("://")
+                || req.name.trim_start().starts_with("//")
+                || req.name == req.url
+                || req.name == path
+            {
                 String::new()
             } else {
                 req.name
@@ -113,6 +120,29 @@ impl Catalog {
 mod tests {
     use super::*;
     use crate::workspace_view::migration::parse;
+
+    #[test]
+    fn preview_omits_authority_even_without_a_scheme() {
+        let c = Catalog::new(
+            parse(
+                br#"{"info":{"name":"API"},"item":[
+                {"name":"//login:secret@example.test/users","request":{
+                    "method":"GET","url":"//login:secret@example.test/users?key=private#fragment"
+                }}
+            ]}"#,
+            )
+            .unwrap(),
+        );
+        let row = &c.rows[0];
+        assert_eq!(row.path, "/users");
+        assert!(row.name.is_empty());
+        for value in ["login", "secret", "example.test", "private", "fragment"] {
+            assert!(!row.search.contains(value));
+        }
+        assert_eq!(path("//login:secret@example.test"), "/");
+        assert_eq!(path("https://login:secret@example.test/a"), "/a");
+        assert_eq!(path("{{base_url}}/orders"), "/orders");
+    }
 
     #[test]
     fn filter_and_combine_matches_preserving_the_workspace() {
