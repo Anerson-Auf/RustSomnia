@@ -377,6 +377,7 @@ pub(super) fn tr(text: &str) -> &str {
         "Defaults" => "По умолчанию",
         "All workspaces" => "Все пространства",
         "Loading workspace…" => "Загрузка пространства…",
+        "Could not load request details" => "Не удалось загрузить данные запроса",
         "Could not load workspace" => "Не удалось загрузить пространство",
         "Workspace switch cancelled" => "Переход отменён",
         "✓ On" => "✓ Вкл",

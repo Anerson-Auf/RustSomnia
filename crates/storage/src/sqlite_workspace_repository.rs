@@ -225,17 +225,24 @@ impl SqliteWorkspaceRepository {
     }
 }
 
+mod details;
+
 impl WorkspaceRepository for SqliteWorkspaceRepository {
     async fn find_all(&self) -> Result<Vec<Workspace>, StorageError> {
         self.run_blocking(load_all_workspaces).await
     }
 
     async fn find_by_id(&self, id: Uuid) -> Result<Option<Workspace>, StorageError> {
-        self.run_blocking(move |conn| load_workspace_by_id(conn, id))
+        self.run_blocking(move |conn| load_workspace_by_id(conn, id, false))
             .await
     }
 
     async fn save(&self, workspace: &Workspace) -> Result<(), StorageError> {
+        if !workspace.unloaded.is_empty() {
+            return Err(StorageError::Other(
+                "Load request details before replacing a workspace".into(),
+            ));
+        }
         let workspace = workspace.clone();
         self.run_blocking(move |conn| save_workspace_tx(conn, &workspace))
             .await
@@ -468,6 +475,7 @@ struct RawCollectionRow {
 fn load_workspace_by_id(
     conn: &mut Connection,
     id: Uuid,
+    outline: bool,
 ) -> Result<Option<Workspace>, SqliteStorageError> {
     let ws_id_str = id.to_string();
 
@@ -497,7 +505,7 @@ fn load_workspace_by_id(
             .transpose()?,
     };
 
-    let mut workspaces = assemble_workspaces(conn, vec![ws_meta], Some(&ws_id_str))?;
+    let mut workspaces = assemble_workspaces(conn, vec![ws_meta], Some(&ws_id_str), outline)?;
     Ok(workspaces.pop())
 }
 
@@ -532,7 +540,7 @@ fn load_all_workspaces(conn: &mut Connection) -> Result<Vec<Workspace>, SqliteSt
         return Ok(Vec::new());
     }
 
-    assemble_workspaces(conn, ws_metas, None)
+    assemble_workspaces(conn, ws_metas, None, false)
 }
 
 /// Загружает дерево без проблемы N+1: 4 плоских запроса по индексам и сборка графа в памяти за O(N).
@@ -540,6 +548,7 @@ fn assemble_workspaces(
     conn: &mut Connection,
     ws_metas: Vec<RawWorkspaceRow>,
     single_ws_id: Option<&str>,
+    outline: bool,
 ) -> Result<Vec<Workspace>, SqliteStorageError> {
     // 1. Загружаем переменные окружения
     let mut vars_by_env: HashMap<Uuid, HashMap<String, EnvironmentValue>> = HashMap::new();
@@ -645,75 +654,12 @@ fn assemble_workspaces(
     }
 
     let mut requests_by_col: HashMap<Uuid, Vec<Request>> = HashMap::new();
-    {
-        let query = if single_ws_id.is_some() {
-            "
-            SELECT id, collection_id, name, method, url, headers_json, query_json, body_json, auth_json
-            FROM requests
-            WHERE workspace_id = ?1
-            ORDER BY position ASC
-            "
-        } else {
-            "
-            SELECT id, collection_id, name, method, url, headers_json, query_json, body_json, auth_json
-            FROM requests
-            ORDER BY position ASC
-            "
-        };
-        let mut stmt = conn.prepare_cached(query)?;
-        let mut map_req = |row: &rusqlite::Row<'_>| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, String>(4)?,
-                row.get::<_, String>(5)?,
-                row.get::<_, String>(6)?,
-                row.get::<_, Option<String>>(7)?,
-                row.get::<_, Option<String>>(8)?,
-            ))
-        };
-
-        let raw_reqs = if let Some(ws_id) = single_ws_id {
-            stmt.query_map(params![ws_id], &mut map_req)?
-                .collect::<Result<Vec<_>, _>>()?
-        } else {
-            stmt.query_map([], &mut map_req)?
-                .collect::<Result<Vec<_>, _>>()?
-        };
-
-        for (
-            id_str,
-            col_id_str,
-            name,
-            method_str,
-            url,
-            headers_raw,
-            query_raw,
-            body_raw,
-            auth_raw,
-        ) in raw_reqs
-        {
-            let id = parse_uuid(&id_str, "requests.id")?;
-            let col_id = parse_uuid(&col_id_str, "requests.collection_id")?;
-            let method = str_to_method(&method_str).map_err(SqliteStorageError::Corrupted)?;
-            let headers = deserialize_headers(&secrets::open(headers_raw)?)?;
-            let query = deserialize_query(&query_raw)?;
-            let body = deserialize_body(body_raw.as_deref())?;
-            let auth = deserialize_auth(auth_raw.map(secrets::open).transpose()?.as_deref())?;
-
-            requests_by_col.entry(col_id).or_default().push(Request {
-                id,
-                name,
-                method,
-                url,
-                headers,
-                query,
-                body,
-                auth,
-            });
+    let mut unloaded = std::collections::HashSet::new();
+    for (folder, req) in details::read(conn, single_ws_id, outline, None)? {
+        if outline {
+            unloaded.insert(req.id);
         }
+        requests_by_col.entry(folder).or_default().push(req);
     }
 
     // 4. Загружаем коллекции и собираем иерархию произвольной глубины
@@ -778,6 +724,7 @@ fn assemble_workspaces(
             id: meta.id,
             name: meta.name,
             collections: root_cols_by_ws.remove(&meta.id).unwrap_or_default(),
+            unloaded: std::mem::take(&mut unloaded),
             environments: envs_by_ws.remove(&meta.id).unwrap_or_default(),
             active_environment: meta.active_environment,
         })

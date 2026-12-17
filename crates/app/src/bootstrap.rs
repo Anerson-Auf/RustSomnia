@@ -89,13 +89,30 @@ impl AppContainer {
         &self,
         preferred: Option<Uuid>,
     ) -> Result<insomnia_domain::WorkspaceStartup, StorageError> {
+        self.resume(preferred, Vec::new()).await
+    }
+
+    pub async fn resume(
+        &self,
+        preferred: Option<Uuid>,
+        open: Vec<Uuid>,
+    ) -> Result<insomnia_domain::WorkspaceStartup, StorageError> {
         let mut directory = self.storage.workspace_directory().await?;
         let active = if let Some(row) = directory
             .iter()
             .find(|row| Some(row.id) == preferred)
             .or_else(|| directory.first())
         {
-            self.load_workspace(row.id).await?
+            self.storage
+                .workspace_index(
+                    row.id,
+                    if preferred == Some(row.id) {
+                        open
+                    } else {
+                        Vec::new()
+                    },
+                )
+                .await?
         } else {
             let ws = self.create_workspace().execute("Default Workspace").await?;
             directory.push((&ws).into());
@@ -281,6 +298,20 @@ impl AppServices for AppContainer {
         progress: tokio::sync::watch::Sender<UpdateProgress>,
     ) -> BoxFuture<'_, Result<ApplyUpdate, String>> {
         Box::pin(crate::updates::prepare(version, progress))
+    }
+    fn workspace_index(
+        &self,
+        id: Uuid,
+        open: Vec<Uuid>,
+    ) -> BoxFuture<'_, Result<Workspace, StorageError>> {
+        Box::pin(self.storage.workspace_index(id, open))
+    }
+    fn request_details(
+        &self,
+        id: Uuid,
+        requests: Vec<Uuid>,
+    ) -> BoxFuture<'_, Result<Vec<(Uuid, Request)>, StorageError>> {
+        Box::pin(self.storage.request_details(id, requests))
     }
     fn load_workspace(&self, id: Uuid) -> BoxFuture<'_, Result<Workspace, StorageError>> {
         Box::pin(async move {

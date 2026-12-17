@@ -785,9 +785,10 @@ impl InsomniaAppView {
         }
         let services = self.services.clone();
         self.writing = true;
+        let open = self.desktop.open_requests(id);
         self.note(tr("Loading workspace…"), false, cx);
         cx.spawn_in(w, async move |this, cx| {
-            let loaded = services.load_workspace(id).await;
+            let loaded = services.workspace_index(id, open).await;
             let _ = this.update_in(cx, |v, w, cx| {
                 v.writing = false;
                 let Ok(ws) = loaded else {
