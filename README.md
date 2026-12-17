@@ -58,6 +58,10 @@ On startup, RustSomnia loads the last active workspace and lists the others by n
 
 Press `Ctrl+Shift+P` and choose `Copy redacted cURL` to share a request template. Check the URL path before sharing it.
 
+For Git, choose `Export collection template for Git` in the same palette. The Postman v2.1 JSON file keeps saved HTTP requests in folder order. Existing whole-field variables keep their names. Literal URLs, credentials, query fields, headers and bodies become empty variable slots. Form and multipart text payloads become one raw body slot. Requests with files and streaming requests are skipped.
+
+Choose `Hide names` for generated labels. Review variable names and any labels you choose to include before committing. Import with `Ctrl+Shift+I` and supply values locally. The export never includes environment values, cookies, response history or transport profiles.
+
 Saved requests live in SQLite. On startup and workspace switches, RustSomnia loads the folder tree, names, methods and URLs for search. Only restored tabs need their bodies, headers, query fields and credentials immediately. Opening a request fetches its details on demand. Runner fetches selected requests together before the first send. On Windows, the app protects authentication fields, nonempty header lists (including disabled headers) and secret variables with DPAPI. Empty lists use `[]`. Existing encrypted lists remain readable. URLs, query parameters and request bodies can still contain readable values.
 
 ## Import a browser recording

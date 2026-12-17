@@ -242,6 +242,17 @@ pub(super) fn tr(text: &str) -> &str {
         "Import specification from URL…" => "Импорт спецификации по URL…",
         "Generate code template…" => "Сгенерировать пример кода…",
         "Copy redacted cURL" => "Скопировать cURL без значений",
+        "Export collection template for Git…" => "Экспортировать шаблон коллекции для Git…",
+        "Export saved HTTP templates?" => "Экспортировать сохранённые HTTP-запросы?",
+        "Literal values become variables. Streams and file requests are omitted. Include names only after checking them for sensitive text." => {
+            "Вместо значений будут переменные. Запросы с файлами и потоки пропускаются. Перед включением имён убедитесь, что в них нет секретов."
+        }
+        "Hide names" => "Скрыть имена",
+        "Include names" => "Включить имена",
+        "Exported" => "Экспортировано",
+        "Could not export collection" => "Не удалось экспортировать коллекцию",
+        "No saved HTTP requests to export" => "Нет сохранённых HTTP-запросов для экспорта",
+        "Collection template is too large" => "Шаблон коллекции слишком большой",
         "Format JSON" => "Форматировать JSON",
         "Query JSON response…" => "Поиск по JSON…",
         "Compare with history" => "Сравнить с историей",
