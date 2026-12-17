@@ -65,7 +65,11 @@ fn method_color(m: &SomniaMethod) -> Hsla {
     }
 }
 #[derive(Clone)]
-struct DragRequest(Uuid, String);
+struct DragRequest {
+    id: Uuid,
+    source: Uuid,
+    label: String,
+}
 #[derive(Clone)]
 struct DragFolder(Uuid, String);
 impl Render for DragFolder {
@@ -90,7 +94,7 @@ impl Render for DragRequest {
             .bg(t.bg_selected)
             .text_color(t.text_primary)
             .text_sm()
-            .child(self.1.clone())
+            .child(self.label.clone())
     }
 }
 #[derive(Clone)]
@@ -164,7 +168,7 @@ impl InsomniaAppView {
                                 .border_color(theme.accent)
                         })
                         .on_drop(cx.listener(move |v, drag: &DragRequest, w, cx| {
-                            v.move_to(drag.0, id, w, cx)
+                            v.move_to(drag.id, drag.source, id, None, w, cx)
                         }))
                         .on_mouse_down(
                             MouseButton::Right,
@@ -218,10 +222,15 @@ impl InsomniaAppView {
             let skip = range.start.saturating_sub(*offset);
             let end = range.end.saturating_sub(*offset);
             for r in folder.requests.iter().take(end).skip(skip) {
+                let target = folder.id;
                 let id = r.id;
                 let active = self.active == Some(id);
                 let label = method(&r.method);
-                let drag = DragRequest(id, format!("{label}  {}", r.name));
+                let drag = DragRequest {
+                    id,
+                    source: target,
+                    label: format!("{label}  {}", r.name),
+                };
                 rows.push(
                     row()
                         .id(SharedString::from(format!("request-{id}")))
@@ -230,14 +239,14 @@ impl InsomniaAppView {
                         .rounded_md()
                         .when(active, |s| s.bg(theme.bg_selected))
                         .drag_over::<DragRequest>(move |s, d, _, _| {
-                            if d.0 != id {
+                            if d.id != id {
                                 s.border_t_2().border_color(theme.accent).pt_2()
                             } else {
                                 s
                             }
                         })
                         .on_drop(cx.listener(move |v, d: &DragRequest, w, cx| {
-                            v.move_before(d.0, id, w, cx)
+                            v.move_to(d.id, d.source, target, Some(id), w, cx)
                         }))
                         .hover(move |s| s.bg(theme.bg_hover))
                         .on_mouse_down(

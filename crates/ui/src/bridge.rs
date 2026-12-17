@@ -2,6 +2,7 @@ use std::{future::Future, pin::Pin, sync::Arc};
 
 use insomnia_application::{
     contracts::{ExecutionResponse, StorageError},
+    ports::RequestPlacement,
     use_cases::ExecuteRequestError,
 };
 use insomnia_domain::{Collection, Environment, Request, Workspace};
@@ -111,6 +112,7 @@ pub trait AppServices: Send + Sync + 'static {
         collection_id: Uuid,
         request: Request,
     ) -> BoxFuture<'_, Result<(), StorageError>>;
+    fn move_request(&self, placement: RequestPlacement) -> BoxFuture<'_, Result<(), StorageError>>;
     fn delete_request(
         &self,
         workspace_id: Uuid,

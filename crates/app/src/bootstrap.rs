@@ -11,7 +11,7 @@ use uuid::Uuid;
 use crate::adapters::HttpExecutorAdapter;
 use insomnia_application::{
     contracts::{ExecutionResponse, StorageError},
-    ports::WorkspaceRepository,
+    ports::{RequestPlacement, WorkspaceRepository},
     use_cases::{
         CreateCollection, CreateNestedCollection, CreateRequest, CreateWorkspace, DeleteCollection,
         DeleteRequest, DeleteWorkspace, ExecuteRequest, ExecuteRequestError, GetWorkspaces,
@@ -339,6 +339,10 @@ impl AppServices for AppContainer {
                 .update_request(workspace_id, collection_id, request)
                 .await
         })
+    }
+
+    fn move_request(&self, placement: RequestPlacement) -> BoxFuture<'_, Result<(), StorageError>> {
+        Box::pin(self.storage.move_request(placement))
     }
 
     fn delete_request(
