@@ -65,6 +65,7 @@ async fn execute(services: SharedServices, plan: Arc<Plan>, index: usize) -> Out
             item.request.clone(),
             plan.env.clone(),
             item.options.clone(),
+            crate::bridge::ResponseCapture::Preview(PREVIEW_SIZE),
         ),
     )
     .await;

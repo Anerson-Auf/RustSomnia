@@ -41,6 +41,7 @@ pub struct Request {
 pub struct RequestEngine {
     client: Client,
     cookies: std::sync::Arc<SessionCookies>,
+    preview_only: Option<usize>,
 }
 impl Default for RequestEngine {
     fn default() -> Self {
@@ -100,7 +101,20 @@ impl RequestEngine {
                 }
             }))
             .build()?;
-        Ok(Self { client, cookies })
+        Ok(Self {
+            client,
+            cookies,
+            preview_only: None,
+        })
+    }
+
+    /// Share the session and pool, but discard response bytes beyond the preview.
+    pub fn preview_only(&self, limit: usize) -> Self {
+        Self {
+            client: self.client.clone(),
+            cookies: self.cookies.clone(),
+            preview_only: Some(limit),
+        }
     }
 
     pub fn cookies(&self) -> &SessionCookies {
@@ -154,7 +168,7 @@ impl RequestEngine {
             .map(|p| p.to_string())
             .unwrap_or_default();
         let protocol = format!("{:?}", response.version());
-        let mut response = RequestResponse::from_response(response, elapsed).await?;
+        let mut response = RequestResponse::read(response, elapsed, self.preview_only).await?;
         let info = trace.lock().unwrap_or_else(|e| e.into_inner());
         response.dns = info.dns;
         response.connect = info.connect;

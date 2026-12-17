@@ -126,7 +126,14 @@ pub trait AppServices: Send + Sync + 'static {
         request: Request,
         environment: Option<Environment>,
         options: Option<Transport>,
+        capture: ResponseCapture,
     ) -> BoxFuture<'_, Result<ExecutionResponse, ExecuteRequestError>>;
 }
 
 pub type SharedServices = Arc<dyn AppServices>;
+
+#[derive(Clone, Copy)]
+pub enum ResponseCapture {
+    Full,
+    Preview(usize),
+}
