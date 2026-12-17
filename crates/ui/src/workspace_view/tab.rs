@@ -107,6 +107,7 @@ pub(super) struct Tab {
     pub saved: bool,
     pub dirty: bool,
     pub revision: u64,
+    recovery: Option<(u64, std::sync::Arc<Request>)>,
     pub method: SomniaMethod,
     pub name: Field,
     pub url: Field,
@@ -257,6 +258,7 @@ impl Tab {
             saved,
             dirty: !saved && (!r.url.is_empty() || r.name != "Untitled"),
             revision: 0,
+            recovery: None,
             method: r.method,
             name,
             url,
@@ -292,6 +294,17 @@ impl Tab {
             _ => &mut self.multipart,
         }
     }
+    pub(super) fn recovery_snapshot(&mut self, cx: &App) -> std::sync::Arc<Request> {
+        if let Some((rev, data)) = &self.recovery
+            && *rev == self.revision
+        {
+            return data.clone();
+        }
+        let data = std::sync::Arc::new(self.snapshot(cx));
+        self.recovery = Some((self.revision, data.clone()));
+        data
+    }
+
     pub fn snapshot(&self, cx: &App) -> Request {
         let filled = |p: &&Pair| !read(&p.key, cx).is_empty() || !read(&p.value, cx).is_empty();
         let body = match self.format {

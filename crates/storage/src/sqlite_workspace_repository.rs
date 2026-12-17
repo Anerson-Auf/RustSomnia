@@ -26,6 +26,8 @@ use crate::{
     secrets,
 };
 
+mod recovery;
+
 #[derive(Debug, thiserror::Error)]
 pub enum SqliteStorageError {
     #[error("SQLite error: {0}")]

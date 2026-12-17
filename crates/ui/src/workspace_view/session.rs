@@ -1,4 +1,6 @@
 use super::*;
+mod recovery;
+pub(super) use recovery::Writer;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, hash_map::DefaultHasher},
@@ -10,7 +12,7 @@ use std::{
 pub(super) struct Opened {
     pub id: Uuid,
     pub folder: Option<Uuid>,
-    pub draft: Option<Request>,
+    pub draft: Option<Arc<Request>>,
 }
 #[derive(Clone, Serialize, Deserialize, Default)]
 struct Tabs {
@@ -67,6 +69,9 @@ impl Desktop {
             .collect()
     }
     pub(crate) fn load(services: &SharedServices) -> Result<Self, String> {
+        if let Some(index) = services.read_local(recovery::INDEX)? {
+            return recovery::restore(&index, |key| services.read_local(key));
+        }
         services
             .read_local(KEY)?
             .map(|s| serde_json::from_str(&s).map_err(|e| e.to_string()))
@@ -91,18 +96,14 @@ impl Desktop {
 }
 fn commit(
     services: SharedServices,
-    lock: Arc<Mutex<u64>>,
+    lock: Arc<Mutex<Writer>>,
     seq: u64,
     data: Desktop,
 ) -> Result<(), String> {
-    let json = serde_json::to_string(&data).map_err(|e| e.to_string())?;
     let mut last = lock.lock().map_err(|_| "Session lock failed")?;
-    if seq <= *last {
-        return Ok(());
-    }
-    services.write_local(KEY, json)?;
-    *last = seq;
-    Ok(())
+    last.save(seq, data, |index, parts| {
+        services.write_recovery(index, parts)
+    })
 }
 impl InsomniaAppView {
     fn restore_opened(&mut self, opened: Opened, w: &mut Window, cx: &mut Cx) {
@@ -121,7 +122,11 @@ impl InsomniaAppView {
                 || !r.query.is_empty()
                 || r.method != SomniaMethod::Get
         });
-        let Some(req) = opened.draft.or_else(|| saved.map(|(_, r)| r.clone())) else {
+        let Some(req) = opened
+            .draft
+            .map(Arc::unwrap_or_clone)
+            .or_else(|| saved.map(|(_, r)| r.clone()))
+        else {
             return;
         };
         if req.id != opened.id || self.tabs.iter().any(|t| t.id == req.id) {
@@ -171,12 +176,12 @@ impl InsomniaAppView {
         let drafts = !discard && !self.desktop.no_drafts;
         let open = self
             .tabs
-            .iter()
+            .iter_mut()
             .filter(|t| t.saved || drafts)
             .map(|t| Opened {
                 id: t.id,
                 folder: t.folder,
-                draft: (drafts && (t.dirty || !t.saved)).then(|| t.snapshot(cx)),
+                draft: (drafts && (t.dirty || !t.saved)).then(|| t.recovery_snapshot(cx)),
             })
             .collect();
         self.desktop.tabs.insert(
@@ -344,7 +349,7 @@ mod tests {
                 open: vec![Opened {
                     id,
                     folder: None,
-                    draft: Some(draft),
+                    draft: Some(Arc::new(draft)),
                 }],
             },
         );

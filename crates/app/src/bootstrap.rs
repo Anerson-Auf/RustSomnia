@@ -254,6 +254,13 @@ impl AppServices for AppContainer {
     fn write_local(&self, key: &str, value: String) -> Result<(), String> {
         self.storage.write_local(key, value)
     }
+    fn write_recovery(
+        &self,
+        index: String,
+        parts: Vec<(Uuid, Option<String>)>,
+    ) -> Result<(), String> {
+        self.storage.write_recovery(index, parts)
+    }
     fn cookies(&self, scope: SessionScope) -> Vec<(String, Vec<String>)> {
         self.session(scope).cookies().entries()
     }

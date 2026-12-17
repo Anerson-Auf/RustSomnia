@@ -22,6 +22,8 @@ To try the same request against two servers, press `Ctrl+E` and define `base_url
 
 ![A POST request with a JSON order on the left and the local server’s HTTP 201 response on the right](docs/order.jpg)
 
+[Windows recovery](docs/recovery.md) stores drafts and history separately. Save important drafts before downgrading.
+
 ## Pick endpoints to import
 
 For OpenAPI and Swagger, choose `Update current` to review changes to the active workspace. Start with an empty selection and pick the operations to apply. A unique `operationId` can follow a route change. Otherwise RustSomnia matches the method and path template.
