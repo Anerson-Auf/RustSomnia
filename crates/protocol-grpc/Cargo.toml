@@ -1,0 +1,28 @@
+[package]
+name = "insomnia-protocol-grpc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+http = "1"
+prost = "0.14"
+prost-reflect = { version = "0.16", features = ["serde"] }
+prost-types = "0.14"
+protox = "0.10"
+serde_json = "1"
+tokio = { version = "1", features = ["time","sync"] }
+tokio-stream = "0.1"
+tonic = { version = "0.14", default-features = false, features = ["channel", "tls-aws-lc", "tls-native-roots"] }
+tonic-reflection = { version = "0.14", default-features = false }
+url = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt", "net"] }
+tokio-stream = { version = "0.1", features = ["net"] }
+tonic = { version = "0.14", features = ["transport", "router"] }
+tonic-reflection = "0.14"
+tonic-health = "0.14"
+tonic-prost = "0.14"
+tempfile = "3"

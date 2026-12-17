@@ -1,13 +1,24 @@
 use super::*;
 use serde_json_path::JsonPath;
 use std::collections::HashMap;
+
+pub(super) struct PendingLogin(tokio::task::AbortHandle);
+
+impl Drop for PendingLogin {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Defaults {
     pub base: String,
     pub bearer: String,
     pub headers: Vec<Header>,
 }
-fn chain(nodes: &[Collection], folder: Uuid, out: &mut Vec<Uuid>) -> bool {
+mod profiles;
+pub(crate) use profiles::Policy;
+pub(super) fn chain(nodes: &[Collection], folder: Uuid, out: &mut Vec<Uuid>) -> bool {
     for n in nodes {
         out.push(n.id);
         if n.id == folder || chain(&n.collections, folder, out) {
@@ -123,6 +134,18 @@ impl InsomniaAppView {
         }
         Ok(url.origin().ascii_serialization())
     }
+    pub(super) fn cancel_login(&mut self, cx: &mut Cx) {
+        if self.login_pending.take().is_some() {
+            self.note("Sign-in cancelled", false, cx);
+        }
+    }
+
+    fn current_login(&self, attempt: tokio::task::Id) -> bool {
+        self.login_pending
+            .as_ref()
+            .is_some_and(|p| p.0.id() == attempt)
+    }
+
     pub(super) fn sign_in(
         &mut self,
         key: String,
@@ -130,41 +153,58 @@ impl InsomniaAppView {
         mut profile: crate::bridge::Transport,
         cx: &mut Cx,
     ) {
-        if self.login_pending {
+        if self.login_pending.is_some() {
             return self.note("Finish the current browser sign-in first", true, cx);
         }
-        self.login_pending = true;
         let services = self.services.clone();
+        let cleanup = self.services.clone();
         let (tx, rx) = tokio::sync::oneshot::channel();
         let job = tokio::spawn(async move { services.login(config, tx).await });
+        let attempt = job.id();
+        self.login_pending = Some(PendingLogin(job.abort_handle()));
         self.note("Waiting for sign-in in your browser…", false, cx);
         cx.spawn(async move |this, cx| {
             if let Ok(url) = rx.await {
-                let _ = this.update(cx, |_, cx| cx.open_url(&url));
+                let _ = this.update(cx, |v, cx| {
+                    if v.current_login(attempt) {
+                        cx.open_url(&url)
+                    }
+                });
             }
             let result = job
                 .await
                 .unwrap_or_else(|_| Err("Login interrupted".into()));
-            let _ = this.update(cx, |v, cx| {
-                v.login_pending = false;
-                match result {
-                    Ok(id) => {
-                        if let Some(old) = profile.oauth.replace(id) {
-                            let _ = v
-                                .services
-                                .write_local(&format!("oauth-v1/{old}"), String::new());
-                        }
-                        v.desktop.profiles.insert(key, profile);
-                        v.revision += 1;
-                        v.note(
-                            "Signed in · OAuth overrides request auth in this environment",
-                            false,
-                            cx,
-                        )
+            let grant = result.as_ref().ok().copied();
+            let applied = this
+                .update(cx, |v, cx| {
+                    if !v.current_login(attempt) {
+                        return false;
                     }
-                    Err(e) => v.note(e, true, cx),
-                }
-            });
+                    v.login_pending = None;
+                    match result {
+                        Ok(id) => {
+                            if let Some(old) = profile.oauth.replace(id) {
+                                let _ = v
+                                    .services
+                                    .write_local(&format!("oauth-v1/{old}"), String::new());
+                            }
+                            v.desktop.profiles.insert(key, profile);
+                            v.revision += 1;
+                            v.note(
+                                "Signed in. OAuth overrides request auth in this environment.",
+                                false,
+                                cx,
+                            )
+                        }
+                        Err(e) => v.note(e, true, cx),
+                    }
+                    true
+                })
+                .unwrap_or(false);
+            // The token exchange can finish just before cancellation reaches the worker.
+            if !applied && let Some(id) = grant {
+                let _ = cleanup.write_local(&format!("oauth-v1/{id}"), String::new());
+            }
         })
         .detach()
     }
@@ -178,7 +218,24 @@ impl InsomniaAppView {
         if let Some(folder) = folder {
             chain(&self.ws().collections, folder, &mut ids);
         }
-        inherit(request, &ids, &self.desktop.defaults)
+        let policy = self.auth_policy(request.id);
+        let auth = request.auth.is_some();
+        let explicit = request
+            .headers
+            .entries
+            .iter()
+            .any(|h| h.name.eq_ignore_ascii_case("authorization"));
+        let mut defaults = inherit(request, &ids, &self.desktop.defaults);
+        if policy == Policy::Off || (policy == Policy::Own && !auth) {
+            defaults.auth = None;
+        }
+        if policy == Policy::Off || (policy == Policy::Own && !explicit) {
+            defaults
+                .headers
+                .entries
+                .retain(|h| !h.name.eq_ignore_ascii_case("authorization"));
+        }
+        defaults
     }
     pub(super) fn preview_url(&mut self, w: &mut Window, cx: &mut Cx) {
         let Some(t) = self.current() else { return };
@@ -226,20 +283,16 @@ impl InsomniaAppView {
         if self.writing || self.editing_panel() {
             return self.note("Variable not saved · finish editing first", true, cx);
         }
-        let mut ws = self.ws().clone();
-        let Some(env) = ws.environments.iter_mut().find(|e| e.id == env_id) else {
-            return;
-        };
-        env.variables.insert(
-            key.clone(),
-            EnvironmentValue {
-                value,
-                enabled: true,
-                secret: true,
-            },
-        );
-        self.persist(
-            ws,
+        self.edit(
+            WorkspaceEdit::SetVariable(
+                env_id,
+                key.clone(),
+                EnvironmentValue {
+                    value,
+                    enabled: true,
+                    secret: true,
+                },
+            ),
             move |v, _, cx| v.note(format!("Updated secret · {key}"), false, cx),
             w,
             cx,
@@ -249,6 +302,19 @@ impl InsomniaAppView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn cancelling_login_stops_the_worker() {
+        let task = tokio::spawn(std::future::pending::<()>());
+        let pending = PendingLogin(task.abort_handle());
+        tokio::task::yield_now().await;
+        drop(pending);
+        let result = tokio::time::timeout(Duration::from_secs(2), task)
+            .await
+            .unwrap();
+        assert!(result.unwrap_err().is_cancelled());
+    }
+
     #[test]
     fn inherited_defaults_respect_case_and_override() {
         let root = Uuid::new_v4();

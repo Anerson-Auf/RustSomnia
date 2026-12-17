@@ -826,6 +826,9 @@ impl Render for InsomniaAppView {
         if let Some(version) = &self.update {
             root = root.child(self.update_banner(version, cx));
         }
+        if let Some(local_mock) = &self.local_mock {
+            root = root.child(local_mock.banner(cx));
+        }
         root = root.child(
             row()
                 .gap_0()
@@ -837,10 +840,16 @@ impl Render for InsomniaAppView {
                 })
                 .child(center),
         );
-        let (msg, error) = self
-            .message
-            .clone()
-            .unwrap_or_else(|| (if self.writing { "Saving…" } else { "Ready" }.into(), false));
+        let (msg, error) = self.message.clone().unwrap_or_else(|| {
+            let state = if self.writing {
+                "Saving…"
+            } else if self.login_pending.is_some() {
+                "Waiting for sign-in in your browser…"
+            } else {
+                "Ready"
+            };
+            (state.into(), false)
+        });
         root = root.child(
             row()
                 .px_2()
@@ -856,6 +865,13 @@ impl Render for InsomniaAppView {
                         .text_color(if error { t.danger } else { t.text_secondary })
                         .child(tr(&msg).to_owned()),
                 )
+                .when(self.login_pending.is_some(), |s| {
+                    s.child(
+                        btn("cancel-login", tr("Cancel sign-in"), "Cancel sign-in")
+                            .secondary()
+                            .on_click(cx.listener(|v, _, _, cx| v.cancel_login(cx))),
+                    )
+                })
                 .when(self.zen, |s| s.child(command(Action::Zen, "Exit Zen", cx)))
                 .when(self.full_response, |s| {
                     s.child(
@@ -871,6 +887,10 @@ impl Render for InsomniaAppView {
                     command(Action::Runner, self.runner_label(), cx)
                         .selected(self.runner.is_some()),
                 )
+                .when_some(
+                    self.git_sync.as_ref().and_then(|s| s.label()),
+                    |el, label| el.child(command(Action::GitSync, tr(label), cx)),
+                )
                 .child(command(Action::Settings, "Settings", cx))
                 .child(command(Action::Cookies, "Cookies", cx))
                 .child(command(
@@ -883,12 +903,23 @@ impl Render for InsomniaAppView {
                     cx,
                 )),
         );
-        if self.browser.is_some() {
+        if self.contract.as_ref().is_some_and(|s| s.visible) {
+            root = root.child(self.spec_view(cx))
+        } else if let Some(rpc) = &self.grpc {
+            root = root.child(rpc.view(w, cx))
+        } else if self.browser.is_some() {
             root = root.child(self.browser_view(w, cx))
+        } else if let Some(mcp) = &self.mcp {
+            root = root.child(mcp.view(w, cx))
         } else if self.runner_visible() {
             root = root.child(self.runner_view(w, cx))
+        } else if let Some(sync) = self.git_sync.as_ref().filter(|s| s.visible) {
+            root = root.child(sync.view(&self.ws().name, w, cx))
         } else if self.panel.is_some() {
             root = root.child(self.panel_view(w, cx))
+        }
+        if let Some(single) = &self.single {
+            root = root.child(single.view(w, cx))
         }
         root.into_any_element()
     }

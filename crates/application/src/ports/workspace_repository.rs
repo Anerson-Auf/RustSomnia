@@ -1,8 +1,32 @@
 use uuid::Uuid;
 
-use insomnia_domain::Workspace;
+use insomnia_domain::{Environment, EnvironmentValue, Request, Workspace};
 
 use crate::contracts::StorageError;
+
+/// A single desktop edit. A new request may create the first root folder in the same commit.
+pub enum WorkspaceEdit {
+    AddFolder {
+        id: Uuid,
+        parent: Option<Uuid>,
+        name: String,
+    },
+    RenameFolder(Uuid, String),
+    MoveFolder(Uuid, Option<Uuid>),
+    DeleteEmptyFolder(Uuid),
+    AddRequest {
+        folder: Uuid,
+        create_folder: bool,
+        request: Box<Request>,
+    },
+    DeleteRequest {
+        folder: Uuid,
+        request: Uuid,
+    },
+    SelectEnvironment(Option<Uuid>),
+    SaveEnvironment(Environment),
+    SetVariable(Uuid, String, EnvironmentValue),
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct RequestPlacement {

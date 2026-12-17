@@ -1,16 +1,33 @@
+mod data;
+mod dataset;
 mod engine;
+mod plugins;
+mod portable;
 mod report;
+mod scenario;
 mod view;
 use super::*;
 use engine::{Outcome, Plan, Target};
-use std::{collections::HashMap, sync::Arc, time::Instant};
+use std::{collections::HashMap, sync::Arc};
 use tokio::sync::{mpsc, watch};
+
+pub mod batch;
 
 struct Entry {
     id: Uuid,
     label: String,
     selected: bool,
+    step: scenario::Step,
     delay: Option<Field>,
+}
+
+mod steps;
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Scenario {
+    steps: Vec<(Uuid, scenario::Step, Option<String>)>,
+    settings: [String; 6],
+    stop: bool,
 }
 
 struct Job {
@@ -27,20 +44,27 @@ impl Drop for Job {
 struct Report {
     plan: Arc<Plan>,
     rows: Vec<Outcome>,
-    started: Instant,
+    timings: Vec<u64>,
     elapsed: Duration,
+    summary: String,
+    failed: usize,
     stopped: bool,
     selected: Option<usize>,
     detail: Option<Code>,
 }
 
 pub(super) struct Runner {
+    plugins: plugins::Library,
     visible: bool,
     confirming: bool,
     entries: Vec<Entry>,
+    preset: Uuid,
+    scenario_name: Field,
+    editor: Option<steps::Editor>,
     cursor: usize,
     scroll: gpui::UniformListScrollHandle,
     settings: [Field; 6],
+    dataset: dataset::Picker,
     stop_on_error: bool,
     job: Option<Job>,
     report: Option<Report>,
@@ -88,7 +112,7 @@ impl InsomniaAppView {
     }
     pub(super) fn runner_label(&self) -> String {
         if let Some(report) = self.runner.as_ref().and_then(|r| r.report.as_ref()) {
-            return format!("Runner · {}/{}", report.rows.len(), report.plan.order.len());
+            return format!("Runner  {}/{}", report.rows.len(), report.plan.order.len());
         }
         "Runner".into()
     }
@@ -106,8 +130,15 @@ impl InsomniaAppView {
         if r.confirming {
             return false;
         }
+        if r.editor.is_some() {
+            return self.step_key(key, ctrl, shift, w, cx);
+        }
         if key == "escape" {
             self.close_runner(w, cx);
+        } else if r.plugins.open {
+            return false;
+        } else if ctrl && key == "p" && r.report.is_none() {
+            self.manage_plugins(w, cx);
         } else if key == "enter" && ctrl && shift {
             if let Some(job) = &r.job {
                 job.abort.abort();
@@ -149,6 +180,11 @@ impl InsomniaAppView {
             focus(field, w, cx);
             cx.notify();
         } else if matches!(key, "up" | "down") || ctrl && key == "space" {
+            if ctrl && key != "space" {
+                r.reorder(r.cursor, key == "up");
+                cx.notify();
+                return true;
+            }
             match key {
                 "up" => r.cursor = r.cursor.saturating_sub(1),
                 "down" => r.cursor = (r.cursor + 1).min(r.entries.len() - 1),
@@ -170,6 +206,12 @@ impl InsomniaAppView {
         if let Some(r) = &mut self.runner {
             if r.confirming {
                 return;
+            }
+            if r.plugins.open {
+                r.plugins.open = false;
+                r.message = None;
+                focus(&r.settings[0], w, cx);
+                return cx.notify();
             }
             if r.job.is_some() {
                 r.visible = false;
@@ -226,6 +268,7 @@ impl InsomniaAppView {
             entries.push(Entry {
                 id,
                 label,
+                step: scenario::Step::default(),
                 selected: if folder.is_some() {
                     inside
                 } else {
@@ -286,12 +329,17 @@ impl InsomniaAppView {
         let scroll = gpui::UniformListScrollHandle::new();
         scroll.scroll_to_item(cursor, gpui::ScrollStrategy::Nearest);
         self.runner = Some(Runner {
+            plugins: plugins::Library::default(),
             cursor,
             scroll,
             visible: true,
             confirming: false,
             entries,
+            preset: folder.unwrap_or(self.ws().id),
+            scenario_name: field("", tr("Scenario name"), false, w, cx),
+            editor: None,
             settings,
+            dataset: dataset::Picker::default(),
             stop_on_error: false,
             job: None,
             report: None,
@@ -302,13 +350,18 @@ impl InsomniaAppView {
 
     fn plan(&self, runner: &Runner, cx: &App) -> Result<Plan, &'static str> {
         let [iterations, parallel, interval, limit, status, media] = &runner.settings;
-        let checks = insomnia_plugin_host::Checks::http(&read(status, cx), &read(media, cx))?;
+        let mut checks = insomnia_plugin_host::Checks::http(&read(status, cx), &read(media, cx))?;
+        runner.plugins.register(&mut checks);
         let iterations = number(iterations, 1, 10_000, "Iterations must be 1–10,000", cx)? as usize;
         let parallel = number(parallel, 1, 32, "Concurrency must be 1–32", cx)? as usize;
         let interval = delay(interval, cx)?;
         let timeout = Duration::from_secs(number(limit, 1, 3600, "Timeout must be 1–3600 s", cx)?);
+        let chained = scenario::validate_steps(&runner.entries, parallel)?;
+        let mut env = self.environment().cloned();
         let selected = runner.entries.iter().filter(|item| item.selected);
-        let order = order(selected.clone().count(), iterations)?;
+        let count = selected.clone().count();
+        let order = order(count, iterations.saturating_mul(runner.dataset.len()))?;
+        let inputs = runner.dataset.inputs(count, iterations, cx)?;
         fn index<'a>(nodes: &'a [Collection], saved: &mut HashMap<Uuid, (Uuid, &'a Request)>) {
             for node in nodes {
                 saved.extend(node.requests.iter().map(|req| (req.id, (node.id, req))));
@@ -324,15 +377,29 @@ impl InsomniaAppView {
             let request = if let Some(t) = open.get(&id) {
                 self.effective(t, cx)
             } else {
+                if self.ws().unloaded.contains(&id) {
+                    return Err("Request unavailable");
+                }
                 let (folder, req) = saved.get(&id).copied().ok_or("Request unavailable")?;
                 self.with_defaults(req.clone(), Some(folder))
             };
             if request.method.is_stream() || request.url.trim().is_empty() {
                 return Err("Check selected HTTP request URLs");
             }
+            if let Some(env) = &mut env {
+                for name in entry.step.outputs() {
+                    env.variables.remove(name);
+                }
+            }
             targets.push(Target {
+                step: entry.step.clone(),
+                options: self.request_profile(
+                    &request,
+                    open.get(&id)
+                        .and_then(|t| t.folder)
+                        .or_else(|| saved.get(&id).map(|p| p.0)),
+                )?,
                 request,
-                options: self.desktop.profiles.get(&self.profile_key(id)).cloned(),
                 delay: entry
                     .delay
                     .as_ref()
@@ -341,33 +408,111 @@ impl InsomniaAppView {
                     .unwrap_or_default(),
             });
         }
+        if targets.iter().any(|t| !t.step.rules.actions.empty()) {
+            for item in &targets {
+                scenario::actions::destination(&item.request)?;
+            }
+        }
+        if inputs.is_some() {
+            for item in &targets {
+                data::check_destination(&item.request)?;
+            }
+        }
         Ok(Plan {
             checks: Arc::new(checks),
             workspace: self.ws().id,
-            env: self.environment().cloned(),
+            env,
+            chained,
             targets: Arc::new(targets),
-            order,
+            order: order.into(),
+            inputs,
             parallel,
             interval,
             timeout,
-            stop_on_error: runner.stop_on_error,
+            stop_on_error: chained || runner.stop_on_error,
         })
+    }
+
+    // Saving and starting both validate the plan against full request bodies.
+    fn ensure_runner_selection(
+        &mut self,
+        resume: impl FnOnce(&mut Self, &mut Window, &mut Cx) + 'static,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) -> bool {
+        let Some(r) = &self.runner else { return false };
+        let ids: Vec<_> = r
+            .entries
+            .iter()
+            .filter(|e| e.selected && self.ws().unloaded.contains(&e.id))
+            .map(|e| e.id)
+            .collect();
+        if ids.is_empty() {
+            return true;
+        }
+        let panel = r.settings[0].clone();
+        let name = read(&r.scenario_name, cx);
+        let selected: Vec<_> = r
+            .entries
+            .iter()
+            .filter(|e| e.selected)
+            .map(|e| e.id)
+            .collect();
+        self.fetch_details(
+            ids,
+            move |v, w, cx| {
+                if let Some(r) = &v.runner
+                    && r.visible
+                    && !v.runner_busy()
+                    && r.report.is_none()
+                    && r.editor.is_none()
+                    && !r.plugins.open
+                    && r.settings[0] == panel
+                    && read(&r.scenario_name, cx) == name
+                    && r.entries
+                        .iter()
+                        .filter(|e| e.selected)
+                        .map(|e| e.id)
+                        .eq(selected)
+                {
+                    resume(v, w, cx);
+                }
+            },
+            w,
+            cx,
+        );
+        false
     }
 
     pub(super) fn start_runner(&mut self, retry: bool, w: &mut Window, cx: &mut Cx) {
         let Some(r) = &self.runner else { return };
-        if self.runner_busy() || !r.visible {
+        if self.runner_busy() || !r.visible || r.plugins.open {
+            return;
+        }
+        if r.editor.is_some() {
             return;
         }
         if self.writing {
             self.runner.as_mut().unwrap().message = Some(tr("Save in progress").into());
             return cx.notify();
         }
+        if !retry
+            && r.report.is_none()
+            && !self.ensure_runner_selection(|v, w, cx| v.start_runner(false, w, cx), w, cx)
+        {
+            return;
+        }
+        let Some(r) = &self.runner else { return };
         let plan = if let Some(report) = &r.report {
             if !retry {
                 return;
             }
             let mut plan = (*report.plan).clone();
+            if plan.chained {
+                self.runner.as_mut().unwrap().message =
+                    Some(tr("Review the full scenario before running it again").into());
+                return cx.notify();
+            }
             if plan.env.as_ref().map(|e| e.id) != self.scope().1 {
                 self.runner.as_mut().unwrap().message =
                     Some(tr("Restore the original environment to retry").into());
@@ -379,6 +524,9 @@ impl InsomniaAppView {
                 .filter(|row| !row.record.success)
                 .collect();
             failed.sort_unstable_by_key(|row| row.record.number);
+            if let Some(inputs) = &mut plan.inputs {
+                Arc::make_mut(inputs).retry(failed.iter().map(|row| row.record.number));
+            }
             plan.order = failed.iter().map(|row| row.record.target).collect();
             if plan.order.is_empty() {
                 return;
@@ -403,19 +551,30 @@ impl InsomniaAppView {
                 )
             })
             .count();
+        let actions = plan
+            .targets
+            .iter()
+            .filter(|t| !t.step.rules.actions.empty())
+            .count();
         let prod = self.is_production();
-        if writes > 0 || prod {
+        if writes > 0 || prod || actions > 0 {
             let detail = format!(
-                "{} · {} HTTP · {} {}",
-                plan.env.as_ref().map_or("—", |e| e.name.as_str()),
+                "{}\n{} HTTP, {} {}\n{} {}",
+                plan.env
+                    .as_ref()
+                    .map_or_else(|| tr("No environment"), |e| e.name.as_str()),
                 plan.order.len(),
                 writes,
-                tr("potential writes")
+                tr("potential writes"),
+                actions,
+                tr("steps with temporary variable actions")
             );
             let prompt = w.prompt(
                 PromptLevel::Warning,
                 tr(if prod {
                     "Run against production?"
+                } else if actions > 0 {
+                    "Allow step actions for this run?"
                 } else {
                     "Run requests that may change data?"
                 }),
@@ -448,7 +607,9 @@ impl InsomniaAppView {
         w.focus(&self.root, cx);
         let r = self.runner.as_mut().unwrap();
         let (pause, paused) = watch::channel(false);
-        let (tx, mut rx) = mpsc::channel(128);
+        let (tx, rx) = mpsc::channel(128);
+        let (updates, mut batches) = mpsc::channel(1);
+        let collector = tokio::spawn(engine::collect(rx, updates));
         let plan = Arc::new(plan);
         let job = tokio::spawn(engine::run(self.services.clone(), plan.clone(), paused, tx));
         r.job = Some(Job {
@@ -458,8 +619,10 @@ impl InsomniaAppView {
         r.report = Some(Report {
             plan,
             rows: Vec::new(),
-            started: Instant::now(),
+            timings: Vec::new(),
             elapsed: Duration::ZERO,
+            summary: String::new(),
+            failed: 0,
             stopped: false,
             selected: None,
             detail: None,
@@ -467,13 +630,17 @@ impl InsomniaAppView {
         r.message = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let mut batch = Vec::new();
-            while rx.recv_many(&mut batch, 256).await != 0 {
+            while let Some(mut batch) = batches.recv().await {
                 if this
                     .update(cx, |v, cx| {
                         if let Some(report) = v.runner.as_mut().and_then(|r| r.report.as_mut()) {
+                            report.failed += batch.iter().filter(|row| !row.record.success).count();
+                            report
+                                .timings
+                                .extend(batch.iter().map(|row| row.record.elapsed_ms));
+                            report.elapsed = batch.last().unwrap().finished;
                             report.rows.append(&mut batch);
-                            report.elapsed = report.started.elapsed();
+                            report.summary = report.stats();
                             cx.notify();
                         }
                     })
@@ -481,9 +648,14 @@ impl InsomniaAppView {
                 {
                     return;
                 }
-                tokio::time::sleep(Duration::from_millis(32)).await;
             }
-            let result = job.await;
+            let result = match collector.await {
+                Ok(()) => job.await,
+                Err(e) => {
+                    job.abort();
+                    Err(e)
+                }
+            };
             let _ = this.update(cx, |v, cx| {
                 if let Some(r) = &mut v.runner {
                     r.job = None;

@@ -32,6 +32,21 @@ pub struct Request {
     pub auth: Option<Auth>,
 }
 
+impl Default for Request {
+    fn default() -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            name: "Untitled".into(),
+            url: String::new(),
+            method: SomniaMethod::Get,
+            headers: Headers { entries: vec![] },
+            query: vec![],
+            auth: None,
+            body: None,
+        }
+    }
+}
+
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone)]
 pub struct Headers {

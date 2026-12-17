@@ -7,12 +7,16 @@ rust-version.workspace = true
 
 [dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.12" }
+insomnia-advanced-auth = { path = "../advanced-auth" }
 insomnia-application = { workspace = true }
+insomnia-mcp = { path = "../mcp" }
 insomnia-plugin-host = { workspace = true }
+insomnia-protocol-grpc = { path = "../protocol-grpc" }
 insomnia-domain = { workspace = true, features = ["serde"] }
 serde = { version="1", features=["derive","rc"] }
 time = {version = "0.3", features = ["formatting"]}
 quick-xml="0.41"
+graphql-parser="0.4.1"
 sxd-document="0.3"
 sxd-xpath="0.4"
 tempfile="3"
@@ -21,10 +25,14 @@ image = { version = "0.25", default-features=false, features=["jpeg","png","webp
 base64="0.23"
 serde_json_path = { version = "0.7", default-features = false }
 serde_json = "1.0.157"
+jsonschema = { version = "0.66.1", default-features = false }
 uuid = { version = "1.26.1", features = ["v4","serde"] }
 gpui-component = { version = "=0.9.1", features = ["tree-sitter"] }
-tokio = { version = "1", features = ["rt", "time", "fs", "sync", "macros"] }
+tokio = { version = "1", features = ["rt", "time", "fs", "sync", "macros", "net", "io-util"] }
 shlex = "2"
+csv = "1.4"
 similar = "2.7"
+sha2 = "0.10"
 url = "2"
 gpui-kit-assets = "=0.9.1"
+rustsomnia-sync = { path = "../sync" }

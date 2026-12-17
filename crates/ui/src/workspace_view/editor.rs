@@ -120,14 +120,68 @@ impl InsomniaAppView {
                     })),
             )
         }
-        let view = column().flex_1().gap_2().child(bar);
+        use automation::Policy;
+        let mut modes = row().flex_wrap().gap_1();
+        for (name, mode) in [
+            ("Inherit", Policy::Inherit),
+            ("Request only", Policy::Own),
+            ("Disable auth", Policy::Off),
+        ] {
+            modes = modes.child(
+                btn(name, tr(name), name)
+                    .selected(self.auth_policy(id) == mode)
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        v.desktop.auth_modes.insert(v.profile_key(id), mode);
+                        v.revision += 1;
+                        cx.notify();
+                    })),
+            );
+        }
+        if let Some(folder) = t.folder {
+            let key = self.profile_key(folder);
+            let shared = self.desktop.shared_logins.contains_key(&key);
+            if shared
+                || self
+                    .desktop
+                    .profiles
+                    .get(&self.profile_key(id))
+                    .is_some_and(|p| p.oauth.is_some())
+            {
+                let label = if shared {
+                    "Stop sharing OAuth"
+                } else {
+                    "Share OAuth with folder"
+                };
+                modes = modes.child(btn("folder-login", tr(label), label).on_click(cx.listener(
+                    move |v, _, _, cx| {
+                        if v.profile_key(folder) != key {
+                            return;
+                        }
+                        if shared {
+                            v.desktop.shared_logins.remove(&key);
+                        } else {
+                            v.desktop.shared_logins.insert(key.clone(), id);
+                        }
+                        v.revision += 1;
+                        cx.notify();
+                    },
+                )));
+            }
+        }
+        let view = column().flex_1().gap_2().child(modes);
+        if self.auth_policy(id) == Policy::Off {
+            return view.child(tr(
+                "Request and folder authorization disabled for this environment",
+            ));
+        }
+        let view = view.child(bar);
         let line = |label: &'static str, f: &Field| {
             row()
                 .child(div().w(px(90.)).child(label))
                 .child(input(f, label))
         };
         match t.auth {
-            AuthMode::None => view.child("No authentication configured."),
+            AuthMode::None => view.child(tr("No explicit request credentials")),
             AuthMode::Basic => view
                 .child(line("Username", &t.user))
                 .child(line("Password", &t.password)),
@@ -159,6 +213,9 @@ impl InsomniaAppView {
     }
 
     fn body_view(&self, t: &Tab, cx: &Cx) -> gpui::Div {
+        if let Some(g) = &t.graphql {
+            return g.view(t, self.graph_scope(t, cx), cx);
+        }
         let id = t.id;
         let current = t.format;
         let view = cx.weak_entity();
@@ -188,6 +245,15 @@ impl InsomniaAppView {
             .flex_shrink_0()
             .justify_between()
             .child(picker)
+            .when(
+                matches!(current, Format::Json | Format::None | Format::Raw),
+                |bar| {
+                    bar.child(
+                        btn("graphql", "GraphQL", "Edit as GraphQL POST")
+                            .on_click(cx.listener(move |v, _, w, cx| v.edit_graph(id, w, cx))),
+                    )
+                },
+            )
             .when(current == Format::Json, |s| {
                 s.child(command(Action::FormatBody, "Format", cx))
             });
@@ -367,21 +433,24 @@ impl InsomniaAppView {
                 let mut strip = row().flex_shrink_0().id("complete-url").overflow_x_scroll();
                 for (i, key) in choices.into_iter().enumerate() {
                     strip = strip.child(
-                        btn(("completion", i), key.clone(), "Insert URL variable").on_click(
-                            cx.listener(move |v, _, w, cx| {
-                                if let Some(t) = v.tab(id) {
-                                    let old = read(&t.url, cx);
-                                    if let Some((head, _)) = old.rsplit_once("{{") {
-                                        let next = format!("{head}{{{{{key}}}}}");
-                                        t.url.update(cx, |x, cx| {
-                                            x.set_value(next, w, cx);
-                                            x.focus(w, cx)
-                                        });
-                                        v.changed(id, cx)
-                                    }
+                        btn(
+                            ("completion", i),
+                            format!("{}  ({})", key, self.variable_source(&key)),
+                            "Insert URL variable",
+                        )
+                        .on_click(cx.listener(move |v, _, w, cx| {
+                            if let Some(t) = v.tab(id) {
+                                let old = read(&t.url, cx);
+                                if let Some((head, _)) = old.rsplit_once("{{") {
+                                    let next = format!("{head}{{{{{key}}}}}");
+                                    t.url.update(cx, |x, cx| {
+                                        x.set_value(next, w, cx);
+                                        x.focus(w, cx)
+                                    });
+                                    v.changed(id, cx)
                                 }
-                            }),
-                        ),
+                            }
+                        })),
                     )
                 }
                 s.child(strip)
@@ -531,6 +600,20 @@ impl InsomniaAppView {
                 })
                 .child(command(Action::FullResponse, "⤢", cx)),
         )
+        .when_some(
+            t.graphql
+                .as_ref()
+                .and_then(|_| r.document().and_then(graphql::errors)),
+            |el, msg| {
+                el.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.danger)
+                        .truncate()
+                        .child(msg),
+                )
+            },
+        )
         .when(t.running.is_some(), |el| {
             el.child(
                 div()
@@ -548,6 +631,33 @@ impl InsomniaAppView {
                     .child(format!("{e} · showing previous response")),
             )
         })
+        .when(
+            t.method == SomniaMethod::Get
+                && t.running.is_none()
+                && r.can_compare(t.revision, self.scope().1),
+            |s| {
+                s.child(
+                    row()
+                        .gap_1()
+                        .flex_shrink_0()
+                        .child(
+                            btn(
+                                "compare-get",
+                                tr("Send GET and compare"),
+                                "Send GET and compare",
+                            )
+                            .selected(true)
+                            .on_click(cx.listener(|v, _, w, cx| v.send_comparison(w, cx))),
+                        )
+                        .child(div().flex_1().truncate().text_xs().child(format!(
+                                "{} → {}",
+                                r.environment,
+                                self.environment()
+                                    .map_or_else(|| tr("No environment"), |e| e.name.as_str())
+                            ))),
+                )
+            },
+        )
         .child(bar)
         .when(res.full_body.is_some(), |el| {
             el.child(

@@ -13,6 +13,7 @@ use insomnia_domain::{Collection, Environment, EnvironmentValue, Request, Worksp
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use uuid::Uuid;
 
+mod edits;
 #[cfg(test)]
 mod request_moves;
 
@@ -24,6 +25,8 @@ use crate::{
     schema::{apply_pragmas, migrate},
     secrets,
 };
+
+mod recovery;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SqliteStorageError {
@@ -74,6 +77,25 @@ impl SqliteWorkspaceRepository {
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
         })
+    }
+
+    pub async fn workspace_directory(
+        &self,
+    ) -> Result<Vec<insomnia_domain::WorkspaceSummary>, StorageError> {
+        self.run_blocking(|conn| {
+            let mut query = conn
+                .prepare_cached("SELECT id,name FROM workspaces ORDER BY created_at ASC,id ASC")?;
+            let mut rows = query.query([])?;
+            let mut entries = Vec::new();
+            while let Some(row) = rows.next()? {
+                entries.push(insomnia_domain::WorkspaceSummary {
+                    id: parse_uuid(&row.get::<_, String>(0)?, "workspaces.id")?,
+                    name: row.get(1)?,
+                });
+            }
+            Ok(entries)
+        })
+        .await
     }
 
     pub fn open_in_memory() -> Result<Self, SqliteStorageError> {
@@ -137,7 +159,7 @@ impl SqliteWorkspaceRepository {
         request: Request,
     ) -> Result<(), StorageError> {
         self.run_blocking(move |conn| {
-            let headers = secrets::seal(serialize_headers(&request.headers)?)?;
+            let headers = store_headers(&request.headers)?;
             let auth = serialize_auth(request.auth.as_ref())?
                 .map(secrets::seal)
                 .transpose()?;
@@ -205,17 +227,24 @@ impl SqliteWorkspaceRepository {
     }
 }
 
+mod details;
+
 impl WorkspaceRepository for SqliteWorkspaceRepository {
     async fn find_all(&self) -> Result<Vec<Workspace>, StorageError> {
         self.run_blocking(load_all_workspaces).await
     }
 
     async fn find_by_id(&self, id: Uuid) -> Result<Option<Workspace>, StorageError> {
-        self.run_blocking(move |conn| load_workspace_by_id(conn, id))
+        self.run_blocking(move |conn| load_workspace_by_id(conn, id, false))
             .await
     }
 
     async fn save(&self, workspace: &Workspace) -> Result<(), StorageError> {
+        if !workspace.unloaded.is_empty() {
+            return Err(StorageError::Other(
+                "Load request details before replacing a workspace".into(),
+            ));
+        }
         let workspace = workspace.clone();
         self.run_blocking(move |conn| save_workspace_tx(conn, &workspace))
             .await
@@ -361,6 +390,51 @@ fn save_workspace_tx(
     Ok(())
 }
 
+const INSERT_REQUEST: &str = "INSERT INTO requests (
+    id, workspace_id, collection_id, name, method, url,
+    headers_json, query_json, body_json, auth_json, position
+) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)";
+
+fn store_headers(headers: &insomnia_domain::Headers) -> Result<String, SqliteStorageError> {
+    if headers.entries.is_empty() {
+        return Ok("[]".into());
+    }
+    secrets::seal(serialize_headers(headers)?)
+}
+
+#[cfg(test)]
+mod header_storage;
+
+fn insert_request(
+    ins_req: &mut rusqlite::Statement<'_>,
+    workspace_id: &str,
+    col_id: &str,
+    position: i64,
+    req: &Request,
+) -> Result<(), SqliteStorageError> {
+    let headers_json = store_headers(&req.headers)?;
+    let query_json = serialize_query(&req.query)?;
+    let body_json = serialize_body(req.body.as_ref())?;
+    let auth_json = serialize_auth(req.auth.as_ref())?
+        .map(secrets::seal)
+        .transpose()?;
+
+    ins_req.execute(params![
+        req.id.to_string(),
+        workspace_id,
+        col_id,
+        req.name,
+        method_to_str(&req.method),
+        req.url,
+        headers_json,
+        query_json,
+        body_json,
+        auth_json,
+        position,
+    ])?;
+    Ok(())
+}
+
 fn insert_collections_recursive(
     tx: &Transaction<'_>,
     workspace_id: &str,
@@ -373,16 +447,8 @@ fn insert_collections_recursive(
         VALUES (?1, ?2, ?3, ?4, ?5)
         ",
     )?;
-    let mut ins_req = tx.prepare_cached(
-        "
-        INSERT INTO requests (
-            id, workspace_id, collection_id, name, method, url,
-            headers_json, query_json, body_json, auth_json, position
-        )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-        ",
-    )?;
 
+    let mut ins_req = tx.prepare_cached(INSERT_REQUEST)?;
     for (col_pos, col) in collections.iter().enumerate() {
         let col_id = col.id.to_string();
         ins_col.execute(params![
@@ -394,26 +460,7 @@ fn insert_collections_recursive(
         ])?;
 
         for (req_pos, req) in col.requests.iter().enumerate() {
-            let headers_json = secrets::seal(serialize_headers(&req.headers)?)?;
-            let query_json = serialize_query(&req.query)?;
-            let body_json = serialize_body(req.body.as_ref())?;
-            let auth_json = serialize_auth(req.auth.as_ref())?
-                .map(secrets::seal)
-                .transpose()?;
-
-            ins_req.execute(params![
-                req.id.to_string(),
-                workspace_id,
-                col_id,
-                req.name,
-                method_to_str(&req.method),
-                req.url,
-                headers_json,
-                query_json,
-                body_json,
-                auth_json,
-                req_pos as i64,
-            ])?;
+            insert_request(&mut ins_req, workspace_id, &col_id, req_pos as i64, req)?;
         }
 
         if !col.collections.is_empty() {
@@ -440,6 +487,7 @@ struct RawCollectionRow {
 fn load_workspace_by_id(
     conn: &mut Connection,
     id: Uuid,
+    outline: bool,
 ) -> Result<Option<Workspace>, SqliteStorageError> {
     let ws_id_str = id.to_string();
 
@@ -469,7 +517,7 @@ fn load_workspace_by_id(
             .transpose()?,
     };
 
-    let mut workspaces = assemble_workspaces(conn, vec![ws_meta], Some(&ws_id_str))?;
+    let mut workspaces = assemble_workspaces(conn, vec![ws_meta], Some(&ws_id_str), outline)?;
     Ok(workspaces.pop())
 }
 
@@ -504,7 +552,7 @@ fn load_all_workspaces(conn: &mut Connection) -> Result<Vec<Workspace>, SqliteSt
         return Ok(Vec::new());
     }
 
-    assemble_workspaces(conn, ws_metas, None)
+    assemble_workspaces(conn, ws_metas, None, false)
 }
 
 /// Загружает дерево без проблемы N+1: 4 плоских запроса по индексам и сборка графа в памяти за O(N).
@@ -512,6 +560,7 @@ fn assemble_workspaces(
     conn: &mut Connection,
     ws_metas: Vec<RawWorkspaceRow>,
     single_ws_id: Option<&str>,
+    outline: bool,
 ) -> Result<Vec<Workspace>, SqliteStorageError> {
     // 1. Загружаем переменные окружения
     let mut vars_by_env: HashMap<Uuid, HashMap<String, EnvironmentValue>> = HashMap::new();
@@ -617,75 +666,12 @@ fn assemble_workspaces(
     }
 
     let mut requests_by_col: HashMap<Uuid, Vec<Request>> = HashMap::new();
-    {
-        let query = if single_ws_id.is_some() {
-            "
-            SELECT id, collection_id, name, method, url, headers_json, query_json, body_json, auth_json
-            FROM requests
-            WHERE workspace_id = ?1
-            ORDER BY position ASC
-            "
-        } else {
-            "
-            SELECT id, collection_id, name, method, url, headers_json, query_json, body_json, auth_json
-            FROM requests
-            ORDER BY position ASC
-            "
-        };
-        let mut stmt = conn.prepare_cached(query)?;
-        let mut map_req = |row: &rusqlite::Row<'_>| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, String>(4)?,
-                row.get::<_, String>(5)?,
-                row.get::<_, String>(6)?,
-                row.get::<_, Option<String>>(7)?,
-                row.get::<_, Option<String>>(8)?,
-            ))
-        };
-
-        let raw_reqs = if let Some(ws_id) = single_ws_id {
-            stmt.query_map(params![ws_id], &mut map_req)?
-                .collect::<Result<Vec<_>, _>>()?
-        } else {
-            stmt.query_map([], &mut map_req)?
-                .collect::<Result<Vec<_>, _>>()?
-        };
-
-        for (
-            id_str,
-            col_id_str,
-            name,
-            method_str,
-            url,
-            headers_raw,
-            query_raw,
-            body_raw,
-            auth_raw,
-        ) in raw_reqs
-        {
-            let id = parse_uuid(&id_str, "requests.id")?;
-            let col_id = parse_uuid(&col_id_str, "requests.collection_id")?;
-            let method = str_to_method(&method_str).map_err(SqliteStorageError::Corrupted)?;
-            let headers = deserialize_headers(&secrets::open(headers_raw)?)?;
-            let query = deserialize_query(&query_raw)?;
-            let body = deserialize_body(body_raw.as_deref())?;
-            let auth = deserialize_auth(auth_raw.map(secrets::open).transpose()?.as_deref())?;
-
-            requests_by_col.entry(col_id).or_default().push(Request {
-                id,
-                name,
-                method,
-                url,
-                headers,
-                query,
-                body,
-                auth,
-            });
+    let mut unloaded = std::collections::HashSet::new();
+    for (folder, req) in details::read(conn, single_ws_id, outline, None)? {
+        if outline {
+            unloaded.insert(req.id);
         }
+        requests_by_col.entry(folder).or_default().push(req);
     }
 
     // 4. Загружаем коллекции и собираем иерархию произвольной глубины
@@ -750,6 +736,7 @@ fn assemble_workspaces(
             id: meta.id,
             name: meta.name,
             collections: root_cols_by_ws.remove(&meta.id).unwrap_or_default(),
+            unloaded: std::mem::take(&mut unloaded),
             environments: envs_by_ws.remove(&meta.id).unwrap_or_default(),
             active_environment: meta.active_environment,
         })
@@ -798,5 +785,32 @@ mod local_tests {
             .query_row("select payload from local_state", [], |r| r.get(0))
             .unwrap();
         assert!(!b.windows(12).any(|x| x == b"secret-draft"));
+    }
+}
+
+#[cfg(test)]
+mod directory_tests {
+    use super::*;
+    #[tokio::test]
+    async fn directory_and_selected_workspace_skip_unrelated_payloads() {
+        let db = SqliteWorkspaceRepository::open_in_memory().unwrap();
+        let first = Workspace::new("One");
+        let second = Workspace::new("Two");
+        db.save(&first).await.unwrap();
+        db.save(&second).await.unwrap();
+        db.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE workspaces SET active_environment_id='unreadable',created_at=1 WHERE id=?1",
+                [second.id.to_string()],
+            )
+            .unwrap();
+        let directory = db.workspace_directory().await.unwrap();
+        assert_eq!(directory.len(), 2);
+        assert_eq!(directory[0].id, second.id);
+        assert_eq!(directory[1].name, "One");
+        assert_eq!(db.find_by_id(first.id).await.unwrap().unwrap().name, "One");
+        assert!(db.find_by_id(second.id).await.is_err());
     }
 }

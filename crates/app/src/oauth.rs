@@ -58,9 +58,34 @@ fn nonce() -> Result<String, String> {
 fn challenge(verifier: &str) -> String {
     B64.encode(digest(&SHA256, verifier.as_bytes()))
 }
-fn callback(line: &str, redirect: &Url, state: &str, issuer: &str) -> Option<String> {
-    let path = line.split_whitespace().nth(1)?;
-    if !line.starts_with("GET /callback?") {
+#[derive(Debug, PartialEq, Eq)]
+enum Callback {
+    Code(String),
+    Refused(&'static str),
+}
+
+// Only a complete response for this attempt may finish the login, including a refusal.
+fn callback(request: &str, redirect: &Url, state: &str, issuer: &str) -> Option<Callback> {
+    let (headers, _) = request.split_once("\r\n\r\n")?;
+    let mut lines = headers.split("\r\n");
+    let (path, version) = lines.next()?.strip_prefix("GET ")?.split_once(' ')?;
+    if !matches!(version, "HTTP/1.1" | "HTTP/1.0")
+        || !path.starts_with("/callback?")
+        || path.contains('#')
+    {
+        return None;
+    }
+    let mut host = None;
+    for line in lines {
+        let (key, value) = line.split_once(':')?;
+        if key.trim() != key || key.is_empty() {
+            return None;
+        }
+        if key.eq_ignore_ascii_case("host") && host.replace(value.trim()).is_some() {
+            return None;
+        }
+    }
+    if host? != redirect.authority() {
         return None;
     }
     let url = redirect.join(path).ok()?;
@@ -73,18 +98,20 @@ fn callback(line: &str, redirect: &Url, state: &str, issuer: &str) -> Option<Str
             return None;
         }
     }
-    if params.get("state")? != state || params.contains_key("error") {
+    if params.get("state")? != state || params.get("iss").is_some_and(|iss| iss != issuer) {
         return None;
     }
-    if let Some(iss) = params.get("iss")
-        && iss != issuer
-    {
-        return None;
+    match (params.get("code"), params.get("error")) {
+        (Some(code), None) if !code.is_empty() => Some(Callback::Code(code.to_string())),
+        (None, Some(error)) if !error.is_empty() => {
+            Some(Callback::Refused(if error == "access_denied" {
+                "OAuth sign-in declined"
+            } else {
+                "OAuth sign-in failed"
+            }))
+        }
+        _ => None,
     }
-    params
-        .get("code")
-        .filter(|c| !c.is_empty())
-        .map(|s| s.to_string())
 }
 async fn exchange(endpoint: &str, params: &[(&str, &str)]) -> Result<Tokens, String> {
     let client = Client::builder()
@@ -184,33 +211,38 @@ pub async fn login(
                     }
                 }
                 let text = std::str::from_utf8(&buf[..len]).ok()?;
-                let mut lines = text.lines();
-                let first = lines.next()?;
-                let host = lines.find_map(|l| {
-                    let (k, v) = l.split_once(':')?;
-                    k.eq_ignore_ascii_case("host").then_some(v.trim())
-                })?;
-                if host != redirect.authority() {
-                    return None;
-                }
-                callback(first, &redirect, &state, &config.issuer)
+                callback(text, &redirect, &state, &config.issuer)
             })
             .await
             .ok()
             .flatten();
-            let msg = if parsed.is_some() {
-                "200 OK\r\n\r\nReturn to RustSomnia. You can close this tab."
-            } else {
-                "400 Bad Request\r\n\r\nAuthorization did not complete."
+            let (status, body) = match &parsed {
+                Some(Callback::Code(_)) => {
+                    ("200 OK", "Return to RustSomnia. You can close this tab.")
+                }
+                Some(Callback::Refused(_)) => (
+                    "200 OK",
+                    "Sign-in did not complete. You can close this tab.",
+                ),
+                None => ("400 Bad Request", "Invalid sign-in callback."),
             };
-            let _ = socket.write_all(format!("HTTP/1.1 {msg}").as_bytes()).await;
-            if let Some(code) = parsed {
-                break Ok::<_, &str>(code);
+            let reply = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\n\
+                 Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n\
+                 Connection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = timeout(Duration::from_secs(1), socket.write_all(reply.as_bytes())).await;
+            match parsed {
+                Some(Callback::Code(code)) => break Ok(code),
+                Some(Callback::Refused(reason)) => break Err(reason),
+                None => continue,
             }
         }
     })
     .await
     .map_err(|_| "OAuth sign-in timed out")??;
+    drop(listener);
     let tokens = exchange(
         &config.token,
         &[
@@ -233,7 +265,27 @@ pub async fn login(
     save(db, id, &grant)?;
     Ok(id)
 }
+fn grant_lock(id: Uuid) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    use std::{
+        collections::HashMap,
+        sync::{Arc, LazyLock, Mutex, Weak},
+    };
+    type Gate = tokio::sync::Mutex<()>;
+    static LOCKS: LazyLock<Mutex<HashMap<Uuid, Weak<Gate>>>> = LazyLock::new(Default::default);
+    let mut locks = LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(gate) = locks.get(&id).and_then(Weak::upgrade) {
+        return gate;
+    }
+    locks.retain(|_, gate| gate.strong_count() > 0);
+    let gate = Arc::new(Gate::new(()));
+    locks.insert(id, Arc::downgrade(&gate));
+    gate
+}
+
 pub async fn access(db: &Db, id: Uuid) -> Result<String, String> {
+    // Re-read after the previous waiter has saved a rotated refresh token.
+    let gate = grant_lock(id);
+    let _guard = gate.lock().await;
     let mut grant: Grant = serde_json::from_str(
         &db.read_local(&format!("oauth-v1/{id}"))?
             .ok_or("Sign in first")?,
@@ -256,6 +308,12 @@ pub async fn access(db: &Db, id: Uuid) -> Result<String, String> {
         grant.access = tokens.access_token;
         grant.refresh = tokens.refresh_token.or(grant.refresh);
         grant.expiry = tokens.expires_in.map(|n| now().saturating_add(n));
+        if db
+            .read_local(&format!("oauth-v1/{id}"))?
+            .is_none_or(|s| s.is_empty())
+        {
+            return Err("OAuth disconnected".into());
+        }
         save(db, id, &grant)?;
     }
     Ok(grant.access)
@@ -264,20 +322,146 @@ pub async fn access(db: &Db, id: Uuid) -> Result<String, String> {
 mod tests {
     use super::*;
     #[test]
+    fn concurrent_refreshes_share_a_gate_only_for_the_same_grant() {
+        let id = Uuid::new_v4();
+        let gate = grant_lock(id);
+        let busy = gate.try_lock().unwrap();
+        assert!(grant_lock(id).try_lock().is_err());
+        assert!(grant_lock(Uuid::new_v4()).try_lock().is_ok());
+        drop(busy);
+        assert!(grant_lock(id).try_lock().is_ok());
+    }
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn concurrent_callers_reread_the_updated_grant() {
+        let id = Uuid::new_v4();
+        let db = Db::open_in_memory().unwrap();
+        let mut grant = Grant {
+            client: "example".into(),
+            endpoint: "https://example.test/".into(),
+            access: String::new(),
+            refresh: None,
+            expiry: Some(0),
+        };
+        save(&db, id, &grant).unwrap();
+        let gate = grant_lock(id);
+        let guard = gate.lock().await;
+        let mut waiting = Box::pin(access(&db, id));
+        assert!(
+            timeout(Duration::from_millis(5), &mut waiting)
+                .await
+                .is_err()
+        );
+        grant.access = "updated".into();
+        grant.expiry = Some(now() + 600);
+        save(&db, id, &grant).unwrap();
+        drop(guard);
+        assert_eq!(waiting.await.unwrap(), "updated");
+    }
+
+    #[test]
     fn pkce_vector_and_callback() {
         assert_eq!(
             challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
             "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
         );
         let url = Url::parse("http://127.0.0.1:7452/callback").unwrap();
-        let parse = |line| callback(line, &url, "valid", "https://login.test");
+        let parse = |line: &str| {
+            callback(
+                &format!("{line}\r\nHost: {}\r\n\r\n", url.authority()),
+                &url,
+                "valid",
+                "https://login.test",
+            )
+        };
         assert_eq!(
-            parse("GET /callback?code=ok&state=valid HTTP/1.1").as_deref(),
-            Some("ok")
+            parse("GET /callback?code=ok&state=valid HTTP/1.1"),
+            Some(Callback::Code("ok".into()))
         );
         assert!(parse("GET /callback?code=ok&state=bad HTTP/1.1").is_none());
         assert!(parse("GET /callback?code=ok&state=valid&state=bad HTTP/1.1").is_none());
         assert!(parse("GET /callback?code=ok&state=valid&iss=https://bad.test HTTP/1.1").is_none());
         assert!(secure("http://login.test").is_err());
+    }
+
+    #[test]
+    fn only_unambiguous_callbacks_can_end_an_attempt() {
+        let redirect = Url::parse("http://127.0.0.1:7452/callback").unwrap();
+        let parse = |params: &str, headers: &str| {
+            callback(
+                &format!("GET /callback?{params} HTTP/1.1\r\n{headers}"),
+                &redirect,
+                "valid",
+                "https://login.test",
+            )
+        };
+        let host = "Host: 127.0.0.1:7452\r\n\r\n";
+        for params in [
+            "error=access_denied",
+            "error=access_denied&state=other",
+            "state=valid&error=access_denied&iss=https://other.test",
+            "state=valid&error=x&error=y",
+            "state=valid&error=x&code=y",
+            "state=valid&code=x&code=y",
+            "state=valid&error=",
+            "state=valid&error=x&iss=https://login.test&iss=https://login.test",
+        ] {
+            assert_eq!(parse(params, host), None);
+        }
+        for headers in [
+            "Host: 127.0.0.1:7452\r\n",
+            "Host: other.test\r\n\r\n",
+            "Host: 127.0.0.1:7452\r\nhOst: 127.0.0.1:7452\r\n\r\n",
+        ] {
+            assert_eq!(parse("state=valid&error=access_denied", headers), None);
+        }
+        assert_eq!(
+            parse("state=valid&error=private&error_description=private", host),
+            Some(Callback::Refused("OAuth sign-in failed"))
+        );
+    }
+
+    #[tokio::test]
+    async fn denial_ends_loopback_login_without_waiting_for_timeout() {
+        let db = Db::open_in_memory().unwrap();
+        let config = Login {
+            authorize: "https://login.test/auth".into(),
+            token: "https://login.test/token".into(),
+            issuer: "https://login.test".into(),
+            client: "example".into(),
+            scopes: String::new(),
+        };
+        let (tx, rx) = tokio::sync::oneshot::channel::<String>();
+        let browser = async {
+            let auth = Url::parse(&rx.await.unwrap()).unwrap();
+            let params: std::collections::HashMap<_, _> = auth.query_pairs().collect();
+            let redirect = Url::parse(&params["redirect_uri"]).unwrap();
+            assert_eq!(redirect.host_str(), Some("127.0.0.1"));
+            assert_eq!(params["code_challenge_method"], "S256");
+            for (state, expected) in [
+                ("wrong", "400 Bad Request"),
+                (params["state"].as_ref(), "200 OK"),
+            ] {
+                let mut stream = tokio::net::TcpStream::connect(redirect.authority())
+                    .await
+                    .unwrap();
+                let request = format!(
+                    "GET /callback?error=access_denied&error_description=private&state={state}&iss=https%3A%2F%2Flogin.test HTTP/1.1\r\nHost: {}\r\n\r\n",
+                    redirect.authority()
+                );
+                stream.write_all(request.as_bytes()).await.unwrap();
+                let mut reply = String::new();
+                stream.read_to_string(&mut reply).await.unwrap();
+                assert!(reply.starts_with(&format!("HTTP/1.1 {expected}")));
+                assert!(reply.contains("Cache-Control: no-store"));
+                assert!(!reply.contains("private") && !reply.contains(state));
+            }
+        };
+        let (result, ()) = timeout(Duration::from_secs(5), async {
+            tokio::join!(login(&db, config, tx), browser)
+        })
+        .await
+        .unwrap();
+        assert_eq!(result.unwrap_err(), "OAuth sign-in declined");
     }
 }

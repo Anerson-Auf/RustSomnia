@@ -46,9 +46,10 @@ enum Pick {
     Open(Uuid),
     Method(SomniaMethod),
     ForgetCookies(String, Option<String>),
-    Workspace(usize),
+    Workspace(Uuid),
     Environment(Option<Uuid>),
     Insert(String),
+    Base(Option<Uuid>),
     Folder(Uuid),
     Form(Form),
     New(Uuid),
@@ -81,13 +82,13 @@ impl Choices {
 
 #[derive(Default)]
 pub(super) struct SearchIndex {
-    workspace: Option<Uuid>,
+    workspace: Option<(Uuid, u64)>,
     items: std::sync::Arc<[Item]>,
     keys: Vec<String>,
     last: Option<(String, std::sync::Arc<[usize]>)>,
 }
 impl SearchIndex {
-    fn build(id: Uuid, collections: &[Collection]) -> Self {
+    fn build(id: Uuid, revision: u64, collections: &[Collection]) -> Self {
         let mut items_list = Vec::new();
         items(collections, "", Menu::Search, &mut items_list);
         let keys = items_list
@@ -100,7 +101,7 @@ impl SearchIndex {
             })
             .collect();
         Self {
-            workspace: Some(id),
+            workspace: Some((id, revision)),
             items: items_list.into(),
             keys,
             last: None,
@@ -151,14 +152,40 @@ pub(super) struct Panel {
     scroll: gpui::UniformListScrollHandle,
     error: Option<String>,
 }
+fn search_url(raw: &str) -> &str {
+    let url = raw.trim().split(['?', '#']).next().unwrap_or_default();
+    let rest = url
+        .strip_prefix("//")
+        .or_else(|| url.split_once("://").map(|(_, tail)| tail));
+    if let Some(tail) = rest
+        && tail.split('/').next().is_some_and(|s| s.contains('@'))
+    {
+        return tail
+            .split_once('@')
+            .map(|(_, s)| s.rsplit_once('@').map_or(s, |(_, host)| host))
+            .unwrap_or_default();
+    }
+    url
+}
 fn items(nodes: &[Collection], path: &str, menu: Menu, out: &mut Vec<Item>) {
     for c in nodes {
         let path = format!("{path}{}", c.name);
         if menu == Menu::Search {
             for r in &c.requests {
                 out.push(Item {
-                    label: format!("{}  {}", method(&r.method), r.name),
-                    detail: format!("{path}  ·  {}", r.url.split('?').next().unwrap_or_default()),
+                    label: format!(
+                        "{}  {}",
+                        method(&r.method),
+                        if r.name.contains("://")
+                            || r.name.trim_start().starts_with("//")
+                            || r.name == r.url
+                        {
+                            search_url(&r.name)
+                        } else {
+                            &r.name
+                        }
+                    ),
+                    detail: format!("{path}  {}", search_url(&r.url)),
                     action: Pick::Open(r.id),
                 })
             }
@@ -441,8 +468,8 @@ impl InsomniaAppView {
             Menu::Search | Menu::Favorites => {
                 let mut index = self.request_search.borrow_mut();
                 let ws = self.ws();
-                if index.workspace != Some(ws.id) {
-                    *index = SearchIndex::build(ws.id, &ws.collections)
+                if index.workspace != Some((ws.id, self.saved_revision)) {
+                    *index = SearchIndex::build(ws.id, self.saved_revision, &ws.collections)
                 }
                 let term = self
                     .panel
@@ -523,11 +550,11 @@ impl InsomniaAppView {
                 }
             }
             Menu::Workspaces => {
-                for (i, ws) in self.workspaces.iter().enumerate() {
+                for ws in &self.directory {
                     add(
                         &ws.name,
-                        if i == self.workspace { "Active" } else { "" },
-                        Pick::Workspace(i),
+                        if ws.id == self.ws().id { "Active" } else { "" },
+                        Pick::Workspace(ws.id),
                     )
                 }
                 add("New workspace…", "", Pick::Form(Form::Workspace))
@@ -550,13 +577,31 @@ impl InsomniaAppView {
                         Pick::Form(Form::Environment(Some(e.id))),
                     )
                 }
-                add("New environment…", "", Pick::Form(Form::Environment(None)))
+                add(
+                    tr("New environment…"),
+                    "",
+                    Pick::Form(Form::Environment(None)),
+                );
+                if self.base().is_some() {
+                    add(tr("Remove base environment"), "", Pick::Base(None));
+                }
+                for e in &self.ws().environments {
+                    add(
+                        &format!("{}  {}", tr("Use as base"), e.name),
+                        if self.base().is_some_and(|b| b.id == e.id) {
+                            tr("Current base")
+                        } else {
+                            tr("Public variables only")
+                        },
+                        Pick::Base(Some(e.id)),
+                    );
+                }
             }
             Menu::Variables => {
                 for key in ["$uuid", "$timestamp", "$random"] {
                     add(
                         key,
-                        "Generated at send",
+                        tr("Generated at send"),
                         Pick::Insert(format!("{{{{{key}}}}}")),
                     )
                 }
@@ -569,7 +614,11 @@ impl InsomniaAppView {
                         .collect::<Vec<_>>();
                     keys.sort();
                     for k in keys {
-                        add(&k, &env.name, Pick::Insert(format!("{{{{{k}}}}}")))
+                        add(
+                            &k,
+                            self.variable_source(&k),
+                            Pick::Insert(format!("{{{{{k}}}}}")),
+                        )
                     }
                 }
             }
@@ -619,6 +668,7 @@ impl InsomniaAppView {
         let previous = p.previous.clone();
         self.dismiss(w, cx);
         match action {
+            Pick::Base(id) => self.choose_base(id, cx),
             Pick::Recall(i) => {
                 if let Some(h) = self
                     .desktop
@@ -765,12 +815,10 @@ impl InsomniaAppView {
                     self.changed(id, cx)
                 }
             }
-            Pick::Workspace(i) => self.switch_workspace(i, w, cx),
+            Pick::Workspace(id) => self.open_workspace(id, w, cx),
             Pick::Environment(id) => {
                 self.repeat = None;
-                let mut ws = self.ws().clone();
-                ws.active_environment = id;
-                self.persist(ws, |_, _, _| {}, w, cx);
+                self.edit(WorkspaceEdit::SelectEnvironment(id), |_, _, _| {}, w, cx);
             }
             Pick::Insert(value) => {
                 if let Some(t) = self.current() {
@@ -828,7 +876,7 @@ impl InsomniaAppView {
                         .find(|e| e.id == id)
                         .map(|e| e.name.clone()),
                     Form::RenameFolder(id) => {
-                        folder_mut(&mut self.ws().collections.clone(), id).map(|c| c.name.clone())
+                        edits::folder(&self.ws().collections, id).map(|c| c.name.clone())
                     }
                     _ => None,
                 };
@@ -847,21 +895,13 @@ impl InsomniaAppView {
                         return;
                     }
                     let _ = this.update_in(cx, |v, w, cx| {
-                        fn remove(nodes: &mut Vec<Collection>, id: Uuid) -> bool {
-                            if let Some(pos) = nodes.iter().position(|c| {
-                                c.id == id && c.collections.is_empty() && c.requests.is_empty()
-                            }) {
-                                nodes.remove(pos);
-                                return true;
-                            }
-                            nodes.iter_mut().any(|c| remove(&mut c.collections, id))
-                        }
-                        let mut ws = v.ws().clone();
-                        if !remove(&mut ws.collections, id) {
+                        if !edits::folder(&v.ws().collections, id)
+                            .is_some_and(|c| c.collections.is_empty() && c.requests.is_empty())
+                        {
                             return v.note("Move the contents out of this folder first", true, cx);
                         }
-                        v.persist(
-                            ws,
+                        v.edit(
+                            WorkspaceEdit::DeleteEmptyFolder(id),
                             move |v, _, _| {
                                 for t in &mut v.tabs {
                                     if t.folder == Some(id) {
@@ -878,14 +918,49 @@ impl InsomniaAppView {
             }
         }
     }
+    fn open_workspace(&mut self, id: Uuid, w: &mut Window, cx: &mut Cx) {
+        if let Some(i) = self.workspaces.iter().position(|ws| ws.id == id) {
+            return self.switch_workspace(i, w, cx);
+        }
+        if !self.can_switch() {
+            return self.note(
+                "Finish requests and save or close drafts before switching",
+                true,
+                cx,
+            );
+        }
+        let services = self.services.clone();
+        self.writing = true;
+        let open = self.desktop.open_requests(id);
+        self.note(tr("Loading workspace…"), false, cx);
+        cx.spawn_in(w, async move |this, cx| {
+            let loaded = services.workspace_index(id, open).await;
+            let _ = this.update_in(cx, |v, w, cx| {
+                v.writing = false;
+                let Ok(ws) = loaded else {
+                    return v.note(tr("Could not load workspace"), true, cx);
+                };
+                if ws.id != id
+                    || v.panel.is_some()
+                    || v.browser.is_some()
+                    || v.runner_visible()
+                    || !v.can_switch()
+                {
+                    return v.note(tr("Workspace switch cancelled"), false, cx);
+                }
+                v.message = None;
+                let index = v.workspaces.len();
+                v.workspaces.push(ws);
+                v.switch_workspace(index, w, cx);
+            });
+        })
+        .detach();
+    }
     pub(super) fn switch_workspace(&mut self, i: usize, w: &mut Window, cx: &mut Cx) {
         if self.workspace == i {
             return;
         }
-        if self.runner_busy()
-            || self.writing
-            || self.tabs.iter().any(|t| t.dirty || t.running.is_some())
-        {
+        if !self.can_switch() {
             return self.note(
                 "Finish requests and save or close drafts before switching",
                 true,
@@ -893,13 +968,20 @@ impl InsomniaAppView {
             );
         }
         self.remember_tabs(cx, false);
+        self.inherited.take();
         self.closed.clear();
         self.runner = None;
         self.repeat = None;
+        self.git_sync = None;
         self.tabs.clear();
         self.active = None;
 
-        self.workspace = i;
+        // Keep the previous workspace for a quick switch back, with a fixed memory bound.
+        let previous = self.ws().id;
+        let active = self.workspaces[i].id;
+        self.workspaces
+            .retain(|ws| ws.id == active || ws.id == previous);
+        self.workspace = usize::from(self.workspaces[0].id != active);
         self.restore_tabs(w, cx);
         self.expanded = self.ws().collections.iter().map(|c| c.id).collect();
         w.focus(&self.root, cx);
@@ -918,7 +1000,7 @@ impl InsomniaAppView {
         if let Form::OAuth(id) | Form::Transport(id) = form {
             let key = self.profile_key(id);
             let mut profile = self.desktop.profiles.get(&key).cloned().unwrap_or_default();
-            if self.login_pending {
+            if self.login_pending.is_some() {
                 return self.panel_error("Wait for browser sign-in to finish", cx);
             }
             if matches!(form, Form::OAuth(_)) && name == "-" {
@@ -1065,8 +1147,7 @@ impl InsomniaAppView {
             self.dismiss(w, cx);
             return self.show(Menu::Keys, w, cx);
         }
-        let mut ws = self.ws().clone();
-        match form {
+        let edit = match form {
             Form::OAuth(_)
             | Form::Transport(_)
             | Form::Defaults(_)
@@ -1084,17 +1165,9 @@ impl InsomniaAppView {
                 return self.dismiss(w, cx);
             }
             Form::NewFolder(parent) => {
-                let c = Collection::new(name);
-                let id = c.id;
-                if let Some(parent) = parent {
-                    if let Some(node) = folder_mut(&mut ws.collections, parent) {
-                        node.collections.push(c)
-                    }
-                } else {
-                    ws.collections.push(c)
-                }
-                return self.persist(
-                    ws,
+                let id = Uuid::new_v4();
+                return self.edit(
+                    WorkspaceEdit::AddFolder { id, parent, name },
                     move |v, w, cx| {
                         v.expanded.insert(id);
                         if let Some(p) = parent {
@@ -1106,11 +1179,7 @@ impl InsomniaAppView {
                     cx,
                 );
             }
-            Form::RenameFolder(id) => {
-                if let Some(c) = folder_mut(&mut ws.collections, id) {
-                    c.name = name
-                }
-            }
+            Form::RenameFolder(id) => WorkspaceEdit::RenameFolder(id, name),
             Form::Workspace => {
                 if self.runner_busy() || self.tabs.iter().any(|t| t.dirty || t.running.is_some()) {
                     return self.panel_error("Save drafts and finish requests first", cx);
@@ -1145,15 +1214,10 @@ impl InsomniaAppView {
                         },
                     );
                 }
-                ws.active_environment = Some(env.id);
-                if let Some(old) = ws.environments.iter_mut().find(|e| e.id == env.id) {
-                    *old = env
-                } else {
-                    ws.environments.push(env)
-                }
+                WorkspaceEdit::SaveEnvironment(env)
             }
-        }
-        self.persist(ws, |v, w, cx| v.dismiss(w, cx), w, cx)
+        };
+        self.edit(edit, |v, w, cx| v.dismiss(w, cx), w, cx)
     }
     pub(super) fn panel_error(&mut self, msg: &str, cx: &mut Cx) {
         if let Some(p) = self.panel.as_mut() {
@@ -1593,9 +1657,11 @@ mod tests {
     }
     #[test]
     fn search_index_ten_thousand() {
-        let folder = fixture();
+        let mut folder = fixture();
+        folder.requests[0].url = "//user:private@example.test/items/0#private".into();
+        folder.requests[0].name = "https://user:private@example.test/zero?private".into();
         let last = folder.requests[9999].id;
-        let mut index = SearchIndex::build(Uuid::new_v4(), &[folder]);
+        let mut index = SearchIndex::build(Uuid::new_v4(), 0, &[folder]);
         let all = index.select("", None);
         assert_eq!(all.len(), 10000);
         assert!(all.items.iter().all(|i| !i.detail.contains("private")));
@@ -1634,7 +1700,7 @@ mod tests {
             "request 999",
             "request 9999",
         ];
-        let mut index = SearchIndex::build(Uuid::new_v4(), &collection);
+        let mut index = SearchIndex::build(Uuid::new_v4(), 0, &collection);
         let mut old = Vec::new();
         let mut cached = Vec::new();
         for _ in 0..5 {

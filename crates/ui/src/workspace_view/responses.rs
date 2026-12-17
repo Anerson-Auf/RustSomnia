@@ -68,6 +68,8 @@ fn jwt(text: &str) -> Option<String> {
 #[derive(Clone)]
 pub(super) struct Snapshot {
     body: Arc<str>,
+    environment: String,
+    ms: u64,
     status: u16,
     partial: bool,
     binary: bool,
@@ -140,6 +142,8 @@ pub(super) fn preview(result: &ExecutionResponse) -> Preview {
         },
         snapshot: Snapshot {
             body: body.into(),
+            environment: String::new(),
+            ms: result.elapsed.as_millis() as u64,
             status: result.status,
             partial,
             binary,
@@ -148,18 +152,7 @@ pub(super) fn preview(result: &ExecutionResponse) -> Preview {
     }
 }
 
-fn diff(old: &Snapshot, new: &Snapshot) -> String {
-    let mut out = format!("HTTP {} → HTTP {}\n", old.status, new.status);
-    if old.partial || new.partial {
-        out.push_str("Partial response · comparing previews only\n");
-    }
-    if old.binary || new.binary {
-        out.push_str("Binary comparison covers only the first 4 KiB\n");
-    }
-    out.push_str(&body_diff(&old.body, &new.body));
-    out
-}
-
+mod comparison;
 pub(super) fn body_diff(old: &str, new: &str) -> String {
     let mut out = String::new();
     if old == new {
@@ -201,6 +194,9 @@ pub(super) struct Response {
     pub page: usize,
     pub environment: String,
     previous: Option<Snapshot>,
+    pub get_source: Option<(u64, Option<Uuid>)>,
+    pub compare_request: Option<Uuid>,
+    ignore: Option<Field>,
     pages: [Option<Code>; 10],
     image: Option<Arc<gpui::Image>>,
     lines: Vec<String>,
@@ -212,9 +208,12 @@ pub(super) struct Response {
 }
 
 impl Response {
+    pub(super) fn document(&self) -> Option<&Value> {
+        self.json.as_ref()
+    }
     pub fn new(
         result: ExecutionResponse,
-        display: Preview,
+        mut display: Preview,
         previous: Option<Snapshot>,
         environment: String,
         w: &mut Window,
@@ -222,12 +221,16 @@ impl Response {
     ) -> Self {
         let highlight = display.json.is_some() && display.snapshot.body.len() <= 256 * 1024;
         let pretty = code(display.snapshot.body.to_string(), highlight, w, cx);
+        display.snapshot.environment = environment.clone();
         Self {
             result,
             snapshot: display.snapshot,
             page: 0,
             environment,
             previous,
+            get_source: None,
+            compare_request: None,
+            ignore: None,
             pages: [
                 Some(pretty),
                 None,
@@ -369,35 +372,54 @@ impl Response {
         }
         if self.page == DIFF && !self.lines.is_empty() {
             let theme = Theme::default();
-            return box_.child(
-                gpui::uniform_list(
-                    ("changes", self.generation.as_u128() as usize),
-                    self.lines.len(),
-                    cx.processor(move |v, range: std::ops::Range<usize>, _, _| {
-                        let Some(r) = v.tab(id).and_then(|t| t.response.as_ref()) else {
-                            return vec![];
-                        };
-                        range
-                            .filter_map(|i| r.lines.get(i))
-                            .map(|line| {
-                                let color = match line.as_bytes().first() {
-                                    Some(b'+') => theme.success,
-                                    Some(b'-') => theme.danger,
-                                    Some(b'@') => theme.accent_hover,
-                                    _ => theme.text_primary,
-                                };
-                                div()
-                                    .h(px(22.))
-                                    .truncate()
-                                    .text_xs()
-                                    .text_color(color)
-                                    .child(line.clone())
-                            })
-                            .collect()
-                    }),
-                )
-                .size_full(),
-            );
+            return box_
+                .when_some(self.ignore.as_ref(), |s, f| {
+                    s.child(
+                        row()
+                            .gap_1()
+                            .flex_shrink_0()
+                            .child(
+                                div().flex_1().child(
+                                    Input::new(f).small().aria_label(tr("Ignore JSON fields")),
+                                ),
+                            )
+                            .child(
+                                btn("apply-ignore", tr("Filter diff"), "Ignore JSON fields")
+                                    .on_click(cx.listener(move |v, _, w, cx| {
+                                        v.filter_comparison(id, w, cx)
+                                    })),
+                            ),
+                    )
+                })
+                .child(
+                    gpui::uniform_list(
+                        ("changes", self.generation.as_u128() as usize),
+                        self.lines.len(),
+                        cx.processor(move |v, range: std::ops::Range<usize>, _, _| {
+                            let Some(r) = v.tab(id).and_then(|t| t.response.as_ref()) else {
+                                return vec![];
+                            };
+                            range
+                                .filter_map(|i| r.lines.get(i))
+                                .map(|line| {
+                                    let color = match line.as_bytes().first() {
+                                        Some(b'+') => theme.success,
+                                        Some(b'-') => theme.danger,
+                                        Some(b'@') => theme.accent_hover,
+                                        _ => theme.text_primary,
+                                    };
+                                    div()
+                                        .h(px(22.))
+                                        .truncate()
+                                        .text_xs()
+                                        .text_color(color)
+                                        .child(line.clone())
+                                })
+                                .collect()
+                        }),
+                    )
+                    .size_full(),
+                );
         }
         if self.page == TREE {
             let Some(tree) = self.tree.as_ref() else {
@@ -447,6 +469,8 @@ impl InsomniaAppView {
             .unwrap_or_else(|| old.body.clone());
         r.previous = Some(Snapshot {
             body: body.into(),
+            environment: tr("History").to_owned(),
+            ms: old.elapsed,
             status: old.status,
             partial: old.partial,
             binary: old.body.contains('\0'),
@@ -562,12 +586,26 @@ impl InsomniaAppView {
                     return;
                 };
                 let new = r.snapshot.clone();
+                let ignore = read(
+                    r.ignore.get_or_insert_with(|| {
+                        field(
+                            "",
+                            tr("Ignore fields, e.g. request_id, timestamp"),
+                            false,
+                            w,
+                            cx,
+                        )
+                    }),
+                    cx,
+                );
                 let generation = r.generation;
                 r.comparing = true;
                 cx.spawn_in(w, async move |this, cx| {
-                    let text = tokio::task::spawn_blocking(move || diff(&old, &new))
-                        .await
-                        .unwrap_or_else(|_| "Could not compare responses".into());
+                    let text = tokio::task::spawn_blocking(move || {
+                        comparison::compare(&old, &new, &ignore)
+                    })
+                    .await
+                    .unwrap_or_else(|_| "Could not compare responses".into());
                     let _ = this.update_in(cx, |v, w, cx| {
                         if let Some(r) = v.tab(id).and_then(|t| t.response.as_mut())
                             && r.generation == generation
@@ -670,6 +708,7 @@ impl Tree {
 impl Node {
     fn render(&self, id: Uuid, index: usize, cx: &Cx) -> gpui::Div {
         let path = self.path.clone();
+        let pointer = path.clone();
         let branch = self.branch;
         let theme = Theme::default();
         row()
@@ -703,6 +742,13 @@ impl Node {
                         }
                     })),
             )
+            .when(!pointer.is_empty(), |el| {
+                el.child(
+                    btn(("json-rule", index), tr("Check"), "Step checks and outputs").on_click(
+                        cx.listener(move |v, _, w, cx| v.step_from_tree(id, &pointer, w, cx)),
+                    ),
+                )
+            })
             .child(
                 btn(
                     ("json-copy", index),
@@ -760,6 +806,8 @@ mod tests {
     fn diff_includes_status_and_both_sides() {
         let old = Snapshot {
             body: Arc::from("old\n"),
+            environment: "test".into(),
+            ms: 5,
             status: 200,
             partial: false,
             binary: false,
@@ -769,7 +817,7 @@ mod tests {
             status: 201,
             ..old.clone()
         };
-        let output = diff(&old, &new);
+        let output = comparison::compare(&old, &new, "");
         assert!(output.contains("-old") && output.contains("+new") && output.contains("201"));
     }
 }
