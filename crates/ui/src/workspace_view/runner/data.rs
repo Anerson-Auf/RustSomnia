@@ -173,7 +173,10 @@ impl Inputs {
             .collect();
         Ok(Self {
             table,
-            names,
+            names: names
+                .into_iter()
+                .map(|name| format!("row.{name}"))
+                .collect(),
             rows,
             session: Uuid::new_v4(),
         })
@@ -184,7 +187,7 @@ impl Inputs {
     pub(super) fn retry(&mut self, numbers: impl Iterator<Item = usize>) {
         self.rows = numbers.map(|n| self.rows[n - 1]).collect();
     }
-    fn bind(&self, index: usize, env: &mut Option<Environment>) {
+    pub(super) fn bind(&self, index: usize, env: &mut Option<Environment>) {
         let e = env.get_or_insert_with(|| Environment {
             id: self.session,
             name: "Runner".into(),
@@ -192,7 +195,7 @@ impl Inputs {
         });
         for (name, value) in self.names.iter().zip(&self.table.rows[self.rows[index]]) {
             e.variables.insert(
-                format!("row.{name}"),
+                name.clone(),
                 EnvironmentValue {
                     value: value.clone(),
                     enabled: true,
@@ -200,17 +203,6 @@ impl Inputs {
                 },
             );
         }
-    }
-}
-
-impl Plan {
-    pub(super) fn for_row(self: &Arc<Self>, index: usize) -> Arc<Self> {
-        let Some(data) = &self.inputs else {
-            return self.clone();
-        };
-        let mut step = (**self).clone();
-        data.bind(index, &mut step.env);
-        Arc::new(step)
     }
 }
 

@@ -214,6 +214,9 @@ impl Outputs {
     }
     pub(super) fn environment(&self, plan: &Plan, index: usize) -> Option<Environment> {
         let mut env = plan.env.clone();
+        if let Some(data) = &plan.inputs {
+            data.bind(index, &mut env);
+        }
         if plan.chained {
             let env = env.get_or_insert_with(|| Environment {
                 id: self.id,
