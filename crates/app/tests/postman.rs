@@ -8,6 +8,34 @@ fn event(phase: &str, src: &str) -> Value {
     json!({"listen":phase,"script":{"exec":[src]}})
 }
 
+#[test]
+fn runs_a_mirror_offline_and_rejects_mismatched_bindings() {
+    let run = Run::new();
+    let server = run.server(1);
+    let mut doc = json!({"binding":{"collection":"c","environment":"e","globals":null,"region":"us","packages":{}},
+        "resources":{"collection":{"info":{"name":"Store","_postman_id":"c"},"item":[
+            {"id":"a","name":"read","request":{"method":"GET","url":"{{base_url}}/{{tier}}"}}]},
+            "environment":{"name":"Dev","values":[{"key":"tier","value":"demo"}]}}});
+    for expected in [0, 2] {
+        std::fs::write(run.dir.path().join("mirror.json"), doc.to_string()).unwrap();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_rustsomnia-run"));
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+        let output = cmd
+            .current_dir(run.dir.path())
+            .env_remove("POSTMAN_API_KEY")
+            .args(["--postman-local", "mirror.json", "--origin", &run.origin])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(expected), "{output:?}");
+        doc["binding"]["collection"] = json!("other");
+    }
+    assert!(server.join().unwrap()[0].starts_with("GET /demo "));
+}
+
 struct Run {
     dir: tempfile::TempDir,
     listener: TcpListener,

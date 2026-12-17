@@ -1,6 +1,29 @@
 # Run a collection from Postman Cloud
 
-Use a Postman API key with access to the selected resources. Supply it to the process as `POSTMAN_API_KEY` through your secret manager. The Runner calls the [Postman API](https://learning.postman.com/api-docs/api-reference/) over HTTPS. Downloads use the account's API quota. The CLI keeps inputs in memory and never uploads changes. The collection's own requests still run against your chosen origin.
+Use a Postman API key with access to the selected resources. Supply it to the process as `POSTMAN_API_KEY` through your secret manager. The Runner calls the [Postman API](https://learning.postman.com/api-docs/api-reference/) over HTTPS. Downloads use the account's API quota. The run and list commands keep inputs in memory. Only the sync command can upload edits. The collection's own requests still run against your chosen origin.
+
+## Two-way sync
+
+Use a private directory outside source control. The editable mirror and its `.base` file contain collection data, scripts and shared variables in plain text. Protect both as secrets. The API key comes from the environment. The command never executes the downloaded scripts.
+
+```powershell
+rustsomnia-run --postman-sync cloud.json shop.json
+rustsomnia-run --postman-sync cloud.json shop.json --apply
+rustsomnia-run --postman-local shop.json --origin https://api.example.com
+```
+
+The first command previews the changes. The second saves the selected collection, environment, workspace globals and team packages. The third runs the local copy without a Postman account connection. The collection still sends requests to the specified origin. Review its scripts before adding `--allow-scripts`.
+
+Edit `resources` in the mirror. Keep `binding`, the original item IDs and the adjacent `.base` file intact. Use a new path when changing the manifest. Collection items and responses merge by ID, variables by key. Unidentified arrays such as script lines merge as one value. A changed field on both sides stops the run before uploading. Inspect both copies and pass `--resolve local` or `--resolve remote` for conflicting values. Conflicting order changes use the chosen array. Run without `--apply` to preview the decision.
+
+```powershell
+rustsomnia-run --postman-sync cloud.json shop.json --apply --allow-writes
+rustsomnia-run --postman-sync cloud.json shop.json --apply --allow-writes --watch 300
+```
+
+Uploads require `--allow-writes`. Review removals before adding `--allow-deletions`. Sync updates existing resources only. It never deletes a cloud collection, workspace or environment. Team packages support changes to the script and description. The command does not upload Local Vault values, run-time edits made by scripts or dataset rows.
+
+Watch polls at the requested interval in seconds, from 30 to 86400. Stop with Ctrl+C. Errors or conflicts stop polling. A lock prevents two writers from syncing the same path. Each pass reads every selected resource. Uploads recheck the remote content, use a strong ETag when available and fetch the result again. Without a conditional write, a concurrent edit between the last read and write may still be lost. There is no transaction across Postman resources. After an interrupted pass review the plan again. The baseline advances only after every write has been confirmed.
 
 ## Find resource IDs
 

@@ -14,7 +14,7 @@ mod kafka;
 mod cloud;
 #[path = "rustsomnia-run/views.rs"]
 mod views;
-const USAGE: &str = "rustsomnia-run --postman-list RESOURCE [--region us|eu] [--workspace ID] [--cursor VALUE | --offset N]\nrustsomnia-run --postman-cloud MANIFEST.json --origin URL [OPTIONS]\nrustsomnia-run --install-postman-sandbox\nrustsomnia-run COLLECTION.json --origin URL [--env-file FILE] [--postman-globals FILE] [--vault-env NAME=VARIABLE] [--postman-packages FILE] [--postman-datasets FILE] [--postman-cli PATH --postman-view ALIAS=DATASET_ID/VIEW] [--checks FILE | --scenario FILE] [--junit FILE] [--visualizer FILE] [--status 2xx] [--content-type MIME] [--timeout SECONDS] [--concurrency N] [--allow-writes] [--allow-actions] [--allow-scripts | --skip-postman-scripts]";
+const USAGE: &str = "rustsomnia-run --postman-sync MANIFEST.json MIRROR.json [--apply] [--allow-writes] [--allow-deletions] [--resolve local|remote] [--watch SECONDS]\nrustsomnia-run --postman-local MIRROR.json --origin URL [OPTIONS]\nrustsomnia-run --postman-list RESOURCE [--region us|eu] [--workspace ID] [--cursor VALUE | --offset N]\nrustsomnia-run --postman-cloud MANIFEST.json --origin URL [OPTIONS]\nrustsomnia-run --install-postman-sandbox\nrustsomnia-run COLLECTION.json --origin URL [--env-file FILE] [--postman-globals FILE] [--vault-env NAME=VARIABLE] [--postman-packages FILE] [--postman-datasets FILE] [--postman-cli PATH --postman-view ALIAS=DATASET_ID/VIEW] [--checks FILE | --scenario FILE] [--junit FILE] [--visualizer FILE] [--status 2xx] [--content-type MIME] [--timeout SECONDS] [--concurrency N] [--allow-writes] [--allow-actions] [--allow-scripts | --skip-postman-scripts]";
 
 fn read(path: &str, max: u64) -> Result<Vec<u8>, &'static str> {
     let mut bytes = Vec::new();
@@ -70,6 +70,9 @@ async fn run() -> Result<bool, &'static str> {
         .collect::<Result<Vec<_>, _>>()?
         .into_iter();
     let path = args.next().ok_or(USAGE)?;
+    if path == "--postman-sync" {
+        return cloud::synchronize(args).await;
+    }
     if path == "--postman-list" {
         return cloud::list(args).await;
     }
@@ -104,7 +107,7 @@ async fn run() -> Result<bool, &'static str> {
         rules: None,
         scenario: None,
     };
-    let manifest = if path == "--postman-cloud" {
+    let manifest = if matches!(path.as_str(), "--postman-cloud" | "--postman-local") {
         Some(args.next().ok_or(USAGE)?)
     } else {
         None
@@ -218,8 +221,12 @@ async fn run() -> Result<bool, &'static str> {
         batch::verify_postman()?;
     }
     let bytes = if let Some(file) = manifest {
-        let config = cloud::Config::parse(&read(&file, 64 * 1024)?)?;
-        let source = config.download(options.allow_scripts).await?;
+        let source = if path == "--postman-local" {
+            cloud::local(std::path::Path::new(&file), options.allow_scripts)?
+        } else {
+            let config = cloud::Config::parse(&read(&file, 64 * 1024)?)?;
+            config.download(options.allow_scripts).await?
+        };
         options.globals = source.globals;
         for (k, v) in source.environment {
             options.variables.entry(k).or_insert(v);

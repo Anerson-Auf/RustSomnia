@@ -42,8 +42,6 @@ ring = "0.17"
 serde = {version="1",features=["derive"]}
 base64="0.23"
 semver = "1"
-
-[dev-dependencies]
 tempfile = "3"
 
 [build-dependencies]
