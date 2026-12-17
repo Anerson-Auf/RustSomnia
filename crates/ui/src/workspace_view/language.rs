@@ -414,6 +414,14 @@ pub(super) fn tr(text: &str) -> &str {
         "Copy redacted cURL" => "Скопировать cURL без значений",
         "Git sync" => "Синхронизация Git",
         "Git conflict" => "Конфликт Git",
+        "Use the remote destination and request data together?" => {
+            "Взять адрес и данные запроса из Git вместе?"
+        }
+        "Use the local destination and request data together?" => {
+            "Оставить локальный адрес и данные запроса вместе?"
+        }
+        "Use the remote value for this field?" => "Взять значение этого поля из Git?",
+        "Use the local value for this field?" => "Оставить локальное значение этого поля?",
         "Git paused" => "Git приостановлен",
         "Syncing…" => "Синхронизация…",
         "Sync name" => "Имя ветки",

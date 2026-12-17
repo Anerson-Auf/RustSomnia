@@ -24,6 +24,8 @@ Environments, cookies managed by the client, history and transport profiles stay
 
 Sync waits for saved, idle tabs before replacing local collections. If both copies changed, RustSomnia decrypts the shared ancestor, checks its digest and matches requests and folders by ID. Independent edits and separate additions can merge automatically. A changed destination combined with someone else's payload or credentials always needs review.
 
-For conflicting edits, the panel shows the first affected ID prefix and field without any field values. Manual resolution chooses a complete snapshot. Back up any changes you want to keep. Choose `Keep local` to append your version or `Use remote` to replace all local collections. Confirm the choice. A changed revision or local edit invalidates the choice.
+For conflicting edits, the panel shows the first affected ID prefix and field without any field values. For a field conflict, choose Keep local or Use remote for the displayed field. The next conflict appears before any changes are published. Independent edits are preserved. A change of destination and a concurrent change to the request data require choosing the complete destination and payload together.
+
+Structural conflicts such as deleting a modified request still require choosing a full snapshot. The confirmation explicitly says when it will replace all saved collections. Back up local changes before replacing them. A new remote revision or local edit invalidates pending decisions.
 
 For an access error or rejected push, check the repository and choose `Sync now`. A deleted branch, a rewritten history or a gap beyond the 256-commit ancestry check pauses sync. Inspect the history before reconnecting. To start over, use a fresh branch name and a new key.

@@ -312,7 +312,19 @@ impl InsomniaAppView {
             return;
         };
         let token = a.token;
-        let msg = if remote {
+        let msg = if mark.destination_choice() {
+            if remote {
+                "Use the remote destination and request data together?"
+            } else {
+                "Use the local destination and request data together?"
+            }
+        } else if mark.field_choice() {
+            if remote {
+                "Use the remote value for this field?"
+            } else {
+                "Use the local value for this field?"
+            }
+        } else if remote {
             "Replace saved collections with the remote copy? Local changes will be lost."
         } else {
             "Publish local collections as the next revision of this branch?"
@@ -320,7 +332,7 @@ impl InsomniaAppView {
         let response = w.prompt(
             PromptLevel::Warning,
             tr(msg),
-            None,
+            mark.field_choice().then_some(mark.detail.as_str()),
             &[tr("Cancel"), tr("Continue")],
             cx,
         );

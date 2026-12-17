@@ -196,11 +196,24 @@ fn same_name_distinct_ids_field_conflicts_and_unsafe_combinations() {
     let mut b = base.clone();
     a[0].requests[0].name = "First".into();
     b[0].requests[0].body = Some(Body::Raw("private".into()));
-    assert_eq!(combine(&base, &a, &b).unwrap()[0].requests[0].name, "First");
+    assert_eq!(
+        combine(&Default::default(), &base, &a, &b).unwrap()[0].requests[0].name,
+        "First"
+    );
     a[0].requests[0].url = "https://other.example.test".into();
-    assert_eq!(combine(&base, &a, &b).unwrap_err().field, "destination");
+    assert_eq!(
+        combine(&Default::default(), &base, &a, &b)
+            .unwrap_err()
+            .field,
+        "destination"
+    );
     a[0].requests.clear();
-    assert_eq!(combine(&base, &a, &b).unwrap_err().field, "delete/edit");
+    assert_eq!(
+        combine(&Default::default(), &base, &a, &b)
+            .unwrap_err()
+            .field,
+        "delete/edit"
+    );
     let mut a = base.clone();
     let mut b = base.clone();
     for tree in [&mut a, &mut b] {
@@ -208,9 +221,100 @@ fn same_name_distinct_ids_field_conflicts_and_unsafe_combinations() {
             .requests
             .push(sample("https://example.test").remove(0).requests.remove(0));
     }
-    let merged = combine(&base, &a, &b).unwrap();
+    let merged = combine(&Default::default(), &base, &a, &b).unwrap();
     assert_eq!(merged[0].requests.len(), 3);
     assert_ne!(merged[0].requests[1].id, merged[0].requests[2].id);
+}
+
+#[tokio::test]
+async fn choose_fields_without_discarding_the_other_replica_changes() {
+    let dir = remote();
+    let config = Config::new(dir.path().to_str().unwrap(), "team", &generate().unwrap()).unwrap();
+    let a = client(&config).await;
+    let b = client(&config).await;
+    let base = sample("https://example.test/one");
+    let Outcome::Pushed(first) = exchange(&a, &config, base.clone(), None, None)
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    let mut left = base.clone();
+    let mut right = base;
+    left[0].name = "Keep local folder".into();
+    left[0].requests[0].name = "Local".into();
+    left[0].requests[0].body = Some(Body::Raw("private-left".into()));
+    right[0].requests[0].method = SomniaMethod::Post;
+    right[0].requests[0].name = "Remote".into();
+    right[0].requests[0].body = Some(Body::Raw("private-right".into()));
+    let Outcome::Pushed(second) = exchange(&a, &config, right.clone(), Some(first.clone()), None)
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    let Outcome::Conflict(name) = exchange(&b, &config, left.clone(), Some(first.clone()), None)
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert!(name.field_choice() && name.detail.ends_with(" name"));
+    let Outcome::Conflict(body) = exchange(
+        &b,
+        &config,
+        left.clone(),
+        Some(first.clone()),
+        Some(Choice::Local(name)),
+    )
+    .await
+    .unwrap() else {
+        panic!()
+    };
+    assert!(
+        body.field_choice() && body.detail.ends_with(" body") && !body.detail.contains("private")
+    );
+    assert_eq!(b.head(&config).await.unwrap().unwrap(), second.head);
+    let Outcome::Incoming { groups, mark, .. } =
+        exchange(&b, &config, left, Some(first), Some(Choice::Remote(body)))
+            .await
+            .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(groups[0].name, "Keep local folder");
+    assert_eq!(groups[0].requests[0].name, "Local");
+    assert!(matches!(groups[0].requests[0].method, SomniaMethod::Post));
+    assert!(matches!(&groups[0].requests[0].body,Some(Body::Raw(v)) if v=="private-right"));
+    let Outcome::Incoming {
+        groups: sync,
+        mark: confirmed,
+        ..
+    } = exchange(&a, &config, right, Some(second), None)
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert!(mark == confirmed);
+    assert_eq!(encode(&groups).unwrap(), encode(&sync).unwrap());
+}
+
+#[test]
+fn keep_endpoint_and_sensitive_fields_together() {
+    let base = sample("https://example.test");
+    let mut left = base.clone();
+    let mut right = base.clone();
+    left[0].requests[0].url = "https://other.invalid".into();
+    right[0].requests[0].name = "Remote".into();
+    right[0].requests[0].body = Some(Body::Raw("private".into()));
+    let mut decisions = crate::merge::Decisions::new();
+    let overlap = crate::merge::combine(&decisions, &base, &left, &right).unwrap_err();
+    assert_eq!(overlap.field, "destination");
+    decisions.insert(overlap, false);
+    let merged = crate::merge::combine(&decisions, &base, &left, &right).unwrap();
+    assert_eq!(merged[0].requests[0].name, "Remote");
+    assert!(merged[0].requests[0].body.is_none());
 }
 
 #[test]
