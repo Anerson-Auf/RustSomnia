@@ -616,7 +616,9 @@ impl InsomniaAppView {
         if writes > 0 || prod || actions > 0 {
             let detail = format!(
                 "{}\n{} HTTP, {} gRPC, {} {}\n{} {}",
-                plan.env.as_ref().map_or_else(|| tr("No environment"), |e| e.name.as_str()),
+                plan.env
+                    .as_ref()
+                    .map_or_else(|| tr("No environment"), |e| e.name.as_str()),
                 plan.order
                     .iter()
                     .filter(|&&i| plan.targets[i].rpc.is_none())
