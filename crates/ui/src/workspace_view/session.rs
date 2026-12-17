@@ -95,7 +95,16 @@ impl InsomniaAppView {
     fn restore_opened(&mut self, opened: Opened, w: &mut Window, cx: &mut Cx) {
         let saved = locate(&self.ws().collections, opened.id);
         let folder = saved.map(|(id, _)| id).or(opened.folder);
-        let dirty = opened.draft.is_some();
+        let dirty = opened.draft.as_ref().is_some_and(|r| {
+            saved.is_some()
+                || !r.url.is_empty()
+                || r.name != "Untitled"
+                || r.body.is_some()
+                || r.auth.is_some()
+                || !r.headers.entries.is_empty()
+                || !r.query.is_empty()
+                || r.method != SomniaMethod::Get
+        });
         let Some(req) = opened.draft.or_else(|| saved.map(|(_, r)| r.clone())) else {
             return;
         };
@@ -279,9 +288,7 @@ impl InsomniaAppView {
         let body = String::from_utf8_lossy(&result.body[..n]).into_owned();
         let partial = result.body_size > n as u64;
         let workspace = self.ws().id;
-        if serde_json::to_vec(&request).map_or(true, |data| data.len() > 128 * 1024) {
-            return;
-        }
+
         self.desktop.history.insert(
             0,
             Arc::new(Recent {

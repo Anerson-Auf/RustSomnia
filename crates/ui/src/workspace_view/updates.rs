@@ -101,11 +101,13 @@ impl InsomniaAppView {
 
     fn can_restart(&self) -> bool {
         !self.writing
+            && !self.login_pending
+            && self.repeat.is_none()
             && self.panel.is_none()
             && !self.tabs.iter().any(|t| t.dirty || t.running.is_some())
     }
 
-    fn restart(&mut self, cx: &mut Cx) {
+    fn restart(&mut self, w: &Window, cx: &mut Cx) {
         if !self.can_restart() {
             return self.note(
                 "Finish requests and save or close drafts before restarting",
@@ -114,6 +116,9 @@ impl InsomniaAppView {
             );
         }
         if !matches!(self.update_phase, UpdatePhase::Ready(_)) {
+            return;
+        }
+        if !self.flush_session(w, cx, false) {
             return;
         }
         if let UpdatePhase::Ready(apply) =
@@ -174,7 +179,7 @@ impl InsomniaAppView {
                     Ok(apply) => {
                         v.update_phase = UpdatePhase::Ready(apply);
                         if restart {
-                            v.restart(cx);
+                            v.restart(w, cx);
                         }
                     }
                     Err(e) => {
@@ -282,7 +287,7 @@ impl InsomniaAppView {
                         "Restart to apply the verified update",
                     )
                     .primary()
-                    .on_click(cx.listener(|v, _, _, cx| v.restart(cx))),
+                    .on_click(cx.listener(|v, _, w, cx| v.restart(w, cx))),
                 ),
             UpdatePhase::Restarting => line.child(label("Restarting Rustsomnia…".into())),
         }

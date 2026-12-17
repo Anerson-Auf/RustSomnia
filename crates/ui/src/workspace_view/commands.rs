@@ -209,7 +209,18 @@ impl InsomniaAppView {
                 return;
             }
         } else {
-            if m.alt {
+            if key == "escape" && (self.full_response || self.zen) {
+                if self.full_response {
+                    self.full_response = false
+                } else {
+                    self.zen = false
+                }
+                cx.notify();
+                cx.stop_propagation();
+                w.prevent_default();
+                return;
+            }
+            if m.alt || !(m.control || m.platform || key.starts_with('f') && key.len() > 1) {
                 return;
             }
             let Some(chord) = canonical(&format!(

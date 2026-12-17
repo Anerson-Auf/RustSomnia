@@ -18,11 +18,29 @@ fn chain(nodes: &[Collection], folder: Uuid, out: &mut Vec<Uuid>) -> bool {
     false
 }
 fn inherit(mut req: Request, ids: &[Uuid], settings: &HashMap<Uuid, Defaults>) -> Request {
-    let mut base = None;
+    let base = ids
+        .iter()
+        .rev()
+        .filter_map(|id| settings.get(id))
+        .map(|d| d.base.trim_end_matches('/'))
+        .find(|s| !s.is_empty());
+    let relative = req.url.starts_with('/') && !req.url.starts_with("//");
     for id in ids.iter().rev() {
         let Some(d) = settings.get(id) else { continue };
-        if base.is_none() && !d.base.is_empty() {
-            base = Some(d.base.as_str())
+        // Template-level allow-list. A new endpoint starts a fresh credentials scope.
+        // Match a whole prefix segment, never just e.g. host.test vs host.test.evil.
+        let prefix = d.base.trim_end_matches('/');
+        if !prefix.is_empty() {
+            let within = |s: &str| {
+                s == prefix
+                    || s.strip_prefix(prefix)
+                        .is_some_and(|tail| tail.starts_with('/'))
+            };
+            if relative && !base.is_some_and(within) || !relative && !within(&req.url) {
+                continue;
+            }
+        } else if !relative || base.is_none() {
+            continue;
         }
         if req.auth.is_none()
             && !d.bearer.is_empty()
@@ -112,6 +130,10 @@ impl InsomniaAppView {
         mut profile: crate::bridge::Transport,
         cx: &mut Cx,
     ) {
+        if self.login_pending {
+            return self.note("Finish the current browser sign-in first", true, cx);
+        }
+        self.login_pending = true;
         let services = self.services.clone();
         let (tx, rx) = tokio::sync::oneshot::channel();
         let job = tokio::spawn(async move { services.login(config, tx).await });
@@ -123,18 +145,25 @@ impl InsomniaAppView {
             let result = job
                 .await
                 .unwrap_or_else(|_| Err("Login interrupted".into()));
-            let _ = this.update(cx, |v, cx| match result {
-                Ok(id) => {
-                    profile.oauth = Some(id);
-                    v.desktop.profiles.insert(key, profile);
-                    v.revision += 1;
-                    v.note(
-                        "Signed in · OAuth overrides request auth in this environment",
-                        false,
-                        cx,
-                    )
+            let _ = this.update(cx, |v, cx| {
+                v.login_pending = false;
+                match result {
+                    Ok(id) => {
+                        if let Some(old) = profile.oauth.replace(id) {
+                            let _ = v
+                                .services
+                                .write_local(&format!("oauth-v1/{old}"), String::new());
+                        }
+                        v.desktop.profiles.insert(key, profile);
+                        v.revision += 1;
+                        v.note(
+                            "Signed in · OAuth overrides request auth in this environment",
+                            false,
+                            cx,
+                        )
+                    }
+                    Err(e) => v.note(e, true, cx),
                 }
-                Err(e) => v.note(e, true, cx),
             });
         })
         .detach()
@@ -167,13 +196,17 @@ impl InsomniaAppView {
         for q in &req.query {
             url.query_pairs_mut().append_pair(&q.name, &q.value);
         }
-        let _ = w.prompt(
+        let dialog = w.prompt(
             PromptLevel::Info,
             "Resolved URL · may contain secrets",
             Some(url.as_str()),
             &["Close"],
             cx,
         );
+        cx.spawn(async move |_, _| {
+            let _ = dialog.await;
+        })
+        .detach();
     }
     pub(super) fn capture(
         &mut self,
@@ -248,7 +281,13 @@ mod tests {
         let r = inherit(r, &[root, leaf], &map);
         assert_eq!(r.url, "https://nested.test/a");
         assert_eq!(r.headers.entries.len(), 1);
-        assert!(r.auth.is_some());
+        assert!(r.auth.is_none());
+        let mut r = transfer::blank();
+        r.url = "/v1".into();
+        assert!(inherit(r, &[root], &map).auth.is_some());
+        let mut r = transfer::blank();
+        r.url = "https://api.test.evil.invalid/v1".into();
+        assert!(inherit(r, &[root], &map).auth.is_none());
     }
     #[test]
     fn generated_values_stable_per_request() {

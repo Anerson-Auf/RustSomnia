@@ -105,3 +105,30 @@ pub(crate) fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     tx.commit()?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn upgrades_v1_without_replacing_workspace_data() {
+        let mut c = Connection::open_in_memory().unwrap();
+        c.execute_batch("PRAGMA user_version=1; CREATE TABLE workspaces(id TEXT PRIMARY KEY, name TEXT); INSERT INTO workspaces VALUES('one','Original');").unwrap();
+        migrate(&mut c).unwrap();
+        c.execute("INSERT INTO local_state VALUES('check',x'AB')", [])
+            .unwrap();
+        migrate(&mut c).unwrap();
+        assert_eq!(
+            c.query_row("SELECT name FROM workspaces WHERE id='one'", [], |row| {
+                row.get::<_, String>(0)
+            })
+            .unwrap(),
+            "Original"
+        );
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM local_state", [], |row| row
+                .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+    }
+}

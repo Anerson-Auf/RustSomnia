@@ -83,6 +83,8 @@ pub struct InsomniaAppView {
     expanded: HashSet<Uuid>,
     root: FocusHandle,
     panel: Option<Panel>,
+    login_pending: bool,
+    notice_id: u64,
     message: Option<(String, bool)>,
     writing: bool,
     sidebar: bool,
@@ -143,6 +145,8 @@ impl InsomniaAppView {
             expanded,
             root,
             panel: None,
+            login_pending: false,
+            notice_id: 0,
             message: None,
             writing: false,
             sidebar: true,
@@ -235,6 +239,20 @@ impl InsomniaAppView {
     }
     fn note(&mut self, message: impl Into<String>, error: bool, cx: &mut Cx) {
         self.message = Some((message.into(), error));
+        self.notice_id += 1;
+        if !error {
+            let id = self.notice_id;
+            cx.spawn(async move |this, cx| {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                let _ = this.update(cx, |v, cx| {
+                    if v.notice_id == id && v.message.is_some() {
+                        v.message = None;
+                        cx.notify()
+                    }
+                });
+            })
+            .detach();
+        }
         cx.notify()
     }
     fn select(&mut self, id: Uuid, w: &mut Window, cx: &mut Cx) {

@@ -115,7 +115,8 @@ impl InsomniaAppView {
             .as_ref()
             .map(|e| e.name.clone())
             .unwrap_or_else(|| "No environment".into());
-        let sent = request.clone();
+        let keep_history = !self.desktop.no_history;
+        let sent = keep_history.then(|| request.clone());
         let options = self.desktop.profiles.get(&self.profile_key(id)).cloned();
 
         let services = self.services.clone();
@@ -143,7 +144,10 @@ impl InsomniaAppView {
                             };
                             (env, key, value)
                         });
-                (result, display, extracted)
+                let sent = sent.filter(|req| {
+                    serde_json::to_vec(req).is_ok_and(|bytes| bytes.len() <= 128 * 1024)
+                });
+                (result, display, extracted, sent)
             })
             .await
             .map_err(|_| "Could not prepare response preview".to_owned())
@@ -165,11 +169,15 @@ impl InsomniaAppView {
                 }
                 t.running = None;
                 match result {
-                    Ok((result, display, extracted)) => {
+                    Ok((result, display, extracted, sent)) => {
                         if let Some((env, key, value)) = extracted {
                             v.capture(env, key, value, w, cx)
                         }
-                        v.recent(sent, &result);
+                        if let Some(sent) = sent {
+                            v.recent(sent, &result)
+                        } else if keep_history {
+                            v.note("Request over 128 KiB · skipped history", false, cx)
+                        }
                         if let Some(t) = v.tab(id) {
                             t.response =
                                 Some(Response::new(result, display, previous, environment, w, cx));

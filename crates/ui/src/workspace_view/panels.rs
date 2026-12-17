@@ -150,6 +150,7 @@ impl InsomniaAppView {
             _ => Default::default(),
         };
         let value = match form {
+            Form::Key(a) => self.binding(a),
             Form::Transport(_) => &profile.proxy,
             Form::Defaults(_) => defaults.base.as_str(),
             Form::Capture(_) => capture.0.as_str(),
@@ -371,6 +372,11 @@ impl InsomniaAppView {
                                 | Action::Duplicate
                                 | Action::Move
                                 | Action::Delete
+                                | Action::OAuth
+                                | Action::Transport
+                                | Action::Capture
+                                | Action::Generate
+                                | Action::Repeat
                                 | Action::Export
                                 | Action::Pin
                                 | Action::Others
@@ -498,8 +504,11 @@ impl InsomniaAppView {
             let filter = read(&panel.input, cx).to_lowercase();
             if !filter.is_empty() {
                 list.retain(|i| {
-                    i.label.to_lowercase().contains(&filter)
-                        || i.detail.to_lowercase().contains(&filter)
+                    let title = i.label.to_lowercase();
+                    let detail = i.detail.to_lowercase();
+                    filter
+                        .split_whitespace()
+                        .all(|term| title.contains(term) || detail.contains(term))
                 })
             }
         }
@@ -801,14 +810,16 @@ impl InsomniaAppView {
         if let Form::OAuth(id) | Form::Transport(id) = form {
             let key = self.profile_key(id);
             let mut profile = self.desktop.profiles.get(&key).cloned().unwrap_or_default();
+            if self.login_pending {
+                return self.panel_error("Wait for browser sign-in to finish", cx);
+            }
             if matches!(form, Form::OAuth(_)) && name == "-" {
-                if let Some(grant) = profile.oauth.take() {
-                    if let Err(e) = self
+                if let Some(grant) = profile.oauth.take()
+                    && let Err(e) = self
                         .services
                         .write_local(&format!("oauth-v1/{grant}"), String::new())
-                    {
-                        return self.panel_error(&e, cx);
-                    }
+                {
+                    return self.panel_error(&e, cx);
                 }
                 if profile.ca.is_empty() && profile.identity.is_empty() && profile.proxy.is_empty()
                 {
@@ -863,6 +874,16 @@ impl InsomniaAppView {
             return self.sign_in(key, config, profile, cx);
         }
         if let Form::Defaults(id) = form {
+            if !name.is_empty()
+                && !name.starts_with("https://")
+                && !name.starts_with("http://")
+                && !name.starts_with("{{")
+            {
+                return self.panel_error(
+                    "Base URL must start with http://, https:// or a variable",
+                    cx,
+                );
+            }
             let bearer = read(&p.rows[0].key, cx);
             let mut headers = vec![];
             for row in p.rows.iter().skip(1) {
@@ -874,6 +895,12 @@ impl InsomniaAppView {
                         enabled: row.enabled,
                     })
                 }
+            }
+            if name.is_empty() && (!bearer.is_empty() || !headers.is_empty()) {
+                return self.panel_error(
+                    "Set a base URL to scope the inherited headers and token",
+                    cx,
+                );
             }
             self.desktop.defaults.insert(
                 id,
@@ -1186,7 +1213,7 @@ impl InsomniaAppView {
             if matches!(p.form, Some(Form::Defaults(_))) {
                 card = card
                     .child(input(&p.rows[0].key, "Bearer template"))
-                    .child("Inherited by all requests in this folder, including absolute URLs.");
+                    .child("Defaults apply to /paths and URLs under this base. Keep credentials in the fields below.");
             }
             if matches!(p.form, Some(Form::Environment(_) | Form::Defaults(_))) {
                 let mut rows = column()
@@ -1266,14 +1293,24 @@ impl InsomniaAppView {
                         "Add row",
                     )
                     .on_click(cx.listener(|v, _, w, cx| {
-                        let key = field("", "Variable", false, w, cx);
+                        let defaults = v
+                            .panel
+                            .as_ref()
+                            .is_some_and(|p| matches!(p.form, Some(Form::Defaults(_))));
+                        let key = field(
+                            "",
+                            if defaults { "Header" } else { "Variable" },
+                            false,
+                            w,
+                            cx,
+                        );
                         focus(&key, w, cx);
                         if let Some(p) = &mut v.panel {
                             p.rows.push(Pair {
                                 key,
-                                value: field("", "Value", false, w, cx),
+                                value: field("", "Value", defaults, w, cx),
                                 enabled: true,
-                                file: false,
+                                file: defaults,
                             })
                         }
                         cx.notify()
@@ -1396,5 +1433,30 @@ impl InsomniaAppView {
             return false;
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn search_index_ten_thousand() {
+        let mut folder = Collection::new("Development");
+        folder.requests = (0..10000)
+            .map(|i| {
+                let mut r = transfer::blank();
+                r.name = format!("Request {i}");
+                r.url = format!("https://example.test/items/{i}?secret=private");
+                r
+            })
+            .collect();
+        let start = std::time::Instant::now();
+        let mut list = Vec::new();
+        items(&[folder], "", Menu::Search, &mut list);
+        let elapsed = start.elapsed();
+        assert_eq!(list.len(), 10000);
+        assert!(list.iter().all(|i| !i.detail.contains("private")));
+        assert!(list[9999].detail.contains("/9999"));
+        println!("Indexing 10000 requests without window rendering: {elapsed:?}");
     }
 }

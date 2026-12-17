@@ -206,3 +206,25 @@ impl HttpExecutor for HttpExecutorAdapter {
         })
     }
 }
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+    #[tokio::test]
+    async fn refuses_changed_origin_before_sending() {
+        let mut executor = HttpExecutorAdapter::new(RequestEngine::new());
+        executor.bound_origin = Some("https://api.example.test".into());
+        let request = PreparedRequest {
+            method: SomniaMethod::Get,
+            url: "https://other.invalid".into(),
+            headers: vec![],
+            query: vec![],
+            auth: None,
+            body: None,
+        };
+        let result = executor.execute(request).await;
+        assert!(
+            matches!(result,Err(ExecutionError::InvalidRequest(e)) if e.contains("Server changed"))
+        );
+    }
+}
