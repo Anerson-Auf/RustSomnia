@@ -33,7 +33,10 @@ use gpui_component::{
     button::{Button, ButtonVariants},
     input::{Editor, EditorState, Input, InputEvent, InputState},
 };
-use insomnia_application::contracts::ExecutionResponse;
+use insomnia_application::{
+    contracts::{ExecutionResponse, StorageError},
+    ports::RequestPlacement,
+};
 use insomnia_domain::*;
 use panels::*;
 use std::{collections::HashSet, time::Duration};
@@ -74,6 +77,27 @@ fn remove_request(nodes: &mut [Collection], id: Uuid) -> Option<Request> {
         }
     }
     None
+}
+fn apply_move(nodes: &mut [Collection], placement: RequestPlacement) -> Option<()> {
+    // Resolve both positions before removing anything. The source may contain the target.
+    let dest = folder_mut(nodes, placement.target)?;
+    let mut index = match placement.before {
+        Some(id) => dest.requests.iter().position(|r| r.id == id)?,
+        None => dest.requests.len(),
+    };
+    let from = folder_mut(nodes, placement.source)?;
+    let old = from
+        .requests
+        .iter()
+        .position(|r| r.id == placement.request)?;
+    if placement.source == placement.target && old < index {
+        index -= 1;
+    }
+    let request = from.requests.remove(old);
+    folder_mut(nodes, placement.target)?
+        .requests
+        .insert(index, request);
+    Some(())
 }
 pub struct InsomniaAppView {
     services: SharedServices,
@@ -371,12 +395,11 @@ impl InsomniaAppView {
         }
         self.flush_session(w, cx, false)
     }
-    // Serialize all writes, including structural edits. A pending commit owns its
-    // snapshot. Keep the editor live and acknowledge only the submitted revision.
-    fn persist(
+    // Keep the tree stable until the write commits. Tabs can still be edited.
+    fn write<T: 'static>(
         &mut self,
-        ws: Workspace,
-        after: impl FnOnce(&mut Self, &mut Window, &mut Cx) + 'static,
+        operation: impl Future<Output = Result<T, StorageError>> + 'static,
+        after: impl FnOnce(&mut Self, T, &mut Window, &mut Cx) + 'static,
         w: &mut Window,
         cx: &mut Cx,
     ) {
@@ -386,27 +409,51 @@ impl InsomniaAppView {
         self.defer_restart();
         self.writing = true;
         cx.notify();
-        let services = self.services.clone();
         cx.spawn_in(w, async move |this, cx| {
-            let result = services.save_workspace(ws.clone()).await;
+            let result = operation.await;
             let _ = this.update_in(cx, |v, w, cx| {
                 v.writing = false;
-                if let Err(e) = result {
-                    if v.editing_panel() {
-                        return v.panel_error(&format!("Save failed · {e}"), cx);
+                match result {
+                    Ok(value) => {
+                        v.note("Saved", false, cx);
+                        after(v, value, w, cx);
                     }
-                    return v.note(format!("Save failed · {e}"), true, cx);
+                    Err(e) => {
+                        let message = format!("Save failed. {e}");
+                        if v.editing_panel() {
+                            return v.panel_error(&message, cx);
+                        }
+                        v.note(message, true, cx);
+                    }
                 }
+            });
+        })
+        .detach();
+    }
+    fn persist(
+        &mut self,
+        ws: Workspace,
+        after: impl FnOnce(&mut Self, &mut Window, &mut Cx) + 'static,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) {
+        let services = self.services.clone();
+        self.write(
+            async move {
+                services.save_workspace(ws.clone()).await?;
+                Ok(ws)
+            },
+            move |v, ws, w, cx| {
                 if let Some(index) = v.workspaces.iter().position(|x| x.id == ws.id) {
                     v.workspaces[index] = ws
                 } else {
                     v.workspaces.push(ws)
                 }
-                v.note("Saved", false, cx);
                 after(v, w, cx);
-            });
-        })
-        .detach();
+            },
+            w,
+            cx,
+        )
     }
     fn saved(
         &mut self,
@@ -524,51 +571,37 @@ impl InsomniaAppView {
             cx,
         )
     }
-    fn move_before(&mut self, id: Uuid, before: Uuid, w: &mut Window, cx: &mut Cx) {
-        if id == before {
+    fn move_to(
+        &mut self,
+        id: Uuid,
+        source: Uuid,
+        target: Uuid,
+        before: Option<Uuid>,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) {
+        if before == Some(id) {
             return;
         }
-        let mut ws = self.ws().clone();
-        let Some(request) = remove_request(&mut ws.collections, id) else {
-            return;
+        let placement = RequestPlacement {
+            workspace: self.ws().id,
+            request: id,
+            source,
+            target,
+            before,
         };
-        let Some((folder, _)) = locate(&ws.collections, before) else {
-            return;
-        };
-        let Some(dest) = folder_mut(&mut ws.collections, folder) else {
-            return;
-        };
-        let Some(i) = dest.requests.iter().position(|r| r.id == before) else {
-            return;
-        };
-        dest.requests.insert(i, request);
-        self.persist(
-            ws,
-            move |v, _, _| {
-                if let Some(t) = v.tab(id) {
-                    t.folder = Some(folder)
+        let services = self.services.clone();
+        self.write(
+            async move { services.move_request(placement).await },
+            move |v, (), _, cx| {
+                let nodes = &mut v.workspaces[v.workspace].collections;
+                if apply_move(nodes, placement).is_none() {
+                    return v.note("Request moved. Restart to reload the workspace.", true, cx);
                 }
-            },
-            w,
-            cx,
-        )
-    }
-    fn move_to(&mut self, id: Uuid, folder: Uuid, w: &mut Window, cx: &mut Cx) {
-        let mut ws = self.ws().clone();
-        let Some(r) = remove_request(&mut ws.collections, id) else {
-            return;
-        };
-        let Some(dest) = folder_mut(&mut ws.collections, folder) else {
-            return;
-        };
-        dest.requests.push(r);
-        self.persist(
-            ws,
-            move |v, _, _| {
                 if let Some(t) = v.tab(id) {
-                    t.folder = Some(folder)
+                    t.folder = Some(target)
                 }
-                v.expanded.insert(folder);
+                v.expanded.insert(target);
             },
             w,
             cx,
@@ -593,5 +626,62 @@ impl InsomniaAppView {
             }
         })
         .detach()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn move_preserves_the_request_on_missing_or_stale_folders() {
+        let mut root = Collection::new("Orders");
+        let child = Collection::new("Archive");
+        let (source, target) = (root.id, child.id);
+        root.collections.push(child);
+        let request = transfer::blank();
+        let id = request.id;
+        root.requests.push(request);
+        let mut nodes = [root];
+
+        let mut placement = RequestPlacement {
+            workspace: Uuid::new_v4(),
+            request: id,
+            source,
+            target: Uuid::new_v4(),
+            before: None,
+        };
+        assert!(apply_move(&mut nodes, placement).is_none());
+        assert_eq!(locate(&nodes, id).unwrap().0, source);
+        placement.target = target;
+        apply_move(&mut nodes, placement).unwrap();
+        placement.target = source;
+        assert!(apply_move(&mut nodes, placement).is_none());
+        assert!(nodes[0].requests.is_empty());
+        assert_eq!(locate(&nodes, id).unwrap().0, target);
+        placement.source = target;
+        apply_move(&mut nodes, placement).unwrap();
+        assert_eq!(nodes[0].requests[0].id, id);
+    }
+
+    #[test]
+    fn dropping_before_a_later_request_accounts_for_the_removed_row() {
+        let mut folder = Collection::new("Orders");
+        let [a, b, c] = std::array::from_fn(|_| transfer::blank());
+        let ids = [a.id, b.id, c.id];
+        let mut placement = RequestPlacement {
+            workspace: Uuid::new_v4(),
+            request: a.id,
+            source: folder.id,
+            target: folder.id,
+            before: Some(Uuid::new_v4()),
+        };
+        folder.requests.extend([a, b, c]);
+        let mut nodes = [folder];
+        assert!(apply_move(&mut nodes, placement).is_none());
+        placement.before = Some(ids[2]);
+        apply_move(&mut nodes, placement).unwrap();
+        let order: Vec<_> = nodes[0].requests.iter().map(|r| r.id).collect();
+        assert_eq!(order, [ids[1], ids[0], ids[2]]);
     }
 }

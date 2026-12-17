@@ -716,7 +716,11 @@ impl InsomniaAppView {
                     }
                     self.save(id, close, w, cx)
                 }
-                Some(Menu::Move(id)) => self.move_to(id, folder, w, cx),
+                Some(Menu::Move(id)) => {
+                    if let Some(source) = self.tab(id).and_then(|t| t.folder) {
+                        self.move_to(id, source, folder, None, w, cx)
+                    }
+                }
                 _ => (),
             },
             Pick::Form(form) => {
