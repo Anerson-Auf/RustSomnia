@@ -432,6 +432,57 @@ impl InsomniaAppView {
         })
     }
 
+    // Saving and starting both validate the plan against full request bodies.
+    fn ensure_runner_selection(
+        &mut self,
+        resume: impl FnOnce(&mut Self, &mut Window, &mut Cx) + 'static,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) -> bool {
+        let Some(r) = &self.runner else { return false };
+        let ids: Vec<_> = r
+            .entries
+            .iter()
+            .filter(|e| e.selected && self.ws().unloaded.contains(&e.id))
+            .map(|e| e.id)
+            .collect();
+        if ids.is_empty() {
+            return true;
+        }
+        let panel = r.settings[0].clone();
+        let name = read(&r.scenario_name, cx);
+        let selected: Vec<_> = r
+            .entries
+            .iter()
+            .filter(|e| e.selected)
+            .map(|e| e.id)
+            .collect();
+        self.fetch_details(
+            ids,
+            move |v, w, cx| {
+                if let Some(r) = &v.runner
+                    && r.visible
+                    && !v.runner_busy()
+                    && r.report.is_none()
+                    && r.editor.is_none()
+                    && !r.plugins.open
+                    && r.settings[0] == panel
+                    && read(&r.scenario_name, cx) == name
+                    && r.entries
+                        .iter()
+                        .filter(|e| e.selected)
+                        .map(|e| e.id)
+                        .eq(selected)
+                {
+                    resume(v, w, cx);
+                }
+            },
+            w,
+            cx,
+        );
+        false
+    }
+
     pub(super) fn start_runner(&mut self, retry: bool, w: &mut Window, cx: &mut Cx) {
         let Some(r) = &self.runner else { return };
         if self.runner_busy() || !r.visible || r.plugins.open {
@@ -444,41 +495,13 @@ impl InsomniaAppView {
             self.runner.as_mut().unwrap().message = Some(tr("Save in progress").into());
             return cx.notify();
         }
-        if !retry && r.report.is_none() {
-            let ids: Vec<_> = r
-                .entries
-                .iter()
-                .filter(|e| e.selected && self.ws().unloaded.contains(&e.id))
-                .map(|e| e.id)
-                .collect();
-            if !ids.is_empty() {
-                let panel = r.settings[0].clone();
-                let selected: Vec<_> = r
-                    .entries
-                    .iter()
-                    .filter(|e| e.selected)
-                    .map(|e| e.id)
-                    .collect();
-                return self.fetch_details(
-                    ids,
-                    move |v, w, cx| {
-                        if let Some(r) = &v.runner
-                            && r.visible
-                            && r.settings[0] == panel
-                            && r.entries
-                                .iter()
-                                .filter(|e| e.selected)
-                                .map(|e| e.id)
-                                .eq(selected)
-                        {
-                            v.start_runner(false, w, cx);
-                        }
-                    },
-                    w,
-                    cx,
-                );
-            }
+        if !retry
+            && r.report.is_none()
+            && !self.ensure_runner_selection(|v, w, cx| v.start_runner(false, w, cx), w, cx)
+        {
+            return;
         }
+        let Some(r) = &self.runner else { return };
         let plan = if let Some(report) = &r.report {
             if !retry {
                 return;

@@ -102,7 +102,7 @@ pub(super) fn tr(text: &str) -> &str {
         "Move down  Ctrl+↓" => "Ниже  Ctrl+↓",
         "Save scenario" => "Сохранить сценарий",
         "Load scenario" => "Открыть сценарий",
-        "Saved locally" => "Сценарий сохранён локально",
+        "Scenario saved locally" => "Сценарий сохранён локально",
         "Scenario loaded" => "Сценарий загружен",
         "No saved scenario here" => "Здесь пока нет сохранённого сценария",
         "Save the requests before saving a scenario" => "Сначала сохраните выбранные запросы",
