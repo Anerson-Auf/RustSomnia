@@ -1,24 +1,30 @@
-# RustSomnia
+[![RustSomnia, a native API client for Windows. POST /v1/orders returns 201 Created.](docs/cover.png)](https://github.com/Anerson-Auf/RustSomnia/releases/latest)
 
-A native HTTP client for the desktop, built with Rust and GPUI. Keep requests in local collections, switch environments and inspect the response beside the request that produced it.
+[Download the Windows x64 installer](https://github.com/Anerson-Auf/RustSomnia/releases/latest)
 
-![A POST request with a JSON order on the left and the local server’s HTTP 201 response on the right](docs/order.jpg)
+Open `Assets` on the latest release, download `Rustsomnia-<version>-windows-x64-setup.exe` and run it. The installer includes the desktop app. You only need Rust to build from source.
 
-## Run on Windows
+## Features
 
-Install Rust 1.95 or later with the MSVC toolchain, Visual Studio C++ build tools and the Windows SDK. Run this from the repository root.
+- Send HTTP requests, exchange WebSocket messages and follow server-sent events.
+- Organize requests in nested folders. Switch environments without editing URLs, inherit folder settings and preview the resolved URL with `Ctrl+Shift+L`.
+- Run a request or a folder with configurable concurrency and delays. Retry failures and export timings and statuses to CSV or JSON.
+- Compare responses with history, query JSON with JSONPath or XML with XPath, and capture a response value for the next request.
+- Import OpenAPI 3.x, Swagger 2.0, Postman v2 or Insomnia v4 files with `Ctrl+Shift+I`. Review the import counts before creating a workspace.
 
-```powershell
-cargo run --release --locked -p insomnia-app
-```
+## Your first request
 
 Press `Ctrl+N` for a new request or `Ctrl+Shift+V` to import a cURL command from the clipboard. Review the URL and headers, then press `Ctrl+Enter` to send. Save with `Ctrl+S` and reopen by name with `Ctrl+P`.
 
-To use the same request against two servers, press `Ctrl+E` and define `base_url` in each environment. Use `{{base_url}}/v1/orders` in the URL field. Switch the environment in the top right before sending.
+To try the same request against two servers, press `Ctrl+E` and define `base_url` in each environment. Use `{{base_url}}/v1/orders` in the URL field and switch environments in the top right.
 
-## Import from Postman or Insomnia
+![A POST request with a JSON order on the left and the local server’s HTTP 201 response on the right](docs/order.jpg)
 
-Press `Ctrl+Shift+I` and select a Postman v2 collection or an Insomnia v4 JSON export. Review the import counts before creating the new workspace. The importer skips scripts, file uploads and unsupported authentication methods. For Insomnia environments, only string values are imported.
+## Run a collection
+
+Open Request Runner with `Ctrl+Shift+R` or choose `Run folder` from a folder’s menu. Set concurrency to 1 to run requests in order. Use intervals such as `250 ms`, `1.5 s` or `2 min` to space out starts.
+
+The report shows response times, including p95, and requests per second. CSV and JSON exports omit URLs, credentials and response bodies.
 
 ## Saving and sharing requests
 
@@ -38,7 +44,19 @@ The screenshot and measurements are from [RustSomnia 0.1.0](https://github.com/A
 
 [Reproduce the measurements](docs/windows-startup.md) or [inspect the samples](docs/startup.csv).
 
-## Tests
+## Contributing
+
+Contributions and pull requests are welcome. For a bug fix, include steps to reproduce it and a regression test where practical. For a UI change, show the affected workflow in a screenshot.
+
+### Build from source
+
+RustSomnia uses Rust and GPUI. On Windows, install a recent stable Rust toolchain for MSVC, the Visual Studio C++ build tools and the Windows SDK. Run these commands from the repository root.
+
+```powershell
+cargo run --release --locked -p insomnia-app
+```
+
+### Tests
 
 ```powershell
 cargo test --locked -p insomnia-application -p insomnia-storage -p insomnia-ui
