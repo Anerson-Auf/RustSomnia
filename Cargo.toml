@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-exclude = ["compat/ashpd", "compat/paste"]
+exclude = ["compat/ashpd", "compat/paste", "compat/fontdb", "compat/ttf-parser"]
 members = [
     "crates/domain",
     "crates/advanced-auth",
@@ -38,3 +38,6 @@ insomnia-ui = { path = "crates/ui" }
 ashpd = { path = "compat/ashpd" }
 # Only paste! and item! are used by gpui-component and rav1e.
 paste = { path = "compat/paste" }
+# Cosmic Text needs fontdb's 0.23 API. The two GPUI readers use read-fonts.
+fontdb = { path = "compat/fontdb" }
+ttf-parser = { path = "compat/ttf-parser" }
