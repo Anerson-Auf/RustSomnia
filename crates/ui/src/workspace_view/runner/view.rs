@@ -1,7 +1,14 @@
 use super::*;
 use layout::{btn, column, row};
 
-const LABELS: [&str; 4] = ["Iterations", "Concurrency", "Interval, ms", "Timeout, s"];
+const LABELS: [&str; 6] = [
+    "Iterations",
+    "Concurrency",
+    "Interval, ms",
+    "Timeout, s",
+    "Expected status",
+    "Content-Type (optional)",
+];
 
 impl InsomniaAppView {
     pub(in crate::workspace_view) fn runner_view(&self, w: &Window, cx: &Cx) -> gpui::Div {
@@ -73,17 +80,23 @@ impl InsomniaAppView {
 impl Runner {
     fn configure(&self, cx: &Cx) -> gpui::Div {
         let t = Theme::default();
-        let mut controls = row().gap_2().flex_shrink_0();
-        for (f, name) in self.settings.iter().zip(LABELS) {
-            controls = controls.child(
-                column()
-                    .flex_1()
-                    .gap_1()
-                    .text_xs()
-                    .child(tr(name))
-                    .child(Input::new(f).small().aria_label(tr(name))),
-            );
-        }
+        let controls = self
+            .settings
+            .chunks(4)
+            .zip(LABELS.chunks(4))
+            .map(|(fields, labels)| {
+                row()
+                    .gap_2()
+                    .flex_shrink_0()
+                    .children(fields.iter().zip(labels).map(|(f, &name)| {
+                        column()
+                            .flex_1()
+                            .gap_1()
+                            .text_xs()
+                            .child(tr(name))
+                            .child(Input::new(f).small().aria_label(tr(name)))
+                    }))
+            });
         let count = self.entries.iter().filter(|e| e.selected).count();
         let mut tools = row()
             .flex_wrap()
@@ -191,7 +204,7 @@ impl Runner {
         column()
             .flex_1()
             .gap_2()
-            .child(controls)
+            .children(controls)
             .child(div().text_xs().text_color(t.text_secondary).child(tr(
                 "Concurrency 1 runs in order. Interval sets minimum spacing between starts.",
             )))
@@ -340,6 +353,9 @@ impl Report {
                                     .text_color(if rec.success { t.success } else { t.danger })
                                     .child(status),
                             )
+                            .when_some(out.failure, |line, label| {
+                                line.child(div().text_xs().text_color(t.danger).child(tr(label)))
+                            })
                             .child(
                                 div()
                                     .flex_1()
