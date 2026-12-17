@@ -1,4 +1,38 @@
 use super::*;
+
+pub(super) const LANGUAGES: [&str; 6] = ["Rust", "Python", "JavaScript", "C#", "Go", "PowerShell"];
+
+fn powershell(method: &str, url: &str, names: &[&str], payload: bool) -> String {
+    use std::fmt::Write;
+
+    // PowerShell treats typographic apostrophes as string delimiters too.
+    let mut uri = String::with_capacity(url.len());
+    for c in url.chars() {
+        if matches!(c, '\'' | '\u{2018}'..='\u{201b}') {
+            uri.push(c);
+        }
+        uri.push(c);
+    }
+    let mut code = format!(
+        "$request = @{{\n    Method = '{method}'\n    Uri = '{uri}'\n    MaximumRedirection = 0\n"
+    );
+    if !names.is_empty() {
+        code.push_str("    Headers = @{\n");
+        let mut seen = HashSet::new();
+        for name in names {
+            if seen.insert(name.to_ascii_lowercase()) {
+                writeln!(code, "        '{name}' = 'REPLACE_ME'").unwrap();
+            }
+        }
+        code.push_str("    }\n");
+    }
+    if payload && !matches!(method, "GET" | "HEAD") {
+        code.push_str("    Body = 'REPLACE_ME'\n");
+    }
+    code.push_str("}\nInvoke-RestMethod @request");
+    code
+}
+
 pub(super) fn template(r: &Request, lang: &str) -> Result<String, String> {
     if r.method.is_stream() {
         return Err("Select an HTTP method first".into());
@@ -31,7 +65,6 @@ pub(super) fn template(r: &Request, lang: &str) -> Result<String, String> {
                 .finish(),
         )
     }
-    let u = serde_json::to_string(&url).unwrap();
     let mut names: Vec<_> = r
         .headers
         .entries
@@ -66,6 +99,10 @@ pub(super) fn template(r: &Request, lang: &str) -> Result<String, String> {
         return Err("Use literal HTTP header names for export".into());
     }
     let payload = r.body.is_some();
+    if lang == "PowerShell" {
+        return Ok(powershell(m, &url, &names, payload));
+    }
+    let u = serde_json::to_string(&url).unwrap();
     let join = |f: fn(&str) -> String| names.iter().map(|n| f(n)).collect::<Vec<_>>().join("");
     let headers = join(|n| format!("\"{n}\": \"REPLACE_ME\", "));
     Ok(match lang {
@@ -114,9 +151,38 @@ pub(super) fn template(r: &Request, lang: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn powershell_keeps_the_url_literal_and_header_keys_unique() {
+        let mut r = super::transfer::parse_curl(
+            "curl https://example.test -H 'X-Id: first' -H 'x-id: second'",
+        )
+        .unwrap();
+        r.url = "https://example.test/O'Brien’s/$id?key=value".into();
+        let code = super::template(&r, "PowerShell").unwrap();
+        assert!(code.contains("Uri = 'https://example.test/O''Brien’’s/$id?key=REPLACE_ME'"));
+        assert_eq!(code.to_lowercase().matches("'x-id'").count(), 1);
+        assert!(code.contains("MaximumRedirection = 0"));
+        assert!(!code.contains("Body ="));
+        assert!(code.ends_with("Invoke-RestMethod @request"));
+    }
+
+    #[test]
+    fn powershell_uses_placeholders_for_auth_and_body() {
+        let mut r =
+            super::transfer::parse_curl("curl https://example.test/orders --json private-payload")
+                .unwrap();
+        r.auth = Some(super::Auth::Bearer {
+            token: "private-token".into(),
+        });
+        let code = super::template(&r, "PowerShell").unwrap();
+        assert!(code.contains("'Authorization' = 'REPLACE_ME'"));
+        assert!(code.contains("Body = 'REPLACE_ME'"));
+        assert!(!code.contains("private-"));
+    }
+
+    #[test]
     fn no_values_in_templates() {
         let r=super::transfer::parse_curl("curl 'https://user:secret@example.test/users?key=secret' -H 'Authorization: secret' -d secret").unwrap();
-        for lang in ["Rust", "Python", "Go", "JavaScript", "C#"] {
+        for lang in super::LANGUAGES {
             let code = super::template(&r, lang).unwrap();
             assert!(!code.contains("secret"));
             assert!(code.contains("key=REPLACE_ME"));

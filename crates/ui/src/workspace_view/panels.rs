@@ -272,7 +272,7 @@ impl InsomniaAppView {
         };
         match menu {
             Menu::Generate => {
-                for lang in ["Rust", "Python", "JavaScript", "C#", "Go"] {
+                for lang in super::generate::LANGUAGES {
                     add(lang, "Copy redacted template", Pick::Code(lang))
                 }
             }
