@@ -10,7 +10,9 @@ use std::{
 #[path = "rustsomnia-run/kafka.rs"]
 mod kafka;
 
-const USAGE: &str = "rustsomnia-run --install-postman-sandbox\nrustsomnia-run COLLECTION.json --origin URL [--env-file FILE] [--postman-packages FILE] [--postman-datasets FILE] [--checks FILE | --scenario FILE] [--junit FILE] [--status 2xx] [--content-type MIME] [--timeout SECONDS] [--concurrency N] [--allow-writes] [--allow-actions] [--allow-scripts | --skip-postman-scripts]";
+#[path = "rustsomnia-run/cloud.rs"]
+mod cloud;
+const USAGE: &str = "rustsomnia-run --postman-cloud MANIFEST.json --origin URL [OPTIONS]\nrustsomnia-run --install-postman-sandbox\nrustsomnia-run COLLECTION.json --origin URL [--env-file FILE] [--postman-globals FILE] [--vault-env NAME=VARIABLE] [--postman-packages FILE] [--postman-datasets FILE] [--checks FILE | --scenario FILE] [--junit FILE] [--status 2xx] [--content-type MIME] [--timeout SECONDS] [--concurrency N] [--allow-writes] [--allow-actions] [--allow-scripts | --skip-postman-scripts]";
 
 fn read(path: &str, max: u64) -> Result<Vec<u8>, &'static str> {
     let mut bytes = Vec::new();
@@ -79,14 +81,29 @@ async fn run() -> Result<bool, &'static str> {
         allow_scripts: false,
         allow_actions: false,
         variables: Default::default(),
+        globals: Default::default(),
+        vault: Default::default(),
         packages: Default::default(),
         datasets: Default::default(),
         rules: None,
         scenario: None,
     };
+    let manifest = if path == "--postman-cloud" {
+        Some(args.next().ok_or(USAGE)?)
+    } else {
+        None
+    };
     let mut junit = None;
     let mut seen = std::collections::HashSet::new();
     while let Some(arg) = args.next() {
+        if arg == "--vault-env" {
+            let binding = args.next().ok_or(USAGE)?;
+            let (name, value) = cloud::vault(&binding)?;
+            if options.vault.insert(name, value).is_some() {
+                return Err("Duplicate vault binding");
+            }
+            continue;
+        }
         if !seen.insert(arg.clone()) {
             return Err(USAGE);
         }
@@ -109,6 +126,11 @@ async fn run() -> Result<bool, &'static str> {
         let value = args.next().ok_or(USAGE)?;
         match arg.as_str() {
             "--origin" => options.origin = value,
+            "--postman-globals" if manifest.is_none() => {
+                let value = serde_json::from_slice(&read(&value, 1024 * 1024)?)
+                    .map_err(|_| "Expected exported Postman globals")?;
+                options.globals = cloud::variables(&value)?;
+            }
             "--env-file" => {
                 options.variables = serde_json::from_slice(&read(&value, 1024 * 1024)?)
                     .map_err(|_| "Expected a JSON object with string values")?
@@ -148,7 +170,22 @@ async fn run() -> Result<bool, &'static str> {
     if options.origin.is_empty() {
         return Err(USAGE);
     }
-    let bytes = read(&path, 16 * 1024 * 1024)?;
+    let bytes = if let Some(file) = manifest {
+        let config = cloud::Config::parse(&read(&file, 64 * 1024)?)?;
+        let source = config.download(options.allow_scripts).await?;
+        options.globals = source.globals;
+        for (k, v) in source.environment {
+            options.variables.entry(k).or_insert(v);
+        }
+        for (k, v) in source.packages {
+            if options.packages.insert(k, v).is_some() {
+                return Err("Duplicate Postman package");
+            }
+        }
+        source.collection
+    } else {
+        read(&path, 16 * 1024 * 1024)?
+    };
     if let Some(path) = &junit
         && std::path::Path::new(path).try_exists().unwrap_or(true)
     {

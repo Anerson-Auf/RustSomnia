@@ -29,6 +29,8 @@ pub(crate) struct Location {
 #[derive(Default)]
 pub(super) struct Profile {
     pub writes: bool,
+    pub globals: HashMap<String, String>,
+    pub vault: HashMap<String, String>,
     pub datasets: HashMap<String, datasets::Dataset>,
     pub collection: HashMap<String, String>,
     pub overrides: Vec<String>,
@@ -361,6 +363,7 @@ impl Run {
             "prerequest"
         };
         let input = json!({"grpc":self.grpc,"source":source,"variables":variables,"response":response,
+            "globals":plan.profile.globals,"vault":plan.profile.vault,
             "state":self.state,"collection":plan.profile.collection,"overrides":plan.profile.overrides,
             "datasets":plan.profile.datasets,"nested":self.nested, "packages":plan.profile.packages, "origin":fixed, "host":server.host_str(),"managed":cookies.is_some(),"cookies":cookies.unwrap_or_else(||json!([])),
             "info":{"requestName":req.name,"requestId":id,"path":path,"iteration":index/steps,"iterationCount":plan.order.len().div_ceil(steps),"eventName":event},
