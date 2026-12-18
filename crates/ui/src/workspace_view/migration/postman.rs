@@ -38,7 +38,7 @@ fn auth(value: &Value) -> Option<Option<Auth>> {
     })
 }
 
-fn request(item: &Value, parent_auth: &Value) -> Option<Request> {
+pub(in crate::workspace_view) fn request(item: &Value, parent_auth: &Value) -> Option<Request> {
     let src = &item["request"];
     let mut r = transfer::blank();
     r.name = text(item, "name");

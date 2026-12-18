@@ -498,7 +498,15 @@ impl InsomniaAppView {
             }
         }
         Ok(Plan {
-            profile: Arc::new(javascript::Profile::from_collection(env.as_ref())),
+            profile: Arc::new(javascript::Profile {
+                writes: targets.iter().any(|t| {
+                    !matches!(
+                        t.request.method,
+                        SomniaMethod::Get | SomniaMethod::Head | SomniaMethod::Options
+                    )
+                }),
+                ..javascript::Profile::from_collection(env.as_ref())
+            }),
             checks: Arc::new(checks),
             workspace: self.ws().id,
             env,
@@ -663,7 +671,7 @@ impl InsomniaAppView {
                 format!(
                     "{detail}\n{}\n{host}",
                     tr(
-                        "JavaScript can read enabled variables and responses and change outgoing data. Run only trusted scripts."
+                        "JavaScript can read enabled variables and responses and send additional requests to this server. Selecting a write also allows script writes. Run only trusted scripts."
                     )
                 )
             } else {

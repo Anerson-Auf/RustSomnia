@@ -2,6 +2,7 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use url::Url;
+mod requests;
 pub(super) mod sandbox;
 mod worker;
 pub use worker::run_script_worker;
@@ -23,6 +24,7 @@ pub(crate) struct Location {
 
 #[derive(Default)]
 pub(super) struct Profile {
+    pub writes: bool,
     pub collection: HashMap<String, String>,
     pub overrides: Vec<String>,
     pub packages: HashMap<String, serde_json::Value>,
@@ -137,7 +139,7 @@ pub(super) async fn preflight(plan: &Plan) -> Result<(), &'static str> {
         .filter(|s| !s.trim().is_empty())
         .collect();
     if !sources.is_empty() {
-        worker::invoke::<serde_json::Value>(&json!({"validate":sources}))
+        worker::invoke::<serde_json::Value>(&json!({"validate":sources}), None)
             .await
             .map_err(|_| "Invalid JavaScript or unavailable worker")?;
     }
@@ -197,12 +199,18 @@ struct Delta {
     edits: Vec<(String, Option<String>)>,
     body: Option<String>,
     url: Option<String>,
+    method: Option<String>,
     state: Option<serde_json::Value>,
     visualizer: Option<serde_json::Value>,
+    mutations: Option<HashMap<String, serde_json::Value>>,
 }
 
 #[derive(Default)]
 pub(super) struct Run {
+    pub services: Option<SharedServices>,
+    pub nested: bool,
+    pub calls: Arc<std::sync::atomic::AtomicUsize>,
+    pub mutations: HashMap<String, Vec<serde_json::Value>>,
     pub next: Option<usize>,
     pub skip: bool,
     pub changes: HashMap<String, Option<String>>,
@@ -272,11 +280,20 @@ impl Run {
         }
         let input = json!({"source":source,"variables":variables,"response":response,
             "state":self.state,"collection":plan.profile.collection,"overrides":plan.profile.overrides,
-            "packages":plan.profile.packages, "origin":fixed, "host":server.host_str(),"cookies":cookies,
+            "nested":self.nested, "packages":plan.profile.packages, "origin":fixed, "host":server.host_str(),"cookies":cookies,
             "info":{"requestName":req.name,"requestId":id,"path":path,"iteration":index/steps,"iterationCount":plan.order.len().div_ceil(steps),"eventName":if reply.is_some(){"test"}else{"prerequest"}},
             "request":{"method":method(&req.method),"url":req.url,"body":body,
                 "headers":req.headers.entries.iter().filter(|h|h.enabled).map(|h|json!({"key":h.name,"value":h.value})).collect::<Vec<_>>()}});
-        let delta: Delta = worker::invoke(&input).await.map_err(|_| {
+        let host = self.services.as_ref().map(|services| requests::Host {
+            services,
+            plan,
+            index,
+            env,
+            fixed: &fixed,
+            nested: self.nested,
+            calls: self.calls.clone(),
+        });
+        let delta: Delta = worker::invoke(&input, host).await.map_err(|_| {
             if reply.is_some() {
                 "After-response JavaScript failed"
             } else {
@@ -289,6 +306,22 @@ impl Run {
                 && (!delta.edits.is_empty() || delta.body.is_some() || delta.url.is_some())
         {
             return Err("Invalid JavaScript output");
+        }
+        if let Some(verb) = delta.method {
+            let selected = METHODS
+                .into_iter()
+                .find(|m| method(m) == verb)
+                .ok_or("Invalid script method")?;
+            if reply.is_some()
+                || !plan.profile.writes
+                    && !matches!(
+                        selected,
+                        SomniaMethod::Get | SomniaMethod::Head | SomniaMethod::Options
+                    )
+            {
+                return Err("Script write denied");
+            }
+            req.method = selected;
         }
         if let Some(url) = delta.url {
             req.url = url;
@@ -303,6 +336,11 @@ impl Run {
         if let Some(next) = delta.next {
             self.next = Some(next.resolve(plan, index)?);
         }
+        if let Some(mutations) = delta.mutations {
+            for (name, mutation) in mutations {
+                self.mutations.entry(name).or_default().push(mutation);
+            }
+        }
         self.state = delta.state;
         if reply.is_some()
             && let Some(data) = delta.visualizer
@@ -316,18 +354,7 @@ impl Run {
                 || !name
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
-                || matches!(
-                    name.to_ascii_lowercase().as_str(),
-                    "host"
-                        | "connection"
-                        | "content-length"
-                        | "transfer-encoding"
-                        | "upgrade"
-                        | "proxy-authorization"
-                        | "proxy-connection"
-                        | "te"
-                        | "trailer"
-                )
+                || forbidden(&name)
                 || value
                     .as_ref()
                     .is_some_and(|s| s.contains(['\r', '\n', '\0']))
@@ -385,6 +412,21 @@ impl Run {
         }
         Ok(())
     }
+}
+
+fn forbidden(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "host"
+            | "connection"
+            | "content-length"
+            | "transfer-encoding"
+            | "upgrade"
+            | "proxy-authorization"
+            | "proxy-connection"
+            | "te"
+            | "trailer"
+    )
 }
 
 #[test]

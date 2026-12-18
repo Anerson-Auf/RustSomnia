@@ -13,7 +13,9 @@ fn evaluate(input: &str, sdk: Option<String>) -> Option<String> {
     rt.set_memory_limit(if sdk.is_some() { 64 } else { 32 } * 1024 * 1024);
     rt.set_max_stack_size(if sdk.is_some() { 3072 } else { 384 } * 1024);
     let deadline = Instant::now() + Duration::from_millis(if sdk.is_some() { 2000 } else { 500 });
-    rt.set_interrupt_handler(Some(Box::new(move || Instant::now() >= deadline)));
+    let until = Rc::new(std::cell::Cell::new(deadline));
+    let interrupted = until.clone();
+    rt.set_interrupt_handler(Some(Box::new(move || Instant::now() >= interrupted.get())));
     let outstanding = Rc::new(RefCell::new(0usize));
     let pending = outstanding.clone();
     rt.set_host_promise_rejection_tracker(Some(Box::new(move |_, _, _, handled| {
@@ -27,19 +29,28 @@ fn evaluate(input: &str, sdk: Option<String>) -> Option<String> {
     let context = Context::full(&rt).ok()?;
     let result = context.with(|ctx| {
         if let Some(code) = sdk {
+            let timer = until.clone();
             let wait = Function::new(ctx.clone(), move |ms: u32| {
                 std::thread::sleep(
                     Duration::from_millis(ms as u64)
-                        .min(deadline.saturating_duration_since(Instant::now())),
+                        .min(timer.get().saturating_duration_since(Instant::now())),
                 );
             })
             .ok()?;
             let api: Function = ctx.eval(include_str!("postman.js")).ok()?;
-            let tick: Function = api.call((code, input, wait)).ok()?;
+            let network = until.clone();
+            let request = Function::new(ctx.clone(), move |call: String| {
+                let started = Instant::now();
+                let result = exchange(call);
+                network.set(network.get() + started.elapsed());
+                result
+            })
+            .ok()?;
+            let tick: Function = api.call((code, input, wait, request)).ok()?;
             // Drain microtasks before each timer. An unfinished job without a timer fails.
             for _ in 0..4096 {
                 ctx.drain_jobs().ok()?;
-                if Instant::now() >= deadline {
+                if Instant::now() >= until.get() {
                     return None;
                 }
                 let s: String = tick.call(()).ok()?;
@@ -75,17 +86,37 @@ fn worker(input: String) -> Option<String> {
         .ok()?
 }
 
+// Line frames keep the worker alive while Runner checks and executes a request.
+fn read_frame(limit: usize) -> Option<String> {
+    use std::io::BufRead;
+    let mut line = String::new();
+    std::io::stdin()
+        .lock()
+        .take(limit as u64 + 1)
+        .read_line(&mut line)
+        .ok()?;
+    if line.len() > limit || !line.ends_with('\n') {
+        return None;
+    }
+    Some(line)
+}
+
+fn exchange(call: String) -> Option<String> {
+    if call.len() > OUTPUT || call.contains(['\n', '\r']) {
+        return None;
+    }
+    let mut stdout = std::io::stdout().lock();
+    writeln!(stdout, "?{call}").ok()?;
+    stdout.flush().ok()?;
+    read_frame(INPUT)
+}
+
 // Both binaries branch here before opening a database or creating any windows.
 pub fn run_script_worker() -> bool {
     if std::env::args_os().nth(1).is_none_or(|s| s != FLAG) {
         return false;
     }
-    let mut raw = String::new();
-    if std::io::stdin()
-        .take(INPUT as u64 + 1)
-        .read_to_string(&mut raw)
-        .is_ok()
-        && raw.len() <= INPUT
+    if let Some(raw) = read_frame(INPUT)
         && let Some(result) = worker(raw)
     {
         let _ = std::io::stdout().write_all(result.as_bytes());
@@ -95,9 +126,10 @@ pub fn run_script_worker() -> bool {
 
 pub(super) async fn invoke<T: serde::de::DeserializeOwned>(
     data: &impl serde::Serialize,
+    host: Option<super::requests::Host<'_>>,
 ) -> Result<T, &'static str> {
     use std::process::Stdio;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
     let bytes = serde_json::to_vec(data).map_err(|_| INVALID)?;
     if bytes.len() > INPUT {
         return Err("JavaScript input exceeds 8 MiB");
@@ -118,21 +150,43 @@ pub(super) async fn invoke<T: serde::de::DeserializeOwned>(
             .spawn()?;
         let mut stdin = child.stdin.take().unwrap();
         stdin.write_all(&bytes).await?;
-        drop(stdin);
-        let mut out = Vec::new();
-        child
-            .stdout
-            .take()
-            .unwrap()
-            .take(OUTPUT as u64 + 1)
-            .read_to_end(&mut out)
-            .await?;
-        if out.len() > OUTPUT || !child.wait().await?.success() {
-            return Err(std::io::Error::other(INVALID));
+        stdin.write_all(b"\n").await?;
+        let mut stdout = tokio::io::BufReader::new(child.stdout.take().unwrap());
+        for _ in 0..=10 {
+            let mut line = Vec::new();
+            tokio::time::timeout(
+                Duration::from_secs(3),
+                (&mut stdout)
+                    .take(OUTPUT as u64 + 2)
+                    .read_until(b'\n', &mut line),
+            )
+            .await??;
+            if line.len() > OUTPUT + 1 || line.is_empty() {
+                break;
+            }
+            if !line.starts_with(b"?") {
+                if line.len() > OUTPUT || !child.wait().await?.success() {
+                    break;
+                }
+                return Ok(line);
+            }
+            let Some(host) = host.as_ref() else {
+                break;
+            };
+            let result = match host.call(&line[1..]).await {
+                Ok(value) => value,
+                Err(_) => serde_json::json!({"error":true}),
+            };
+            let response = serde_json::to_vec(&result)?;
+            if response.len() >= INPUT {
+                break;
+            }
+            stdin.write_all(&response).await?;
+            stdin.write_all(b"\n").await?;
         }
-        Ok(out)
+        Err(std::io::Error::other(INVALID))
     };
-    let out = tokio::time::timeout(Duration::from_secs(3), task)
+    let out = tokio::time::timeout(Duration::from_secs(30), task)
         .await
         .map_err(|_| INVALID)?
         .map_err(|_| INVALID)?;

@@ -7,7 +7,7 @@ use std::collections::HashMap;
 mod browser;
 pub(super) use browser::Browser;
 mod openapi;
-mod postman;
+pub(super) mod postman;
 pub(crate) mod refresh;
 
 mod har;

@@ -65,6 +65,7 @@ fn prepare(bytes: &[u8], mut options: Options) -> Result<(Plan, Vec<String>), &'
         .pop()
         .unwrap_or_else(|| Environment::new("CI"));
     let mut profile = javascript::Profile::from_collection(Some(&env));
+    profile.writes = options.allow_writes;
     profile.overrides = options.variables.keys().cloned().collect();
     if !options.packages.is_empty() {
         if !options.allow_scripts || javascript::sandbox::installed()?.is_none() {
