@@ -2,6 +2,21 @@
 
 Use a Postman API key with access to the selected resources. Supply it to the process as `POSTMAN_API_KEY` through your secret manager. The Runner calls the [Postman API](https://learning.postman.com/api-docs/api-reference/) over HTTPS. Downloads use the account's API quota. The CLI keeps inputs in memory and never uploads changes. The collection's own requests still run against your chosen origin.
 
+## Find resource IDs
+
+Use `--postman-list` to print one page of JSON. Add `--region eu` for EU workspaces. Each command makes a single read-only API call. Names and IDs may be private. The catalog excludes environment values, package code and monitor logs.
+
+```powershell
+rustsomnia-run --postman-list workspaces
+rustsomnia-run --postman-list collections --workspace WORKSPACE_ID
+rustsomnia-run --postman-list environments --workspace WORKSPACE_ID
+rustsomnia-run --postman-list packages
+rustsomnia-run --postman-list monitors --workspace WORKSPACE_ID
+rustsomnia-run --postman-list mocks --workspace WORKSPACE_ID
+```
+
+Use the workspace `id`, collection and environment `uid`, and package `id` in the manifest below. Repeat with `--offset` and the returned `nextOffset` for additional collections. For workspaces, packages and monitors, pass `nextCursor` as `--cursor`. Listing monitors and mocks does not trigger a run or call a mock server.
+
 ## Saved dataset views
 
 Use a trusted installation of the [Postman CLI](https://learning.postman.com/docs/postman-cli/postman-cli-datasets) with a signed-in session. Select the executable and the saved view on the command line. The collection cannot choose an executable, cloud query or credentials.
