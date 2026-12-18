@@ -6,7 +6,30 @@ Press `Ctrl+Shift+P` and choose `MCP tools`. Choose HTTP for a running service o
 
 Enter a trusted Streamable HTTP endpoint, for example `http://127.0.0.1:8000/mcp`. Connect lists advertised tools, resources and prompts. The client accepts JSON and SSE responses over HTTPS or literal loopback IPs over HTTP, with no URL credentials, query strings, cookies, workspace authentication or redirects.
 
-Use `Connect with OAuth` to explicitly reuse the active HTTP request's login on its original server. A different scheme, host or port is rejected before looking up credentials. Normal Connect stays anonymous. The client asks the login service for a current token on each HTTP operation.
+Use `Connect with OAuth` to explicitly reuse the active HTTP request's login on its original server. A different scheme, host or port is rejected before looking up credentials. Normal Connect uses no saved login. The client asks the login service for a current token on each HTTP operation.
+
+## Session scripts
+
+[Install the Postman sandbox](javascript.md#postman-sandbox). In the MCP dialog choose `Scripts`, review the code and select `Enable scripts` before connecting. The editor keeps its contents until you close the dialog. Profiles save neither scripts nor permission. A new connection starts with empty variables. Only enable scripts you trust.
+
+| Event | Available data |
+| --- | --- |
+| Before connect | Read the target and settings. For HTTP, set a path on the same origin and add headers. Call `pm.execution.skipRequest()` to cancel. |
+| After connect | Check `pm.response.server`, protocol, instructions, capabilities, tools, resources, prompts and resource templates. |
+| After response | Check `pm.request.method`, `pm.request.params`, `pm.response.result`, error and elapsed milliseconds. Edits apply to the next call. |
+| After disconnect | Read the connection and clear session variables. |
+
+Try this in After connect on a server with a tool named `stock`.
+
+```js
+pm.test("Stock is available", () => {
+    pm.expect(pm.response.tools.map(tool => tool.name)).to.include("stock")
+})
+```
+
+A failed connection check closes the session. A failed response check leaves the reply visible. Errors expose a category and a short message. An unavailable numeric code is `null`. Refreshing the catalog never reruns connection scripts.
+
+For HTTP, scripts can supply an Authorization header unless you use OAuth. OAuth tokens and MCP session IDs stay outside the script context. The same origin, framing headers, TLS settings and approved local launch are fixed. Auxiliary HTTP calls are limited to GET, HEAD and OPTIONS on the selected HTTP origin. A local stdio script has no HTTP host. Calls still require confirmation.
 
 ## Connection profiles
 

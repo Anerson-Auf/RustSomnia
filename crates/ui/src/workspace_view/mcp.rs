@@ -5,7 +5,11 @@ use layout::{btn, column, row};
 use std::sync::Arc;
 
 mod connections;
+mod scripts;
+use scripts::{Editors, Hooks, Phase};
 pub(super) struct Tools {
+    scripts: Editors,
+    hooks: Option<Hooks>,
     profile: Field,
     local: bool,
     executable: Field,
@@ -32,8 +36,12 @@ impl Drop for Tools {
         if let Some(session) = self.session.take()
             && let Ok(rt) = tokio::runtime::Handle::try_current()
         {
+            let hooks = self.hooks.take();
             rt.spawn(async move {
                 session.close().await;
+                if let Some(mut hooks) = hooks {
+                    let _ = hooks.disconnect().await;
+                }
             });
         }
     }
@@ -50,6 +58,7 @@ fn display(value: &str) -> String {
 enum Data {
     Connected(Session),
     Reply(String),
+    Disconnected,
 }
 
 fn action(name: Option<&str>) -> &'static str {
@@ -85,6 +94,7 @@ impl Tools {
         self.schema = code(display(def), true, w, cx);
         self.args = code("{}".into(), true, w, cx);
         self.reply = code(String::new(), false, w, cx);
+        self.scripts.active = None;
         self.selected = Some(name);
         self.message.clear();
         cx.notify();
@@ -180,7 +190,7 @@ impl Tools {
                 )
                 .child(
                     btn("mcp-disconnect", tr("Disconnect"), "Disconnect")
-                        .on_click(cx.listener(|v, _, w, cx| v.open_mcp(w, cx))),
+                        .on_click(cx.listener(|v, _, w, cx| v.disconnect_mcp(w, cx))),
                 )
             })
             .child(
@@ -197,71 +207,74 @@ impl Tools {
                     .aria_label(tr("Filter catalog")),
             )
             .child(column().flex_1().overflow_hidden().child(tools));
-        let content = column()
-            .flex_1()
-            .h_full()
-            .gap_2()
-            .child(
-                div().text_sm().truncate().child(
-                    self.selected
-                        .clone()
-                        .unwrap_or_else(|| tr("Select an item to inspect its definition").into()),
-                ),
-            )
-            .child(
-                column().flex_1().overflow_hidden().child(
-                    Editor::new(&self.schema)
-                        .aria_label(tr("Definition"))
-                        .readonly(true)
-                        .h(relative(1.)),
-                ),
-            )
-            .child(
-                row()
-                    .flex_shrink_0()
+        let content =
+            if let Some(index) = self.scripts.active {
+                self.scripts.view(index, linked, busy, status, cx)
+            } else {
+                column()
+                    .flex_1()
+                    .h_full()
                     .gap_2()
-                    .child(tr("JSON arguments"))
+                    .child(div().text_sm().truncate().child(
+                        self.selected.clone().unwrap_or_else(|| {
+                            tr("Select an item to inspect its definition").into()
+                        }),
+                    ))
                     .child(
-                        div()
-                            .flex_1()
-                            .truncate()
-                            .text_xs()
-                            .text_color(t.accent_hover)
-                            .child(status),
+                        column().flex_1().overflow_hidden().child(
+                            Editor::new(&self.schema)
+                                .aria_label(tr("Definition"))
+                                .readonly(true)
+                                .h(relative(1.)),
+                        ),
                     )
                     .child(
-                        btn(
-                            "mcp-call",
-                            tr(action(self.selected.as_deref())),
-                            action(self.selected.as_deref()),
-                        )
-                        .primary()
-                        .disabled(busy || closed || changed || self.selected.is_none())
-                        .on_click(cx.listener(|v, _, w, cx| v.confirm_mcp(w, cx))),
-                    ),
-            )
-            .child(
-                column().flex_1().overflow_hidden().child(
-                    Editor::new(&self.args)
-                        .readonly(
-                            busy || self
-                                .selected
-                                .as_deref()
-                                .is_some_and(|s| s.starts_with("Resource ")),
-                        )
-                        .aria_label(tr("JSON arguments"))
-                        .h(relative(1.)),
-                ),
-            )
-            .child(div().text_xs().child(tr("Result")))
-            .child(
-                column().flex_1().overflow_hidden().child(
-                    Editor::new(&self.reply)
-                        .readonly(true)
-                        .aria_label(tr("Result"))
-                        .h(relative(1.)),
-                ),
-            );
+                        row()
+                            .flex_shrink_0()
+                            .gap_2()
+                            .child(tr("JSON arguments"))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(t.accent_hover)
+                                    .child(status),
+                            )
+                            .child(
+                                btn(
+                                    "mcp-call",
+                                    tr(action(self.selected.as_deref())),
+                                    action(self.selected.as_deref()),
+                                )
+                                .primary()
+                                .disabled(busy || closed || changed || self.selected.is_none())
+                                .on_click(cx.listener(|v, _, w, cx| v.confirm_mcp(w, cx))),
+                            ),
+                    )
+                    .child(
+                        column().flex_1().overflow_hidden().child(
+                            Editor::new(&self.args)
+                                .readonly(
+                                    busy || self
+                                        .selected
+                                        .as_deref()
+                                        .is_some_and(|s| s.starts_with("Resource ")),
+                                )
+                                .aria_label(tr("JSON arguments"))
+                                .h(relative(1.)),
+                        ),
+                    )
+                    .child(div().text_xs().child(tr("Result")))
+                    .child(
+                        column().flex_1().overflow_hidden().child(
+                            Editor::new(&self.reply)
+                                .readonly(true)
+                                .aria_label(tr("Result"))
+                                .h(relative(1.)),
+                        ),
+                    )
+            };
         let card = column()
             .w(px((f32::from(size.width) - 32.).min(990.)))
             .h(px((f32::from(size.height) - 32.).min(720.)))
@@ -332,7 +345,10 @@ impl InsomniaAppView {
         })
         .detach();
         focus(if local { &executable } else { &address }, w, cx);
+        let scripts = Editors::new(self.mcp.as_ref().map(|m| &m.scripts), w, cx);
         self.mcp = Some(Tools {
+            scripts,
+            hooks: None,
             profile: field("", tr("Connection name"), false, w, cx),
             local,
             executable,
@@ -353,16 +369,38 @@ impl InsomniaAppView {
         cx.notify();
     }
     pub(super) fn close_mcp(&mut self, w: &mut Window, cx: &mut Cx) {
+        if let Some(m) = &mut self.mcp
+            && let Some(h) = &mut m.hooks
+        {
+            h.sources = m.scripts.sources(cx);
+        }
         self.mcp = None;
         w.focus(&self.root, cx);
         cx.notify();
     }
 
-    fn mcp_job(
+    fn disconnect_mcp(&mut self, w: &mut Window, cx: &mut Cx) {
+        let Some(m) = &mut self.mcp else { return };
+        let Some(session) = m.session.take() else {
+            return;
+        };
+        let hooks = m.hooks.take();
+        self.open_mcp(w, cx);
+        if let Some(m) = &mut self.mcp {
+            m.hooks = hooks;
+        }
+        self.mcp_job(w, cx, Phase::Disconnect, move |_| async move {
+            session.close().await;
+            Ok(Data::Disconnected)
+        });
+    }
+
+    fn mcp_job<F: Future<Output = Result<Data, &'static str>> + Send + 'static>(
         &mut self,
         w: &mut Window,
         cx: &mut Cx,
-        task: impl Future<Output = Result<Data, &'static str>> + Send + 'static,
+        phase: Phase,
+        task: impl FnOnce(Option<insomnia_mcp::Connection>) -> F + Send + 'static,
     ) {
         let Some(m) = &mut self.mcp else { return };
         if m.job.is_some() {
@@ -370,17 +408,16 @@ impl InsomniaAppView {
         }
         let id = Uuid::new_v4();
         let limit = Duration::from_secs(self.timeout);
-        let job = tokio::spawn(async move {
-            tokio::time::timeout(limit, task)
-                .await
-                .map_err(|_| "MCP timeout")?
-        });
+        let hooks = m.capture_hooks(&phase, self.services.clone(), limit, cx);
+        let job = tokio::spawn(scripts::execute(hooks, phase, limit, task));
         m.job = Some((id, job.abort_handle()));
         m.message = tr("Waiting for MCP…").into();
         m.reply = code(String::new(), false, w, cx);
         cx.notify();
         cx.spawn_in(w, async move |this, cx| {
-            let answer = job.await.unwrap_or(Err("MCP connection failed"));
+            let (answer, hooks, script_error) =
+                job.await
+                    .unwrap_or((Err("MCP connection failed"), None, None));
             let _ = this.update_in(cx, |v, w, cx| {
                 let Some(m) = v
                     .mcp
@@ -390,7 +427,11 @@ impl InsomniaAppView {
                     return;
                 };
                 m.job = None;
+                if hooks.is_some() || m.session.is_none() {
+                    m.hooks = hooks;
+                }
                 match answer {
+                    Ok(Data::Disconnected) => m.message = tr("Disconnected").into(),
                     Ok(Data::Connected(session)) => {
                         m.session = Some(Arc::new(session));
                         m.selected = None;
@@ -424,6 +465,9 @@ impl InsomniaAppView {
                         m.reply = code(m.message.clone(), false, w, cx);
                     }
                 }
+                if let Some(e) = script_error {
+                    m.message = tr(e).into();
+                }
                 cx.notify();
             });
         })
@@ -438,6 +482,7 @@ impl InsomniaAppView {
             return;
         };
         m.local = local;
+        m.scripts.enabled = false;
         m.message.clear();
         m.reply = code(String::new(), false, w, cx);
         focus(if local { &m.executable } else { &m.address }, w, cx);
@@ -448,7 +493,7 @@ impl InsomniaAppView {
         let Some(session) = self.mcp.as_ref().and_then(|m| m.session.clone()) else {
             return;
         };
-        self.mcp_job(w, cx, async move {
+        self.mcp_job(w, cx, Phase::Refresh, move |_| async move {
             session.refresh().await.map(Data::Connected)
         });
     }
@@ -465,8 +510,11 @@ impl InsomniaAppView {
         }
         let address = read(&m.address, cx);
         let limit = Duration::from_secs(self.timeout);
-        self.mcp_job(w, cx, async move {
-            Session::connect(&address, limit).await.map(Data::Connected)
+        self.mcp_job(w, cx, Phase::Connect, move |conn| async move {
+            conn.unwrap_or(insomnia_mcp::Connection::new(&address)?)
+                .connect(limit)
+                .await
+                .map(Data::Connected)
         });
     }
     fn launch_mcp(&mut self, w: &mut Window, cx: &mut Cx) {
@@ -503,7 +551,7 @@ impl InsomniaAppView {
                         return;
                     }
                     let limit = Duration::from_secs(v.timeout);
-                    v.mcp_job(w, cx, async move {
+                    v.mcp_job(w, cx, Phase::Connect, move |_| async move {
                         Session::spawn(launch, limit).await.map(Data::Connected)
                     });
                 });
@@ -545,7 +593,7 @@ impl InsomniaAppView {
                     }) {
                         return;
                     }
-                    v.mcp_job(w, cx, async move {
+                    v.mcp_job(w, cx, Phase::Call(name.clone(),args.clone()), move |_|async move {
                         session.inspect(&name, &args).await.map(Data::Reply)
                     });
                 });

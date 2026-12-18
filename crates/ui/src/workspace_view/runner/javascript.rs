@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use url::Url;
 pub(super) mod datasets;
+pub(in crate::workspace_view) mod mcp;
 mod requests;
 pub(super) mod sandbox;
 mod worker;

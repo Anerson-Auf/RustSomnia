@@ -188,7 +188,7 @@
         cursor: {iteration:info.iteration, cycles:info.iterationCount},
         legacy: {_itemId:info.requestId, _itemName:info.requestName, _itemPath:info.path,
             _eventItemName:info.requestName},
-        allowSkipRequest: info.eventName === "prerequest", resolvedPackages: input.packages
+        allowSkipRequest: info.eventName === "prerequest" || info.eventName === "beforeConnect", resolvedPackages: input.packages
     }
     const root = globalThis
     ;(0, eval)(code)
@@ -223,6 +223,10 @@
         const current = rpc.message
         const message = current ? {data:current.data, timestamp:new Date(current.timestamp)} : undefined
         return {request:{value:request},response:{value:response},message:{value:message}}
+    }
+    function mcpFields(pm, mcp) {
+        pm.request.connection = mcp.request
+        return {request:{value:mcp.request}, response:{value:mcp.response ?? undefined}}
     }
     function graphFields(pm) {
         const {query, variables} = JSON.parse(pm.request.body.raw)
@@ -261,6 +265,7 @@
     }
     const fields = input.grpc
         ? "(" + rpcFields.toString() + ")(pm,JSON.parse(" + JSON.stringify(JSON.stringify(input.grpc)) + "))"
+        : input.mcp ? "(" + mcpFields.toString() + ")(pm,JSON.parse(" + JSON.stringify(JSON.stringify(input.mcp)) + "))"
         : isGraph() ? "(" + graphFields.toString() + ")(pm)" : "{}"
     const source = size + `
         await (async (pm) => {
@@ -297,7 +302,7 @@
         }
         const edits = []
         let body, url, method
-        if (!response && !input.grpc) {
+        if (!response && !input.grpc && !input.mcp) {
             const headers = result.request.headers.toJSON().filter(h => !h.disabled)
             const keys = new Set([...request.headers, ...headers].map(h => h.key.toLowerCase()))
             for (const key of keys) {
@@ -318,6 +323,7 @@
         return JSON.stringify({changes, edits, body, url, method, skip, mutations,
             next: next === undefined ? undefined : next === null ? "End" : {Request:next},
             visualizer: result.return.visualizer,
+            connection: input.mcp && result.request.connection,
             state:{globals, collectionVariables, local, shadow, jar, vault:Object.fromEntries(vault)}})
     }
     return () => {

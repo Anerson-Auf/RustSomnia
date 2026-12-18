@@ -31,6 +31,20 @@ impl Tools {
                     .disabled(busy)
                     .on_click(cx.listener(|v, _, w, cx| v.mcp_profile(true, w, cx))),
             )
+            .child(
+                btn("mcp-scripts", tr("Scripts"), "Scripts")
+                    .selected(self.scripts.active.is_some() || self.scripts.enabled)
+                    .on_click(cx.listener(|v, _, _, cx| {
+                        if let Some(m) = &mut v.mcp {
+                            m.scripts.active = if m.scripts.active.is_some() {
+                                None
+                            } else {
+                                Some(if m.session.is_some() { 2 } else { 0 })
+                            };
+                            cx.notify();
+                        }
+                    })),
+            )
             .when(!linked && !self.local, |s| {
                 s.child(
                     btn("mcp-oauth", tr("Connect with OAuth"), "Connect with OAuth")
@@ -45,6 +59,7 @@ impl Tools {
                             if let Some(m) = &mut v.mcp
                                 && let Some(s) = &m.session
                             {
+                                m.scripts.active = None;
                                 m.reply = code(s.activity(), false, w, cx);
                                 cx.notify();
                             }
@@ -101,6 +116,7 @@ impl InsomniaAppView {
                     .write_local(&key, bytes)
                     .map_err(|_| "Cannot save profiles")?;
             } else {
+                m.scripts.enabled = false;
                 match profiles.remove(&name).ok_or("Unknown connection name")? {
                     Profile::Http { address } => {
                         m.local = false;
@@ -143,18 +159,19 @@ impl InsomniaAppView {
         };
         let limit = Duration::from_secs(self.timeout);
         let services = self.services.clone();
-        self.mcp_job(w, cx, async move {
-            Session::connect_oauth(&address, limit, &origin, move || {
-                let services = services.clone();
-                async move {
-                    services
-                        .mcp_access(grant)
-                        .await
-                        .map_err(|_| "Sign in again")
-                }
-            })
-            .await
-            .map(Data::Connected)
+        self.mcp_job(w, cx, Phase::Connect, move |conn| async move {
+            conn.unwrap_or(insomnia_mcp::Connection::new(&address)?)
+                .connect_oauth(limit, &origin, move || {
+                    let services = services.clone();
+                    async move {
+                        services
+                            .mcp_access(grant)
+                            .await
+                            .map_err(|_| "Sign in again")
+                    }
+                })
+                .await
+                .map(Data::Connected)
         });
     }
 }

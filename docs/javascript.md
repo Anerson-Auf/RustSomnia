@@ -107,6 +107,8 @@ Runner also exposes the current data row through `pm.datasets("runner").executeQ
 
 The desktop [gRPC Runner](grpc.md#postman-scripts) also offers an On message hook for assertions on each reply, with request and response metadata and message lists.
 
+See [MCP session scripts](mcp.md#session-scripts) for the four connection and call events in the MCP dialog.
+
 ### Collection flow
 
 In a pre-request script, `pm.execution.skipRequest()` skips the current send and its tests. Use `pm.execution.setNextRequest("id-or-name")` in either phase to choose a request in the same selection and iteration. IDs take precedence over names. Unknown and ambiguous destinations fail the step. The last choice wins. Passing `null` finishes the current iteration.
