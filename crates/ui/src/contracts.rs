@@ -134,7 +134,7 @@ impl Contract {
             return Err("Specification exceeds 4 MiB".into());
         }
         let doc: Value = serde_json::from_slice(bytes)
-            .or_else(|_| serde_yaml_ng::from_slice(bytes))
+            .or_else(|_| crate::yaml::parse(bytes))
             .map_err(|e| {
                 e.location().map_or_else(
                     || "Invalid YAML or JSON".into(),
