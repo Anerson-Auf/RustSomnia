@@ -405,6 +405,7 @@ fn parallel_stop_reports_the_failure_even_when_a_success_finishes_last() {
         target: 0,
         status: Some(if success { 200 } else { 500 }),
         elapsed_ms: 10,
+        stream: None,
         bytes: 0,
         issue: None,
         success,

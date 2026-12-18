@@ -9,6 +9,7 @@ use tokio::{
 
 #[derive(Default)]
 pub(super) struct Target {
+    pub rpc: Option<Arc<RpcCall>>,
     pub step: scenario::Step,
     pub request: Request,
     pub options: Option<Transport>,
@@ -33,6 +34,8 @@ pub(super) struct Plan {
 
 #[derive(Clone, Default, serde::Serialize)]
 pub(super) struct Record {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stream: Option<rpc::StreamStats>,
     pub number: usize,
     pub target: usize,
     pub status: Option<u16>,
@@ -54,7 +57,7 @@ pub(super) struct Outcome {
 const PREVIEW_SIZE: usize = 32 * 1024;
 const PREVIEW_BUDGET: usize = 8 * 1024 * 1024;
 
-fn preview(response: &ExecutionResponse) -> String {
+pub(super) fn preview(response: &ExecutionResponse) -> String {
     let n = response.body.len().min(PREVIEW_SIZE);
     let mut body = String::from_utf8_lossy(&response.body[..n]).into_owned();
     if response.body_size > n as u64 || response.full_body.is_some() {
@@ -100,6 +103,9 @@ async fn execute(
     }
     let mut after = (!scripts.after.trim().is_empty()).then(|| (request.clone(), env.clone()));
     let expected = item.step.expected_variable(env.as_ref());
+    if let Some(rpc) = &item.rpc {
+        return rpc.execute(&plan, index, expected.as_deref()).await;
+    }
     let start = Instant::now();
     let result = timeout(
         plan.timeout,
@@ -177,6 +183,7 @@ async fn execute(
             status,
             elapsed_ms,
             bytes,
+            stream: None,
             issue,
             success: status.is_some() && failure.is_none() && issue.is_none(),
         },
@@ -299,6 +306,7 @@ mod tests {
             env: None,
             chained: false,
             targets: Arc::new(vec![Target {
+                rpc: None,
                 step: scenario::Step::default(),
                 request: transfer::blank(),
                 options: None,
@@ -347,6 +355,7 @@ mod tests {
         p.chained = true;
         let ts = Arc::get_mut(&mut p.targets).unwrap();
         ts.push(Target {
+            rpc: None,
             step: scenario::Step::default(),
             request: transfer::blank(),
             options: None,
@@ -380,6 +389,7 @@ mod tests {
                 status: None,
                 elapsed_ms: 1,
                 bytes: 0,
+                stream: None,
                 issue: None,
                 success,
             },

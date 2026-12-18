@@ -25,3 +25,24 @@ The schema picker accepts selected .proto files or one compiled FileDescriptorSe
 ## Batch calls
 
 `Invoke` uses the application request timeout. Use a JSON array for a finite client stream. Server streams return a JSON array at completion. The limits are 128 messages each way, 1 MiB total input and 4 MiB total output.
+
+## Run calls in Runner
+
+Configure a method or open a saved call, then choose Open in Runner. The client verifies the address, schema, message types, metadata and deadline before queueing anything. Runner starts with the gRPC step selected. You can also select HTTP steps, reorder them and repeat the plan. Each iteration starts a new call. Confirm the destination before starting or retrying.
+
+| RPC | Input in the gRPC client | Result for step checks |
+| --- | --- | --- |
+| Unary | One JSON message | One reply |
+| Server stream | One JSON message | Array of replies in arrival order |
+| Client stream | JSON array of messages | One reply after closing the outgoing stream |
+| Bidirectional | JSON array of messages | Array of replies in arrival order |
+
+For example, enter `[{"value":12},{"value":30}]` for a client stream that sums two numbers. Set JSON pointer to `/value` and Equals to `42`. Use Message interval to pause up to 60 seconds between messages. A bidirectional call can also wait for one reply per input. Enable this only when the server responds to each message without waiting for the client to finish. In this mode the interval starts after the preceding reply.
+
+For a long-lived server stream such as `grpc.health.v1.Health/Watch`, enter `1` under First replies. Check `/0/status` in the resulting array. A sample ends the call after the requested number of replies and fails if the stream closes too soon. The report marks it Sample and leaves status empty because the final gRPC status is unknown. A blank field waits for completion and checks the final status.
+
+JSON reports include message counts, time to the first reply and the sample flag for completed stream steps. The outgoing count measures messages handed to the transport. Status 0 indicates normal gRPC completion. A JSON or time check can still fail that step. Common HTTP checks apply to HTTP steps only.
+
+Each call accepts up to 128 messages each way, 1 MiB total input and 4 MiB total JSON output. The earlier of the call deadline and Runner timeout takes effect. Stopping a run cancels active calls. Pause holds new steps while in-flight streams continue. Use the interactive gRPC client to send individual messages manually.
+
+gRPC steps are temporary. Save the original call in the gRPC client to reopen it. Runner supports JSON pointers, schema, numeric ranges and elapsed time on these steps. Datasets, variable outputs, actions and scenario export require HTTP steps.

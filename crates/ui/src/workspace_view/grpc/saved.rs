@@ -77,6 +77,11 @@ impl Client {
                     .on_click(cx.listener(|v, _, w, cx| v.saved_call(false, w, cx))),
             )
             .child(
+                btn("rpc-batch", tr("Open in Runner"), "Open in Runner")
+                    .disabled(busy || self.selected.is_none())
+                    .on_click(cx.listener(|v, _, w, cx| v.queue_rpc(w, cx))),
+            )
+            .child(
                 btn("rpc-store", tr("Save call"), "Save call")
                     .disabled(busy || self.selected.is_none())
                     .on_click(cx.listener(|v, _, w, cx| v.saved_call(true, w, cx))),
@@ -85,6 +90,39 @@ impl Client {
 }
 
 impl InsomniaAppView {
+    fn queue_rpc(&mut self, w: &mut Window, cx: &mut Cx) {
+        let Some(r) = &mut self.grpc else { return };
+        if r.job.is_some() {
+            return;
+        }
+        if self.runner.is_some() {
+            r.message = tr("Close the current Runner first").into();
+            return cx.notify();
+        }
+        let (Some(schema), Some(method)) = (r.schema.clone(), r.selected.clone()) else {
+            return;
+        };
+        let address = read(&r.address, cx);
+        if r.remote.as_ref().is_some_and(|p| p != &address) {
+            r.message = tr("Reload reflection for this server").into();
+            return cx.notify();
+        }
+        let call = runner::RpcCall {
+            sequence: Default::default(),
+            schema,
+            address,
+            method,
+            body: r.input.read(cx).value().to_string(),
+            metadata: read(&r.metadata, cx),
+            deadline: read(&r.deadline, cx),
+        };
+        if let Err(e) = call.validate() {
+            r.message = tr(&e).to_owned();
+            return cx.notify();
+        }
+        self.close_rpc(w, cx);
+        self.open_with_rpc(None, Some(call), w, cx)
+    }
     fn saved_call(&mut self, save: bool, w: &mut Window, cx: &mut Cx) {
         let key = format!(
             "grpc-calls-v1/{}/{}",
