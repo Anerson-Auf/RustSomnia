@@ -4,6 +4,7 @@ mod trace;
 pub use cookies::SessionCookies;
 mod builder_ext;
 mod errors;
+pub use errors::ResponseTooLarge;
 mod response;
 mod tests;
 pub use crate::auth::{ApiKeyLocation, Auth, AuthExt};
