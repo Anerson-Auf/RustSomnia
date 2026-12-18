@@ -138,7 +138,12 @@ pub(super) async fn invoke<T: serde::de::DeserializeOwned>(
     }
     let sandbox = super::sandbox::installed()?;
     let task = async {
-        let mut cmd = tokio::process::Command::new(std::env::current_exe()?);
+        let executable = std::env::current_exe()?;
+        #[cfg(test)]
+        let executable = std::env::var_os("RUSTSOMNIA_TEST_RUNNER")
+            .map(std::path::PathBuf::from)
+            .unwrap_or(executable);
+        let mut cmd = tokio::process::Command::new(executable);
         #[cfg(windows)]
         cmd.creation_flags(0x08000000);
         let mut child = cmd

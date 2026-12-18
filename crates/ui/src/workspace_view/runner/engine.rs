@@ -106,6 +106,11 @@ async fn execute(
     }
     let scripts = &item.step.javascript;
     let mut js = javascript::Run {
+        grpc: item
+            .rpc
+            .as_ref()
+            .filter(|_| !scripts.empty())
+            .map(|r| r.script_context()),
         services: Some(services.clone()),
         state: outputs.script_state(),
         ..Default::default()
@@ -138,7 +143,27 @@ async fn execute(
     let mut after = (!scripts.after.trim().is_empty()).then(|| (request.clone(), env.clone()));
     let expected = item.step.expected_variable(env.as_ref());
     if let Some(rpc) = &item.rpc {
-        return rpc.execute(&plan, index, expected.as_deref()).await;
+        let hooks = (!scripts.empty()).then_some(super::rpc::Hooks {
+            plan: &plan,
+            index,
+            request: &mut request,
+            env: &mut env,
+            js: &mut js,
+        });
+        let mut out = rpc.execute(&plan, index, expected.as_deref(), hooks).await;
+        if out.record.success {
+            if let Err(issue) = outputs.publish(js.changes) {
+                out.record.success = false;
+                out.record.issue = Some(issue);
+            } else {
+                outputs.save_state(js.state);
+                out.next = js.next;
+                if js.visualizer.is_some() {
+                    out.preview = js.visualizer;
+                }
+            }
+        }
+        return out;
     }
     let start = Instant::now();
     let result = timeout(

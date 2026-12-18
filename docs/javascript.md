@@ -89,6 +89,10 @@ for await (const row of prices.rows) pm.expect(row.price).to.equal(4)
 
 Runner also exposes the current data row through `pm.datasets("runner").executeQuery("SELECT * FROM iteration")`. The worker creates an in-memory SQLite database from the supplied data. Read-only queries support bound parameters and common aggregate, numeric and string functions. Writes, attached databases, extension loading and recursive queries are denied. Use up to 1 MiB of input data and 16 queries per phase. Each result can contain up to 4,096 rows within 256 KiB.
 
+### gRPC messages
+
+The desktop [gRPC Runner](grpc.md#postman-scripts) also offers an On message hook for assertions on each reply, with request and response metadata and message lists.
+
 ### Collection flow
 
 In a pre-request script, `pm.execution.skipRequest()` skips the current send and its tests. Use `pm.execution.setNextRequest("id-or-name")` in either phase to choose a request in the same selection and iteration. IDs take precedence over names. Unknown and ambiguous destinations fail the step. The last choice wins. Passing `null` finishes the current iteration.

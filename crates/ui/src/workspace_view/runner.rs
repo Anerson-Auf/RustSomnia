@@ -429,7 +429,7 @@ impl InsomniaAppView {
                     || !entry.step.rules.actions.empty()
                     || inputs.is_some()
                 {
-                    return Err("gRPC supports JSON checks and time limits only");
+                    return Err("Use JSON checks, scripts or time limits with gRPC");
                 }
                 let mut request = transfer::blank();
                 let mut call = call.clone();
@@ -437,6 +437,7 @@ impl InsomniaAppView {
                     Arc::make_mut(&mut call).sequence = inputs.sequence(cx)?;
                 }
                 request.name = call.method.clone();
+                request.url = call.address.clone();
                 targets.push(Target {
                     rpc: Some(call),
                     request,
@@ -671,7 +672,7 @@ impl InsomniaAppView {
                 format!(
                     "{detail}\n{}\n{host}",
                     tr(
-                        "JavaScript can read enabled variables and responses and send additional requests to this server. Selecting a write also allows script writes. Run only trusted scripts."
+                        "JavaScript can read enabled variables, metadata and responses and send additional requests to this server. Selecting a write also allows script writes. Run only trusted scripts."
                     )
                 )
             } else {

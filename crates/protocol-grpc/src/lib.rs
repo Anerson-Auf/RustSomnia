@@ -371,6 +371,8 @@ pub struct SequenceReply {
     pub received: usize,
     pub first_ms: Option<u64>,
     pub sampled: bool,
+    pub sent_at: Vec<u64>,
+    pub received_at: Vec<u64>,
 }
 
 pub async fn invoke_sequence(
@@ -381,10 +383,39 @@ pub async fn invoke_sequence(
     options: CallOptions,
     sequence: Sequence,
 ) -> Result<SequenceReply> {
+    invoke_observed(schema, address, name, text, options, sequence, None).await
+}
+
+/// Runs inline so a failed message check cancels the stream before the next paced send.
+pub trait Observer: Send {
+    fn message<'a>(
+        &'a mut self,
+        json: &'a [u8],
+        timestamp: u64,
+        sent: &'a [u64],
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'a>>;
+}
+
+fn timestamp() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+pub async fn invoke_observed(
+    schema: &Schema,
+    address: &str,
+    name: &str,
+    text: &str,
+    options: CallOptions,
+    sequence: Sequence,
+    observer: Option<&mut dyn Observer>,
+) -> Result<SequenceReply> {
     let limit = options.limit;
     options::bounded(
         limit,
-        invoke_inner(schema, address, name, text, options, sequence),
+        invoke_inner(schema, address, name, text, options, sequence, observer),
     )
     .await
 }
@@ -396,6 +427,7 @@ async fn invoke_inner(
     text: &str,
     options: CallOptions,
     sequence: Sequence,
+    mut observer: Option<&mut dyn Observer>,
 ) -> Result<SequenceReply> {
     use std::sync::{
         Arc,
@@ -416,12 +448,24 @@ async fn invoke_inner(
     let expected = inputs.len();
     let sent = Arc::new(AtomicUsize::new(0));
     let progress = sent.clone();
+    let stamps = observer
+        .as_ref()
+        .map(|_| Arc::new(std::sync::Mutex::new(Vec::new())));
+    let log = stamps.clone();
+    let sent_times = || {
+        stamps
+            .as_ref()
+            .map(|s| s.lock().unwrap_or_else(|e| e.into_inner()).clone())
+            .unwrap_or_default()
+    };
+    let mut received_at = vec![];
     let (acks, received) = tokio::sync::watch::channel(0usize);
     // Let tonic pull the next message. No detached producer survives cancellation.
     let requests = tokio_stream::iter(inputs.into_iter().enumerate())
         .then(move |(i, msg)| {
             let mut received = received.clone();
             let progress = progress.clone();
+            let log = log.clone();
             async move {
                 if i > 0 {
                     if sequence.wait_for_reply
@@ -435,6 +479,11 @@ async fn invoke_inner(
                 }
                 if received.has_changed().is_err() {
                     return None;
+                }
+                if let Some(log) = log {
+                    log.lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push(timestamp());
                 }
                 progress.fetch_add(1, Ordering::Release);
                 Some(msg)
@@ -470,7 +519,13 @@ async fn invoke_inner(
         if count > 1 {
             output.write_all(b",\n").map_err(|_| SIZE)?;
         }
+        let offset = output.0.len();
+        let at = observer.as_ref().map(|_| timestamp());
         serde_json::to_writer_pretty(&mut output, &value).map_err(|_| SIZE)?;
+        if let (Some(hook), Some(at)) = (observer.as_deref_mut(), at) {
+            received_at.push(at);
+            hook.message(&output.0[offset..], at, &sent_times()).await?;
+        }
         if sequence.wait_for_reply {
             acks.send_replace(count);
         }
@@ -505,6 +560,8 @@ async fn invoke_inner(
             received: count,
             first_ms,
             sampled,
+            sent_at: sent_times(),
+            received_at,
         })
     } else {
         Err("Missing unary response".into())

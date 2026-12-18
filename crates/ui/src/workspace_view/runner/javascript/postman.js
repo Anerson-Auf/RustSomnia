@@ -188,7 +188,7 @@
         cursor: {iteration:info.iteration, cycles:info.iterationCount},
         legacy: {_itemId:info.requestId, _itemName:info.requestName, _itemPath:info.path,
             _eventItemName:info.requestName},
-        allowSkipRequest: !response, resolvedPackages: input.packages
+        allowSkipRequest: info.eventName === "prerequest", resolvedPackages: input.packages
     }
     const root = globalThis
     ;(0, eval)(code)
@@ -200,11 +200,39 @@
     }
     emit("initialize", {})
     const size = response ? "pm.response.responseSize = " + Number(response.size) + ";\n" : ""
+    // This function is serialized into the SDK scope so that lists use its own constructors.
+    function rpcFields(pm, rpc) {
+        const sdk = require("postman-collection")
+        const headers = entries => new sdk.HeaderList(null, entries.map(([key,value]) => ({key,value})))
+        const messages = (items,times) => new sdk.PropertyList(function Message(item) {
+            Object.assign(this,item)
+        }, null, items.map((data,i) => ({data, timestamp: times?.[i] == null ? undefined : new Date(times[i])})))
+        const request = Object.create(pm.request, {
+            methodPath:{value:rpc.method},
+            metadata:{value:headers(Object.entries(rpc.metadata))},
+            messages:{value:messages(rpc.messages,rpc.sent)}
+        })
+        const res = rpc.response
+        const response = res && {
+            statusCode:res.sampled ? undefined : 0,
+            metadata:headers(res.metadata),
+            trailers:headers(res.trailers),
+            messages:messages(res.messages,res.at),
+            responseTime:res.elapsed
+        }
+        const current = rpc.message
+        const message = current ? {data:current.data, timestamp:new Date(current.timestamp)} : undefined
+        return {request:{value:request},response:{value:response},message:{value:message}}
+    }
+    const fields = input.grpc
+        ? "(" + rpcFields.toString() + ")(pm,JSON.parse(" + JSON.stringify(JSON.stringify(input.grpc)) + "))"
+        : "{}"
     const source = size + `
         await (async (pm) => {
             const insomnia = pm, expect = pm.expect
             ${input.source}
         })(Object.create(pm, {
+            ...${fields},
             sendRequest:{value:(request, callback) => {
                 const resolve = (_, v) => typeof v === "string" ? pm.variables.replaceIn(v) : v
                 return pm.sendRequest(JSON.parse(JSON.stringify(request),resolve),callback)
@@ -234,7 +262,7 @@
         }
         const edits = []
         let body, url, method
-        if (!response) {
+        if (!response && !input.grpc) {
             const headers = result.request.headers.toJSON().filter(h => !h.disabled)
             const keys = new Set([...request.headers, ...headers].map(h => h.key.toLowerCase()))
             for (const key of keys) {
