@@ -3262,7 +3262,7 @@ dependencies = [
 
 [[package]]
 name = "insomnia-advanced-auth"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "aws-credential-types",
  "aws-sigv4",
@@ -3280,7 +3280,7 @@ dependencies = [
 
 [[package]]
 name = "insomnia-app"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "aws-credential-types",
  "aws-sigv4",
@@ -3318,7 +3318,7 @@ dependencies = [
 
 [[package]]
 name = "insomnia-application"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "http",
  "insomnia-domain",
@@ -3331,7 +3331,7 @@ dependencies = [
 
 [[package]]
 name = "insomnia-domain"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "serde",
  "uuid",
@@ -3339,7 +3339,7 @@ dependencies = [
 
 [[package]]
 name = "insomnia-mcp"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "reqwest 0.13.5",
  "serde_json",
@@ -3351,11 +3351,11 @@ dependencies = [
 
 [[package]]
 name = "insomnia-plugin-api"
-version = "0.2.8"
+version = "0.2.9"
 
 [[package]]
 name = "insomnia-plugin-host"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "insomnia-plugin-api",
  "wasmi",
@@ -3364,7 +3364,7 @@ dependencies = [
 
 [[package]]
 name = "insomnia-protocol-grpc"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "http",
  "prost",
@@ -3384,7 +3384,7 @@ dependencies = [
 
 [[package]]
 name = "insomnia-protocol-http"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "insomnia-application",
  "insomnia-domain",
@@ -3396,7 +3396,7 @@ dependencies = [
 
 [[package]]
 name = "insomnia-request-engine"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -3415,7 +3415,7 @@ dependencies = [
 
 [[package]]
 name = "insomnia-storage"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "insomnia-application",
  "insomnia-domain",
@@ -3430,7 +3430,7 @@ dependencies = [
 
 [[package]]
 name = "insomnia-ui"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "ammonia",
  "base64 0.23.1",
@@ -6400,7 +6400,7 @@ dependencies = [
 
 [[package]]
 name = "rustsomnia-sync"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "base64 0.23.1",
  "insomnia-domain",
