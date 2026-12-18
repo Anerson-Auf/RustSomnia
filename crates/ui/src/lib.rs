@@ -3,6 +3,7 @@ pub mod contracts;
 pub mod theme;
 mod transfer;
 pub mod workspace_view;
+mod yaml;
 use gpui::{App, Application, Bounds, Platform, WindowBounds, WindowOptions, prelude::*, px, size};
 use gpui_component::{Root, ThemeMode};
 use insomnia_domain::WorkspaceStartup;
