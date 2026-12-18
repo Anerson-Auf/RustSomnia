@@ -618,15 +618,20 @@ impl Report {
             if self.show_html
                 && let Some(html) = html
             {
+                let mut preview = column().gap_2();
+                if let Some(panel) = &self.live {
+                    preview = preview.child(panel.controls(cx));
+                }
+                let content = self.live.as_ref().and_then(|p| p.html()).unwrap_or(html);
                 pane = pane.child(
-                    div()
+                    preview
+                        .child(
+                            gpui_component::text::TextView::html("runner-html", content.to_owned())
+                                .selectable(true),
+                        )
                         .id("runner-visualizer")
                         .flex_1()
-                        .overflow_y_scroll()
-                        .child(
-                            gpui_component::text::TextView::html("runner-html", html.clone())
-                                .selectable(true),
-                        ),
+                        .overflow_y_scroll(),
                 );
             } else {
                 pane = pane.child(

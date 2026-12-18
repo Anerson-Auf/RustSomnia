@@ -60,6 +60,7 @@ pub(super) struct Outcome {
     pub record: Record,
     pub preview: Option<String>,
     pub html: Option<String>,
+    pub interactive: Option<String>,
     pub finished: Duration,
 }
 
@@ -160,6 +161,7 @@ async fn execute(
                 outputs.save_state(js.state);
                 out.next = js.next;
                 out.html = js.html;
+                out.interactive = js.interactive;
                 if js.visualizer.is_some() {
                     out.preview = js.visualizer;
                 }
@@ -253,6 +255,7 @@ async fn execute(
         extra: 0,
         preview: Some(js.visualizer.unwrap_or(body)),
         html: js.html,
+        interactive: js.interactive,
         finished: Duration::ZERO,
     }
 }
@@ -367,7 +370,7 @@ where
                 out.record.number += extra;
                 out.extra = extra;
                 halted |= plan.stop_on_error && !out.record.success;
-                for slot in [&mut out.preview, &mut out.html] {
+                for slot in [&mut out.preview, &mut out.html, &mut out.interactive] {
                     if let Some(text) = slot {
                         if text.len() <= budget {
                             budget -= text.len();
@@ -501,6 +504,7 @@ mod tests {
             },
             preview: None,
             html: None,
+            interactive: None,
             finished: Duration::ZERO,
         }
     }

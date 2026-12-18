@@ -1,6 +1,7 @@
 mod data;
 mod dataset;
 mod engine;
+mod interaction;
 pub(crate) mod javascript;
 mod plugins;
 mod portable;
@@ -57,6 +58,7 @@ struct Report {
     selected: Option<usize>,
     detail: Option<Code>,
     show_html: bool,
+    live: Option<interaction::Panel>,
 }
 
 pub(super) struct Runner {
@@ -225,6 +227,9 @@ impl InsomniaAppView {
                 return cx.notify();
             }
             if r.job.is_some() {
+                if let Some(report) = &mut r.report {
+                    report.live = None;
+                }
                 r.visible = false;
             } else {
                 self.runner = None;
@@ -740,6 +745,7 @@ impl InsomniaAppView {
             selected: None,
             detail: None,
             show_html: false,
+            live: None,
         });
         r.message = None;
         cx.notify();
