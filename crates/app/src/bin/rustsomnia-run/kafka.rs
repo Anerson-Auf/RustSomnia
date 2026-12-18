@@ -1,8 +1,8 @@
 #[path = "kafka_auth.rs"]
 mod auth;
 
-use chrono::{DateTime, Utc};
 use insomnia_ui::workspace_view::batch::KafkaScripts;
+use jiff::Timestamp;
 use rskafka::{
     client::{
         Client, ClientBuilder,
@@ -149,8 +149,8 @@ fn record(req: &Value) -> Result<Record> {
         return Err("Use Kafka acknowledgements all");
     }
     let timestamp = match req.get("timestamp") {
-        None => Utc::now(),
-        Some(v) => DateTime::from_timestamp_millis(v.as_i64().ok_or(INPUT)?).ok_or(INPUT)?,
+        None => Timestamp::now(),
+        Some(v) => Timestamp::from_millisecond(v.as_i64().ok_or(INPUT)?).map_err(|_| INPUT)?,
     };
     let mut headers = BTreeMap::new();
     if let Some(input) = req.get("headers") {
@@ -181,7 +181,7 @@ fn message(topic: &str, partition: i32, offset: i64, record: Record) -> Result<V
     if record.approximate_size() > 256 * 1024 {
         return Err("Kafka record exceeds 256 KiB");
     }
-    let mut msg = json!({"topic":topic,"partition":partition,"offset":offset,"timestamp":record.timestamp.timestamp_millis(),"headers":{}});
+    let mut msg = json!({"topic":topic,"partition":partition,"offset":offset,"timestamp":record.timestamp.as_millisecond(),"headers":{}});
     for (name, data) in record.headers {
         msg["headers"][name] = match String::from_utf8(data) {
             Ok(s) => s.into(),
@@ -246,13 +246,13 @@ async fn produce(
         .partition_client(topic, *p, UnknownTopicHandling::Error)
         .await
         .map_err(|_| TRANSPORT)?;
-    let at = record.timestamp.timestamp_millis();
-    let offsets = output
+    let at = record.timestamp.as_millisecond();
+    let receipt = output
         .produce(vec![record], codec)
         .await
         .map_err(|_| TRANSPORT)?;
     Ok(
-        json!({"topic":topic,"partition":p,"offset":offsets.first().ok_or(TRANSPORT)?,"timestamp":at}),
+        json!({"topic":topic,"partition":p,"offset":receipt.offsets.first().ok_or(TRANSPORT)?,"timestamp":at}),
     )
 }
 
@@ -329,7 +329,7 @@ async fn consume(
             }
             let records =
                 match timeout_at(until, reader.fetch_records(*offset, 1..524288, 100)).await {
-                    Ok(Ok((records, _))) => records,
+                    Ok(Ok(batch)) => batch.records,
                     Ok(Err(_)) => return Err(TRANSPORT),
                     Err(_) => break 'read reason,
                 };
@@ -447,6 +447,17 @@ mod tests {
                 security: auth::Security::default(),
             };
             assert!(a.endpoint().is_err());
+        }
+    }
+
+    #[test]
+    fn record_timestamps_round_trip_as_unix_milliseconds() {
+        for ms in [-1234_i64, -1, 0, 1, 1_734_567_890_123] {
+            let item = record(&json!({"timestamp": ms})).unwrap();
+            assert_eq!(message("events", 0, 1, item).unwrap()["timestamp"], ms);
+        }
+        for bad in [json!(i64::MAX), json!(i64::MIN), json!(1.5), json!("123")] {
+            assert!(record(&json!({"timestamp": bad})).is_err());
         }
     }
 
