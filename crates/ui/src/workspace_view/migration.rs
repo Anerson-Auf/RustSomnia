@@ -13,6 +13,7 @@ mod har;
 mod v5;
 
 struct Preview {
+    v5_ids: Option<portable::V5Ids>,
     workspace: Workspace,
     requests: usize,
     skipped: usize,
@@ -239,6 +240,7 @@ fn parse_linked(
         workspace.collections.push(folder)
     }
     Ok(Preview {
+        v5_ids: None,
         workspace,
         requests,
         skipped,

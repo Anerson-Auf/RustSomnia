@@ -1,6 +1,120 @@
 use super::super::parse;
 use super::*;
 
+#[test]
+fn export_preserves_names_that_look_like_yaml_values() {
+    use crate::workspace_view::portable::encode_v5;
+    let mut group = Collection::new("001");
+    let mut request = transfer::blank();
+    request.name = "true".into();
+    request.url = "https://example.test/items".into();
+    group.requests.push(request);
+    let bytes = encode_v5(Uuid::new_v4(), &[group], true, None).unwrap().0;
+    let imported = parse(&bytes).unwrap();
+    let folder = &imported.workspace.collections[0].collections[0];
+    assert_eq!(folder.name, "001");
+    assert_eq!(folder.requests[0].name, "true");
+}
+
+#[test]
+fn export_round_trip_redacts_literals_and_maintains_stable_ids() {
+    use crate::workspace_view::portable::encode_v5;
+    let id = Uuid::new_v4();
+    let mut group = Collection::new("Private Folder");
+    let mut child = Collection::new("Items");
+    let mut r = transfer::blank();
+    r.method = SomniaMethod::Post;
+    r.name = "Private Request".into();
+    r.url = "https://private.example/items?key=hidden".into();
+    r.auth = Some(Auth::ApiKey {
+        key: "secret-name".into(),
+        value: "secret-value".into(),
+        location: ApiKeyLocation::Query,
+    });
+    r.body = Some(Body::Json(r#"{"token":"private"}"#.into()));
+    r.headers.entries.push(Header {
+        name: "Authorization".into(),
+        value: "Bearer hidden".into(),
+        enabled: false,
+    });
+    r.query.push(QueryParam {
+        name: "sensitive".into(),
+        value: "{{filter}}".into(),
+        enabled: true,
+    });
+    let key = r.id;
+    let mut skipped = r.clone();
+    skipped.id = Uuid::new_v4();
+    skipped.body = Some(Body::Binary("private-file".into()));
+    child.requests.push(r);
+    child.requests.push(skipped);
+    group.collections.push(child);
+    let groups = [group];
+    let (bytes, count, omitted) = encode_v5(id, &groups, false, None).unwrap();
+    assert_eq!((count, omitted), (1, 1));
+    let text = std::str::from_utf8(&bytes).unwrap();
+    for word in [
+        "private",
+        "hidden",
+        "sensitive",
+        "secret-value",
+        "secret-name",
+    ] {
+        assert!(!text.to_lowercase().contains(word))
+    }
+    let doc: Value = serde_saphyr::from_slice(&bytes).unwrap();
+    assert_eq!(
+        doc["collection"][0]["children"][0]["children"][0]["meta"]["id"],
+        format!("req_{}", key.simple())
+    );
+    assert_eq!(doc["environments"]["data"]["filter"], "");
+    assert_eq!(bytes, encode_v5(id, &groups, false, None).unwrap().0);
+    let imported = parse(&bytes).unwrap();
+    assert_eq!((imported.requests, imported.skipped), (1, 0));
+    let request = &imported.workspace.collections[0].collections[0].collections[0].requests[0];
+    assert!(matches!(
+        request.auth,
+        Some(Auth::ApiKey {
+            location: ApiKeyLocation::Query,
+            ..
+        })
+    ));
+    assert!(matches!(request.body, Some(Body::Json(_))));
+    assert_eq!(request.query[0].value, "{{filter}}");
+    assert_ne!(key, request.id);
+    let saved = serde_json::to_vec(&imported.v5_ids.unwrap()).unwrap();
+    let links: portable::V5Ids = serde_json::from_slice(&saved).unwrap();
+    let (again, _, _) = encode_v5(
+        imported.workspace.id,
+        &imported.workspace.collections,
+        false,
+        Some(std::sync::Arc::new(links)),
+    )
+    .unwrap();
+    let reloaded: Value = serde_saphyr::from_slice(&again).unwrap();
+    assert_eq!(doc["meta"], reloaded["meta"]);
+    assert_eq!(
+        doc["environments"]["meta"],
+        reloaded["environments"]["meta"]
+    );
+    assert_eq!(
+        doc["collection"][0]["meta"],
+        reloaded["collection"][0]["meta"]
+    );
+    assert_eq!(
+        doc["collection"][0]["children"][0]["children"][0]["meta"],
+        reloaded["collection"][0]["children"][0]["children"][0]["meta"]
+    );
+    assert!(
+        portable::V5Ids::source(&serde_json::json!({"meta":{"id":"req_private"}}), "req_")
+            .is_none()
+    );
+    assert!(!request.headers.entries[0].enabled);
+    let text = String::from_utf8(encode_v5(id, &groups, true, None).unwrap().0).unwrap();
+    assert!(text.contains("Private Folder") && text.contains("Private Request"));
+    assert!(!text.contains("private.example"));
+}
+
 const FILE: &str = r#"
 type: collection.insomnia.rest/5.0
 schema_version: "5.1"

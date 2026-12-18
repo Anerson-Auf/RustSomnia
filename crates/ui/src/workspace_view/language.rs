@@ -500,6 +500,7 @@ pub(super) fn tr(text: &str) -> &str {
         "Publish local collections as the next revision of this branch?" => {
             "Отправить локальные коллекции в эту ветку новым коммитом?"
         }
+        "Export Insomnia v5 template…" => "Экспортировать шаблон Insomnia v5…",
         "Export collection template for Git…" => "Экспортировать шаблон коллекции для Git…",
         "Export saved HTTP templates?" => "Экспортировать сохранённые HTTP-запросы?",
         "Literal values become variables. Streams and file requests are omitted. Include names only after checking them for sensitive text." => {

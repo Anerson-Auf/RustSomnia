@@ -142,10 +142,17 @@ impl InsomniaAppView {
             return;
         }
         let index = self.workspaces.len();
+        let workspace = b.catalog.preview.workspace.id;
+        let ids = b.catalog.preview.v5_ids.take();
         self.persist(
             b.catalog.into_workspace(),
             move |v, w, cx| {
                 v.desktop.openapi.extend(links);
+                if let Some(ids) = ids {
+                    v.desktop
+                        .insomnia_ids
+                        .insert(workspace, std::sync::Arc::new(ids));
+                }
                 v.revision += 1;
                 if !v.can_switch() {
                     v.note("Imported. Open the workspace from Switch.", false, cx)

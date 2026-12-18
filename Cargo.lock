@@ -3382,6 +3382,7 @@ dependencies = [
  "quick-xml",
  "rustsomnia-sync",
  "serde",
+ "serde-saphyr",
  "serde_json",
  "serde_json_path",
  "serde_yaml_ng",
