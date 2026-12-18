@@ -59,6 +59,7 @@ pub(super) struct Outcome {
     pub failure: Option<insomnia_plugin_host::Failure>,
     pub record: Record,
     pub preview: Option<String>,
+    pub html: Option<String>,
     pub finished: Duration,
 }
 
@@ -158,6 +159,7 @@ async fn execute(
             } else {
                 outputs.save_state(js.state);
                 out.next = js.next;
+                out.html = js.html;
                 if js.visualizer.is_some() {
                     out.preview = js.visualizer;
                 }
@@ -250,6 +252,7 @@ async fn execute(
         next: js.next,
         extra: 0,
         preview: Some(js.visualizer.unwrap_or(body)),
+        html: js.html,
         finished: Duration::ZERO,
     }
 }
@@ -364,11 +367,13 @@ where
                 out.record.number += extra;
                 out.extra = extra;
                 halted |= plan.stop_on_error && !out.record.success;
-                if let Some(text) = &out.preview {
-                    if text.len() <= budget {
-                        budget -= text.len();
-                    } else {
-                        out.preview = None;
+                for slot in [&mut out.preview, &mut out.html] {
+                    if let Some(text) = slot {
+                        if text.len() <= budget {
+                            budget -= text.len();
+                        } else {
+                            *slot = None;
+                        }
                     }
                 }
                 out.finished=started.elapsed();
@@ -495,6 +500,7 @@ mod tests {
                 success,
             },
             preview: None,
+            html: None,
             finished: Duration::ZERO,
         }
     }

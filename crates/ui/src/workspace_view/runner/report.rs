@@ -102,6 +102,7 @@ impl InsomniaAppView {
             report.selected = None;
             tr("Preview memory limit reached").to_owned()
         };
+        report.show_html = !compare && out.html.is_some();
         report.detail = Some(code(text, false, w, cx));
         cx.notify();
     }

@@ -87,6 +87,59 @@ impl Run {
 }
 
 #[test]
+#[ignore = "Requires the pinned sandbox and visualizer bundles. See docs/javascript.md"]
+fn visualizer_renders_templates_and_local_scripts_without_active_content() {
+    let run = Run::new();
+    let server = run.server(2);
+    let after = r#"
+        const tpl = '<table>{{#each rows}}<tr><td>{{name}}</td></tr>{{/each}}</table>' +
+            '<p id="result" onclick="bad()">pending</p><img src="https://invalid/">' +
+            '<script>pm.getData((err,data)=>{document.getElementById("result").textContent="Order "+data.id})</script>' +
+            '{{{untrusted}}}';
+        pm.visualizer.set(tpl, {
+            id: pm.response.json().id, rows: [{name:"Tea & coffee"}],
+            untrusted:'<script>throw Error("data became code")</script>'
+        });
+    "#;
+    let doc = json!({"info":{"name":"Store"},"item":[
+        {"name":"Inspect","request":{"method":"GET","url":"{{base_url}}/one"},
+            "event":[event("test",after)]},
+        {"name":"Clear","request":{"method":"GET","url":"{{base_url}}/two"},
+            "event":[event("test","pm.visualizer.set('<b>gone</b>', {});pm.visualizer.clear()")]}
+    ]});
+    run.run(
+        doc.clone(),
+        &["--visualizer", "view.html", "--junit", "result.xml"],
+        0,
+    );
+    assert_eq!(server.join().unwrap().len(), 2);
+    let path = run.dir.path().join("view.html");
+    let file = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        file.contains("default-src 'none'") && file.contains("<td>Tea &amp; coffee</td>"),
+        "{file}"
+    );
+    assert!(file.contains("<p>Order 42</p>"), "{file}");
+    for blocked in [
+        "gone",
+        "<script",
+        "<img",
+        "onclick",
+        "pending",
+        "https://invalid",
+    ] {
+        assert!(!file.contains(blocked), "{file}");
+    }
+    assert!(
+        !std::fs::read_to_string(run.dir.path().join("result.xml"))
+            .unwrap()
+            .contains("Order 42")
+    );
+    run.run(doc, &["--visualizer", "view.html"], 2);
+    assert_eq!(file, std::fs::read_to_string(path).unwrap());
+}
+
+#[test]
 #[ignore = "Requires the pinned sandbox. See docs/javascript.md"]
 fn global_precedence_team_packages_and_vault_are_scoped() {
     let run = Run::new();
