@@ -1,5 +1,10 @@
+#[path = "kafka_msk.rs"]
+mod msk;
+
 use super::{Result, TRANSPORT};
-use rskafka::client::{ClientBuilder, Credentials, OauthBearerCredentials, SaslConfig};
+use rskafka::client::{
+    ClientBuilder, Credentials, OauthBearerCredentials, OauthCallback, SaslConfig,
+};
 use rustls::{
     ClientConfig, RootCertStore,
     pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
@@ -8,7 +13,7 @@ use std::sync::Arc;
 
 const BAD_TLS: &str = "Invalid Kafka certificate, key or trust store";
 const BAD_AUTH: &str = "Missing or invalid Kafka credentials";
-const MECHANISMS: &str = "Use plain, scram-sha-256, scram-sha-512 or oauthbearer";
+const MECHANISMS: &str = "Use plain, scram-sha-256, scram-sha-512, oauthbearer or aws-msk-iam";
 
 #[derive(Default)]
 pub(super) struct Settings {
@@ -39,6 +44,14 @@ fn certs(path: &str) -> Result<Vec<CertificateDer<'static>>> {
     Ok(certs)
 }
 
+fn bearer(callback: OauthCallback) -> SaslConfig {
+    SaslConfig::Oauthbearer(OauthBearerCredentials {
+        callback,
+        authz_id: None,
+        bearer_kvs: Vec::new(),
+    })
+}
+
 fn credential(name: &str) -> Result<String> {
     std::env::var(name)
         .ok()
@@ -65,12 +78,11 @@ fn sasl(mechanism: &str) -> Result<SaslConfig> {
             {
                 return Err(BAD_AUTH);
             }
-            SaslConfig::Oauthbearer(OauthBearerCredentials {
-                callback: Arc::new(move || Box::pin(std::future::ready(Ok(token.clone())))),
-                authz_id: None,
-                bearer_kvs: Vec::new(),
-            })
+            bearer(Arc::new(move || {
+                Box::pin(std::future::ready(Ok(token.clone())))
+            }))
         }
+        "aws-msk-iam" => msk::mechanism()?,
         _ => return Err(MECHANISMS),
     })
 }
