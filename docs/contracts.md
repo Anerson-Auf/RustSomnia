@@ -8,6 +8,8 @@ Enter an operation ID and choose Check active response to validate the last comp
 
 Use OpenAPI 3.0 or 3.1 YAML or JSON. All inputs are local files up to 4 MiB each.
 
+The editor, collection importer and mock generator read one YAML document at a time. Use unique keys and keep nesting within 64 levels. Anchors are local to the document. The parser limits expanded scalar text and stored anchors to 16 MiB each. External includes are disabled. Use `true` and `false` for booleans. Values such as `on` and `off` remain strings.
+
 ```powershell
 rustsomnia-contract api.yaml
 rustsomnia-contract api.yaml --compare next.yaml
