@@ -12,6 +12,7 @@ pub(in crate::workspace_view) struct Browser {
     scroll: gpui::UniformListScrollHandle,
     cursor: usize,
     picker: Option<choice::Picker>,
+    scripts: Option<Code>,
 }
 
 const FILTER: &str = "Filter by method, path, name or folder";
@@ -45,6 +46,7 @@ impl InsomniaAppView {
             scroll: gpui::UniformListScrollHandle::new(),
             cursor: 0,
             picker: None,
+            scripts: None,
         });
         focus(&input, w, cx);
         cx.notify();
@@ -311,6 +313,16 @@ impl InsomniaAppView {
             })
             .child(Input::new(&b.input).aria_label(tr(FILTER)))
             .child(tools)
+            .when_some(b.scripts.as_ref(), |card, editor| {
+                card.child(
+                    column().h(px(120.)).child(
+                        Editor::new(editor)
+                            .readonly(true)
+                            .aria_label(tr("Skipped Postman scripts"))
+                            .h_full(),
+                    ),
+                )
+            })
             .child(
                 column()
                     .flex_1()
@@ -324,6 +336,7 @@ impl InsomniaAppView {
             )
             .child(
                 row()
+                    .flex_wrap()
                     .text_xs()
                     .gap_3()
                     .child(format!("{} {}", tr("Selected"), c.selected.len()))
@@ -336,8 +349,31 @@ impl InsomniaAppView {
                     .child(format!(
                         "{} {}",
                         tr("Skipped requests or scripts"),
-                        c.preview.skipped
+                        c.preview.skipped + c.preview.scripts.len()
                     ))
+                    .when(!c.preview.scripts.is_empty(), |el| {
+                        el.child(
+                            btn(
+                                "show-postman-skips",
+                                tr("Skipped Postman scripts"),
+                                "Skipped Postman scripts",
+                            )
+                            .selected(b.scripts.is_some())
+                            .on_click(cx.listener(|v, _, w, cx| {
+                                if let Some(b) = v.browser.as_mut() {
+                                    if b.scripts.take().is_none() {
+                                        b.scripts = Some(code(
+                                            b.catalog.preview.scripts.join("\n"),
+                                            false,
+                                            w,
+                                            cx,
+                                        ));
+                                    }
+                                    cx.notify()
+                                }
+                            })),
+                        )
+                    })
                     .child(div().flex_1())
                     .child("↑ ↓   Ctrl+Space"),
             )

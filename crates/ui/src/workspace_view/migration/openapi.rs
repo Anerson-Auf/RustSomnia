@@ -222,6 +222,7 @@ pub(super) fn parse(
         workspace: ws,
         requests,
         skipped,
+        scripts: vec![],
     })
 }
 #[cfg(test)]

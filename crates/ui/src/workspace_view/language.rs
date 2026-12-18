@@ -689,6 +689,7 @@ pub(super) fn tr(text: &str) -> &str {
         "No matches" => "Ничего не найдено",
         "Found" => "Найдено",
         "Selected" => "Выбрано",
+        "Skipped Postman scripts" => "Пропущенные скрипты Postman",
         "Skipped requests or scripts" => "Пропущено запросов или скриптов",
         "Import selected" => "Импортировать",
         "New workspace" => "Новое рабочее пространство",

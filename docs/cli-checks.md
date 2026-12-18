@@ -1,6 +1,6 @@
 # Use ordered checks in CI
 
-The CLI stops before sending any request if the collection, a folder or a request has an active Postman script. It never executes JavaScript. Review the scripts and translate checks into native rules before opting in to `--skip-postman-scripts`. Each omitted script appears as a skipped test in JUnit. The desktop import preview includes these scripts in the skipped count.
+The CLI stops before sending any request if the collection, a folder or a request has an active Postman script. It never executes JavaScript. Review the scripts and translate checks into native rules before opting in to `--skip-postman-scripts`. Each omitted script appears as a skipped test in JUnit. In the desktop import preview, open `Skipped Postman scripts` to see the same locations. Each entry gives the scope, event type and JSON Pointer in the input file. For example, `request test /item/0/item/2/event/1` points to the second event on the third request in the first folder. The labels omit request names and script contents.
 
 Create a JSON array with one object per request in the order the runner reads the collection. It visits the requests in each folder before its child folders. Use `{}` for a request without extra checks. The file may contain up to 1 MiB.
 

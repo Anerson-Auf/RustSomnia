@@ -357,6 +357,7 @@ pub(super) fn parse(data: &Value) -> Result<Preview, String> {
         workspace,
         requests: import.requests,
         skipped: import.skipped,
+        scripts: vec![],
     })
 }
 

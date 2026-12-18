@@ -243,52 +243,98 @@ fn populate(
     Ok(())
 }
 
-fn active_scripts(node: &Value) -> usize {
-    let events = match node.get("event") {
-        None | Some(Value::Null) => 0,
-        Some(Value::Array(events)) => events
-            .iter()
-            .filter(|e| {
-                if e["disabled"] == true {
-                    return false;
+pub(super) const SCRIPT_LIMIT_ERROR: &str = "Too many Postman scripts";
+
+fn active_scripts(data: &Value) -> Result<Vec<String>, String> {
+    fn record(out: &mut Vec<String>, label: String) -> Result<(), String> {
+        if out.len() >= 10_000 {
+            return Err(SCRIPT_LIMIT_ERROR.into());
+        }
+        out.push(label);
+        Ok(())
+    }
+    fn enabled(e: &Value) -> bool {
+        if e["disabled"] == true {
+            return false;
+        }
+        let script = &e["script"];
+        if !script["src"].is_null() {
+            return true;
+        }
+        match &script["exec"] {
+            Value::String(line) => !line.trim().is_empty(),
+            Value::Array(lines) => lines
+                .iter()
+                .any(|line| line.as_str().is_none_or(|s| !s.trim().is_empty())),
+            _ => true,
+        }
+    }
+    fn visit(node: &Value, path: &str, out: &mut Vec<String>) -> Result<(), String> {
+        let scope = if path.is_empty() {
+            "collection"
+        } else if node["item"].is_array() {
+            "folder"
+        } else {
+            "request"
+        };
+        match node.get("event") {
+            None | Some(Value::Null) => {}
+            Some(Value::Array(events)) => {
+                for (i, event) in events.iter().enumerate().filter(|(_, e)| enabled(e)) {
+                    let phase = match event["listen"].as_str() {
+                        Some("test") => "test",
+                        Some("prerequest") => "prerequest",
+                        _ => "unknown",
+                    };
+                    record(out, format!("{scope} {phase} {path}/event/{i}"))?;
                 }
-                let script = &e["script"];
-                if !script["src"].is_null() {
-                    return true;
-                }
-                match &script["exec"] {
-                    Value::String(line) => !line.trim().is_empty(),
-                    Value::Array(lines) => lines
-                        .iter()
-                        .any(|line| line.as_str().is_none_or(|s| !s.trim().is_empty())),
-                    _ => true,
-                }
-            })
-            .count(),
-        Some(_) => 1,
-    };
-    events
-        + node["item"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(active_scripts)
-            .sum::<usize>()
+            }
+            Some(_) => record(out, format!("{scope} invalid {path}/event"))?,
+        }
+        if let Some(items) = node["item"].as_array() {
+            for (i, item) in items.iter().enumerate() {
+                visit(item, &format!("{path}/item/{i}"), out)?;
+            }
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    visit(data, "", &mut out)?;
+    Ok(out)
+}
+#[cfg(test)]
+#[test]
+fn postman_script_labels_contain_only_positions_and_supported_phases() {
+    let data = serde_json::json!({"event":[{"listen":"test","script":{"exec":"private"}}],
+        "item":[{"name":"Private folder","event":[{"listen":"prerequest","script":{"src":"private"}}],
+        "item":[{"name":"private","event":[{"disabled":true},{"listen":"<private>","script":{}}]}]}]});
+    let labels = active_scripts(&data).unwrap();
+    assert_eq!(
+        labels,
+        [
+            "collection test /event/0",
+            "folder prerequest /item/0/event/0",
+            "request unknown /item/0/item/0/event/1"
+        ]
+    );
+    assert_eq!(
+        active_scripts(&serde_json::json!({"event":"private"})).unwrap(),
+        ["collection invalid /event"]
+    );
+    let mut many = serde_json::json!({"event":vec![Value::Null;10_000]});
+    assert_eq!(active_scripts(&many).unwrap().len(), 10_000);
+    many["item"] = serde_json::json!([{"event":{}}]);
+    assert_eq!(active_scripts(&many).unwrap_err(), SCRIPT_LIMIT_ERROR);
 }
 
 pub(super) fn parse(data: &Value) -> Result<Preview, String> {
-    let (mut preview, scripts) = parse_with_scripts(data)?;
-    preview.skipped += scripts;
-    Ok(preview)
-}
-
-pub(super) fn parse_with_scripts(data: &Value) -> Result<(Preview, usize), String> {
     let name = data["info"]["name"].as_str().unwrap_or("Postman");
     let mut preview = Preview {
         v5_ids: None,
         workspace: Workspace::new(format!("{name} (imported)")),
         requests: 0,
         skipped: 0,
+        scripts: vec![],
     };
     let mut root = Collection::new(name);
     populate(
@@ -329,7 +375,8 @@ pub(super) fn parse_with_scripts(data: &Value) -> Result<(Preview, usize), Strin
         preview.workspace.active_environment = Some(env.id);
         preview.workspace.environments.push(env);
     }
-    Ok((preview, active_scripts(data)))
+    preview.scripts = active_scripts(data)?;
+    Ok(preview)
 }
 
 #[cfg(test)]

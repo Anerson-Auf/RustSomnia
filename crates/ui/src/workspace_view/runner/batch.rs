@@ -38,7 +38,7 @@ fn targets(groups: Vec<Collection>, out: &mut Vec<Target>) {
     }
 }
 
-fn prepare(bytes: &[u8], mut options: Options) -> Result<(Plan, usize), &'static str> {
+fn prepare(bytes: &[u8], mut options: Options) -> Result<(Plan, Vec<String>), &'static str> {
     if bytes.len() > 16 * 1024 * 1024
         || !(1..=32).contains(&options.concurrency)
         || !(1..=3600).contains(&options.timeout_seconds)
@@ -263,9 +263,10 @@ fn report(
     mut rows: Vec<engine::Record>,
     requests: usize,
     targets: &[engine::Target],
-    scripts: usize,
+    locations: Vec<String>,
 ) -> Report {
     rows.sort_unstable_by_key(|r| r.number);
+    let scripts = locations.len();
     let tests = requests + scripts;
     let skipped = tests - rows.len();
     let failures = rows.iter().filter(|r| !r.success).count();
@@ -299,10 +300,11 @@ fn report(
             "  <testcase name=\"request-{number}\"><skipped message=\"Earlier step failed\"/></testcase>"
         );
     }
-    for index in 1..=scripts {
+    for (n, location) in locations.iter().enumerate() {
+        let index = n + 1;
         let _ = writeln!(
             junit,
-            "  <testcase name=\"postman-script-{index}\"><skipped message=\"Unsupported Postman script\"/></testcase>"
+            "  <testcase name=\"postman-script-{index}\"><skipped message=\"Unsupported Postman script ({location})\"/></testcase>"
         );
     }
     junit.push_str("</testsuite>\n");
@@ -364,7 +366,12 @@ fn parallel_stop_reports_the_failure_even_when_a_success_finishes_last() {
     assert!(complete(&rows, 3, true));
     assert!(!complete(&rows, 3, false));
     assert!(!complete(&rows[1..], 3, true));
-    let result = report(rows, 3, &[Target::default()], 1);
+    let result = report(
+        rows,
+        3,
+        &[Target::default()],
+        vec!["collection test /event/0".into()],
+    );
     assert_eq!(
         (result.failures, result.skipped, result.skipped_scripts),
         (1, 1, 1)
