@@ -2,6 +2,7 @@ use super::{
     layout::{btn, column, row},
     *,
 };
+mod query;
 use gpui::StyledImage;
 use serde_json::Value;
 use std::{fmt::Write as _, sync::Arc};
@@ -203,13 +204,14 @@ pub(super) struct Response {
     pub historical: bool,
     generation: Uuid,
     comparing: bool,
-    json: Option<Value>,
+    json: Option<Arc<Value>>,
+    query_job: Option<query::Pending>,
     tree: Option<Tree>,
 }
 
 impl Response {
     pub(super) fn document(&self) -> Option<&Value> {
-        self.json.as_ref()
+        self.json.as_deref()
     }
     pub fn new(
         result: ExecutionResponse,
@@ -248,7 +250,8 @@ impl Response {
             historical: false,
             generation: Uuid::new_v4(),
             comparing: false,
-            json: display.json,
+            json: display.json.map(Arc::new),
+            query_job: None,
             tree: None,
         }
     }
@@ -292,13 +295,14 @@ impl Response {
             DIFF => self.previous.is_some(),
             TIMELINE | 2 => !self.historical,
             IMAGE => self.image.is_some(),
+            QUERY if self.query_job.is_some() => true,
             TEXT | INSPECT | QUERY => self.pages[page].is_some(),
             1 => !self.snapshot.binary,
             _ => true,
         }
     }
     pub fn copy(&self, cx: &App) -> Option<String> {
-        if self.page == TIMELINE || self.page == IMAGE {
+        if self.page == TIMELINE || self.page == IMAGE || self.query_job.is_some() {
             return None;
         }
         if self.page == TREE {
@@ -309,6 +313,20 @@ impl Response {
 
     pub fn content(&self, id: Uuid, cx: &Cx) -> gpui::Div {
         let box_ = column().flex_1().overflow_hidden();
+        if self.page == QUERY && self.query_job.is_some() {
+            return box_.child(row().child(tr("Searching JSON…")).child(
+                btn("cancel-json", tr("Cancel"), "Cancel").on_click(cx.listener(
+                    move |v, _, _, cx| {
+                        if let Some(r) = v.tab(id).and_then(|t| t.response.as_mut())
+                            && let Some(pending) = r.query_job.take()
+                        {
+                            r.page = pending.previous;
+                            cx.notify()
+                        }
+                    },
+                )),
+            ));
+        }
         if self.page == IMAGE
             && let Some(image) = &self.image
         {
@@ -524,26 +542,44 @@ impl InsomniaAppView {
             .tab(id)
             .and_then(|t| t.response.as_mut())
             .ok_or("Send a request first")?;
-        let value = r.json.as_ref().ok_or("Open a complete JSON response")?;
-        let parsed = serde_json_path::JsonPath::parse(path).map_err(|_| "Invalid JSONPath")?;
-        let hits = parsed.query(value);
-        let nodes = hits.all();
-        let mut out = vec![0u8; 2 * 1024 * 1024];
-        if nodes.len() > 5000 {
-            return Err("Narrow the search to 5,000 results".into());
-        }
-        let mut writer = std::io::Cursor::new(out.as_mut_slice());
-        serde_json::to_writer_pretty(&mut writer, &nodes)
-            .map_err(|_| "Narrow the search to 2 MiB")?;
-        let n = writer.position() as usize;
-        out.truncate(n);
-        r.pages[QUERY] = Some(code(
-            String::from_utf8_lossy(&out).into_owned(),
-            true,
-            w,
-            cx,
-        ));
+        let value = r.json.clone().ok_or("Open a complete JSON response")?;
+        let previous = r
+            .query_job
+            .take()
+            .map_or(r.page, |pending| pending.previous);
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let task = query::start(value, path.to_owned(), stop.clone());
+        r.query_job = Some(query::Pending {
+            previous,
+            task: task.abort_handle(),
+            stop: stop.clone(),
+        });
         r.page = QUERY;
+        cx.notify();
+        cx.spawn_in(w, async move |this, cx| {
+            let result = task.await.unwrap_or(Err("JSONPath cancelled"));
+            let _ = this.update_in(cx, |v, w, cx| {
+                let Some(r) = v.tab(id).and_then(|t| t.response.as_mut()).filter(|r| {
+                    r.query_job
+                        .as_ref()
+                        .is_some_and(|job| Arc::ptr_eq(&job.stop, &stop))
+                }) else {
+                    return;
+                };
+                r.query_job = None;
+                match result {
+                    Ok(text) => {
+                        r.pages[QUERY] = Some(code(text, true, w, cx));
+                        cx.notify()
+                    }
+                    Err(e) => {
+                        r.page = previous;
+                        v.note(tr(e), true, cx);
+                    }
+                }
+            });
+        })
+        .detach();
         Ok(())
     }
     pub(super) fn response_page(&mut self, id: Uuid, page: usize, w: &mut Window, cx: &mut Cx) {
@@ -552,6 +588,9 @@ impl InsomniaAppView {
         };
         if !r.supports(page) {
             return;
+        }
+        if page != QUERY {
+            r.query_job = None;
         }
         r.page = page;
         cx.notify();
