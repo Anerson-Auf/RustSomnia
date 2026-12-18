@@ -91,6 +91,16 @@ fn validates_credentials_without_echoing_them_or_starting_a_worker() {
 }
 
 #[test]
+fn rejects_an_invalid_codec_in_a_later_step_before_the_first_send() {
+    let steps = json!([
+        {"mode":"produce","request":{"topic":"orders","compression":"gzip"}},
+        {"mode":"produce","request":{"topic":"orders","compression":"unknown"}}
+    ]);
+    let result = run(steps, &["--allow-scripts", "--allow-writes"], 2);
+    assert!(result.contains("Use Kafka compression"), "{result}");
+}
+
+#[test]
 fn checks_all_steps_for_permissions_before_connecting() {
     let steps = json!([
         {"mode":"consume","request":{"topics":["orders"],"stopAfter":{"type":"count","value":2}}},
@@ -127,7 +137,7 @@ fn skips_without_a_broker_and_denies_scripted_destination_changes() {
 #[ignore = "Requires the Postman archive and a Python interpreter with confluent-kafka"]
 fn all_five_hooks_share_state_on_a_loopback_mock_broker() {
     let dir = tempfile::tempdir().unwrap();
-    let steps = json!([{
+    let mut steps = json!([{
         "mode":"produce","request":{"topic":"orders","partition":0,"value":{"id":123},"headers":{"source":"app"}},
         "before":r#"pm.expect(pm.info.eventName).to.eql("beforeProduce")
 pm.request.key=Uint8Array.of(254,255)
@@ -145,15 +155,42 @@ pm.expect(pm.response.offset).to.be.at.least(0)"#
 pm.expect(pm.message.topic).to.eql("orders")
 pm.environment.set("seen",String(Number(pm.environment.get("seen")||0)+1))"#,
         "after":r#"pm.expect(pm.info.eventName).to.eql("afterConsume")
-pm.expect(pm.environment.get("seen")).to.eql("2")
+pm.expect(pm.environment.get("seen")).to.eql("6")
 pm.expect(pm.response.reason).to.eql("count")
 const records=pm.response.messages
 pm.expect(records[0].key).to.be.undefined
-pm.expect(records[1].value.id).to.eql(Number(pm.environment.get("id")))
-pm.expect(records[1].key[0]).to.eql(254)
-pm.expect(records[1].headers.source).to.eql("app")"#
+pm.expect(records[5].value.id).to.eql(Number(pm.environment.get("id")))
+for (let i=1;i<=5;i++) {
+    pm.expect(records[i].value.id).to.eql(123+i)
+    pm.expect(records[i].key[0]).to.eql(254)
+    pm.expect(records[i].headers.source).to.eql("app")
+}"#
     }]);
-    std::fs::write(dir.path().join("steps.json"), steps.to_string()).unwrap();
+    let mut cases = Vec::new();
+    for (i, codec) in ["none", "gzip", "snappy", "lz4", "zstd"]
+        .into_iter()
+        .enumerate()
+    {
+        let mut send = steps[0].clone();
+        send["request"]["value"]["id"] = json!(123 + i);
+        if i % 2 == 0 {
+            send["request"]["compression"] = json!(codec);
+        } else {
+            send["before"] = json!(format!(
+                "pm.request.compression='{codec}'\n{}",
+                send["before"].as_str().unwrap()
+            ));
+        }
+        cases.push(send);
+    }
+    let receive = steps.get_mut(1).unwrap();
+    receive["request"]["stopAfter"]["value"] = json!(6);
+    cases.push(receive.take());
+    std::fs::write(
+        dir.path().join("steps.json"),
+        serde_json::to_vec(&cases).unwrap(),
+    )
+    .unwrap();
     let mut cmd = Command::new(
         std::env::var_os("RUSTSOMNIA_TEST_KAFKA_PYTHON").unwrap_or_else(|| "python".into()),
     );
@@ -181,5 +218,5 @@ sys.exit(subprocess.run([sys.argv[1],"--kafka","steps.json","--topic","orders","
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
-    assert!(String::from_utf8_lossy(&output.stdout).contains("Step 2 passed"));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Step 6 passed"));
 }
