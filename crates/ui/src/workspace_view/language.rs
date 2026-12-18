@@ -16,6 +16,9 @@ pub(super) fn tr(text: &str) -> &str {
         "Request and folder authorization disabled for this environment" => {
             "Авторизация запроса и папки выключена для этого окружения"
         }
+        "Searching JSON…" => "Поиск по JSON…",
+        "JSONPath cancelled" => "Поиск JSONPath отменён",
+        "JSONPath exceeds 4 KiB" => "Выражение JSONPath превышает 4 КиБ",
         "OpenAPI editor" => "Редактор OpenAPI",
         "Check active response" => "Проверить текущий ответ",
         "Operation ID or METHOD /path" => "ID операции или МЕТОД /путь",
@@ -478,6 +481,32 @@ pub(super) fn tr(text: &str) -> &str {
         "Copy redacted cURL" => "Скопировать cURL без значений",
         "Git sync" => "Синхронизация Git",
         "Git conflict" => "Конфликт Git",
+        "Use the remote destination and request data together?" => {
+            "Взять адрес и данные запроса из Git вместе?"
+        }
+        "Use the local destination and request data together?" => {
+            "Оставить локальный адрес и данные запроса вместе?"
+        }
+        "Unpublished choices" => "Решения без публикации",
+        "Apply local deletion" => "Подтвердить локальное удаление",
+        "Apply remote deletion" => "Подтвердить удаление из Git",
+        "Delete this item and its contents despite changes on the other side?" => {
+            "Удалить элемент с содержимым, несмотря на правки в другой копии?"
+        }
+        "Keep this item and its contents despite deletion on the other side?" => {
+            "Сохранить элемент с содержимым, несмотря на удаление в другой копии?"
+        }
+        "Review the item and parent IDs. A folder deletion includes its contents." => {
+            "Проверьте ID элемента и папок. При удалении папки удаляется и её содержимое."
+        }
+        "Apply the remote structure for this conflict?" => {
+            "Для этого конфликта применить структуру из Git?"
+        }
+        "Apply the local structure for this conflict?" => {
+            "Для этого конфликта применить локальную структуру?"
+        }
+        "Use the remote value for this field?" => "Взять значение этого поля из Git?",
+        "Use the local value for this field?" => "Оставить локальное значение этого поля?",
         "Git paused" => "Git приостановлен",
         "Syncing…" => "Синхронизация…",
         "Sync name" => "Имя ветки",
@@ -564,6 +593,7 @@ pub(super) fn tr(text: &str) -> &str {
         "Publish local collections as the next revision of this branch?" => {
             "Отправить локальные коллекции в эту ветку новым коммитом?"
         }
+        "Export Insomnia v5 template…" => "Экспортировать шаблон Insomnia v5…",
         "Export collection template for Git…" => "Экспортировать шаблон коллекции для Git…",
         "Export saved HTTP templates?" => "Экспортировать сохранённые HTTP-запросы?",
         "Literal values become variables. Streams and file requests are omitted. Include names only after checking them for sensitive text." => {
