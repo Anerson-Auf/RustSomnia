@@ -430,6 +430,7 @@ fn postman_script_labels_contain_only_positions_and_supported_phases() {
 pub(super) fn parse(data: &Value) -> Result<Preview, String> {
     let name = data["info"]["name"].as_str().unwrap_or("Postman");
     let mut preview = Preview {
+        v5_ids: None,
         workspace: Workspace::new(format!("{name} (imported)")),
         requests: 0,
         skipped: 0,

@@ -53,14 +53,13 @@ impl RequestResponse {
         let headers = response.headers().clone();
         const PREVIEW: usize = 512 * 1024;
         let keep = preview_only.unwrap_or(PREVIEW).min(PREVIEW);
-        const LIMIT: u64 = 512 * 1024 * 1024;
         let started = Instant::now();
         let mut body = Vec::new();
         let mut body_size = 0u64;
         let mut disk = None;
         while let Some(bytes) = response.chunk().await? {
             body_size += bytes.len() as u64;
-            eyre::ensure!(body_size <= LIMIT, "Response exceeds 512 MiB");
+            crate::ResponseTooLarge::check(body_size)?;
             if preview_only.is_none() && disk.is_none() && body_size > PREVIEW as u64 {
                 let mut file = tokio::fs::File::from_std(tempfile::tempfile()?);
                 file.write_all(&body).await?;
