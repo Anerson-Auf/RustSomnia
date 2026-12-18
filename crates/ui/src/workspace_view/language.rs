@@ -16,6 +16,9 @@ pub(super) fn tr(text: &str) -> &str {
         "Request and folder authorization disabled for this environment" => {
             "Авторизация запроса и папки выключена для этого окружения"
         }
+        "Searching JSON…" => "Поиск по JSON…",
+        "JSONPath cancelled" => "Поиск JSONPath отменён",
+        "JSONPath exceeds 4 KiB" => "Выражение JSONPath превышает 4 КиБ",
         "OpenAPI editor" => "Редактор OpenAPI",
         "Check active response" => "Проверить текущий ответ",
         "Operation ID or METHOD /path" => "ID операции или МЕТОД /путь",
