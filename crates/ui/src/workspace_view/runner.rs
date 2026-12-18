@@ -672,7 +672,7 @@ impl InsomniaAppView {
                 format!(
                     "{detail}\n{}\n{host}",
                     tr(
-                        "JavaScript can read enabled variables, metadata and responses and send additional requests to this server. Selecting a write also allows script writes. Run only trusted scripts."
+                        "JavaScript can read request credentials, enabled variables, metadata and responses and send additional requests to this server. Selecting a write also allows script writes. Run only trusted scripts."
                     )
                 )
             } else {

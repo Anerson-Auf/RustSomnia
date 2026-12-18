@@ -719,8 +719,8 @@ pub(super) fn tr(text: &str) -> &str {
             "Внешние или некорректные скрипты импортировать нельзя"
         }
         "Omissions before script import" => "Пропуски до импорта скриптов",
-        "JavaScript can read enabled variables, metadata and responses and send additional requests to this server. Selecting a write also allows script writes. Run only trusted scripts." => {
-            "JavaScript может читать активные переменные, метаданные и ответы, отправлять дополнительные запросы на этот сервер. Если выбран запрос с записью, скриптам тоже разрешена запись. Запускайте только доверенные скрипты."
+        "JavaScript can read request credentials, enabled variables, metadata and responses and send additional requests to this server. Selecting a write also allows script writes. Run only trusted scripts." => {
+            "JavaScript может читать данные авторизации запроса, активные переменные, метаданные и ответы, отправлять дополнительные запросы на этот сервер. Если выбран запрос с записью, скриптам тоже разрешена запись. Запускайте только доверенные скрипты."
         }
         "Allow JavaScript for this run?" => "Разрешить JavaScript для этого запуска?",
         "JavaScript requires one fixed HTTP origin without Host overrides" => {

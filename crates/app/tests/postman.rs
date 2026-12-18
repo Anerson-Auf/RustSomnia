@@ -87,6 +87,76 @@ impl Run {
 
 #[test]
 #[ignore = "Requires the pinned sandbox. See docs/javascript.md"]
+fn imports_graphql_variables_and_exposes_the_transport_and_errors() {
+    use std::io::Read;
+    let run = Run::new();
+    let listener = run.listener.try_clone().unwrap();
+    let server = std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        for response in [
+            r#"{"data":{"id":42}}"#,
+            r#"{"data":null,"errors":[{"message":"missing"}]}"#,
+        ] {
+            let mut socket = loop {
+                assert!(Instant::now() < deadline);
+                if let Ok((socket, _)) = listener.accept() {
+                    break socket;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            socket.set_nonblocking(false).unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut reader = std::io::BufReader::new(&socket);
+            let mut headers = String::new();
+            while !headers.ends_with("\r\n\r\n") {
+                assert!(reader.read_line(&mut headers).unwrap() > 0);
+            }
+            let headers = headers.to_ascii_lowercase();
+            assert!(headers.contains("authorization: bearer fixture"));
+            let len = headers
+                .lines()
+                .find_map(|s| s.strip_prefix("content-length: "))
+                .unwrap()
+                .parse::<usize>()
+                .unwrap();
+            let mut body = vec![0; len];
+            reader.read_exact(&mut body).unwrap();
+            let doc: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(doc["operationName"], "Find");
+            assert_eq!(doc["variables"]["id"], 42);
+            write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{response}",response.len()).unwrap();
+        }
+    });
+    let item = |after: &str| {
+        json!({"name":"Graph","request":{"method":"POST","url":"{{base_url}}/graphql",
+        "auth":{"type":"bearer","bearer":[{"key":"token","value":"{{key}}"}]},
+        "body":{"mode":"graphql","graphql":{"query":"query Find($id: ID!) { item(id: $id) { id } }",
+            "variables":"{\"id\":42}","operationName":"Find"}}},
+        "event":[event("prerequest",r#"
+            pm.expect(pm.request.auth.type).to.equal('bearer')
+            pm.expect(pm.request.auth.parameters().get('token')).to.equal('{{key}}')
+            pm.expect(pm.request.query).to.include('query Find')
+            pm.expect(JSON.parse(pm.request.variables).id).to.equal(42)
+        "#),event("test",after)]})
+    };
+    let doc = json!({"info":{"name":"GraphQL"},"variable":[{"key":"key","value":"fixture"}],"item":[
+        item(r#"pm.response.to.have.statusCode(200)
+            pm.response.to.have.header('Content-Type')
+            pm.response.to.be.ok
+            pm.expect(pm.response.data.id).to.equal(42)
+            pm.expect(pm.response.errors).to.be.undefined"#),
+        item(r#"pm.expect(pm.response.transport.http.statusCode).to.equal(200)
+            pm.expect(pm.response.errors[0].message).to.equal('missing')
+            pm.expect(()=>pm.response.to.be.ok).to.throw()"#)
+    ]});
+    run.run(doc, &["--allow-writes"], 0);
+    server.join().unwrap();
+}
+
+#[test]
+#[ignore = "Requires the pinned sandbox. See docs/javascript.md"]
 fn queries_a_local_dataset_and_a_named_view_without_allowing_writes() {
     let run = Run::new();
     let data = json!({"shop":{"tables":{"items":[{"name":"lime","price":3},{"name":"kiwi","price":4}]},
