@@ -26,6 +26,7 @@ pub(super) enum Action {
     Generate,
     Migrate,
     ExportCollection,
+    ExportV5,
     GitSync,
     Export,
     Save,
@@ -105,6 +106,7 @@ pub(super) const COMMANDS: &[(Action, &str, &str)] = &[
     (Generate, "Generate code template…", ""),
     (Export, "Copy redacted cURL", ""),
     (ExportCollection, "Export collection template for Git…", ""),
+    (ExportV5, "Export Insomnia v5 template…", ""),
     (GitSync, "Git sync", ""),
     (FormatBody, "Format JSON", "Ctrl+Shift+F"),
     (Runner, "Request Runner", "Ctrl+Shift+R"),
@@ -345,7 +347,8 @@ impl InsomniaAppView {
             ImportUrl => return self.form(Form::ImportUrl, "", w, cx),
             Generate => return self.show(Menu::Generate, w, cx),
             Migrate => return self.import_collection(w, cx),
-            ExportCollection => return self.export_collection(w, cx),
+            ExportCollection => return self.export_collection(false, w, cx),
+            ExportV5 => return self.export_collection(true, w, cx),
             GitSync => return self.open_sync(w, cx),
             Import => {
                 let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
