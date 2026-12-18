@@ -52,6 +52,8 @@ Set credentials in the parent environment before launching the CLI. Keep them ou
 | `--sasl plain` | `RUSTSOMNIA_KAFKA_USERNAME` and `RUSTSOMNIA_KAFKA_PASSWORD` |
 | `--sasl scram-sha-256` or `--sasl scram-sha-512` | The same username and password |
 | `--sasl aws-msk-iam` | `RUSTSOMNIA_KAFKA_AWS_REGION`, `RUSTSOMNIA_KAFKA_AWS_ACCESS_KEY_ID`, `RUSTSOMNIA_KAFKA_AWS_SECRET_ACCESS_KEY`, optional `RUSTSOMNIA_KAFKA_AWS_SESSION_TOKEN` |
+| `--sasl oauth2` | `RUSTSOMNIA_KAFKA_TOKEN_URL`, `RUSTSOMNIA_KAFKA_CLIENT_ID`, `RUSTSOMNIA_KAFKA_CLIENT_SECRET`, optional `RUSTSOMNIA_KAFKA_SCOPE` |
+| `--sasl oauth2-refresh` | The OAuth client settings plus `RUSTSOMNIA_KAFKA_REFRESH_TOKEN` |
 | `--sasl oauthbearer` | `RUSTSOMNIA_KAFKA_TOKEN` containing an access token without the Bearer prefix |
 
 ```powershell
@@ -60,7 +62,11 @@ rustsomnia-run --kafka checks.json --broker kafkas://broker.example.org:9093 --t
 
 For [Amazon MSK IAM](https://docs.aws.amazon.com/msk/latest/developerguide/configure-clients-for-iam-access-control.html), use the cluster's IAM bootstrap address and region. Runner signs a 15-minute Connect token locally for each SASL connection and sends it through OAUTHBEARER. It never consults AWS profiles or the instance metadata service. Temporary credentials must remain valid during the run.
 
-Omit `--sasl` for TLS alone. The process reads credentials once per run. Use a token valid for the duration of the checks. The JavaScript worker receives neither the process environment nor the TLS configuration.
+For a service account, `oauth2` exchanges client credentials at the configured HTTPS token endpoint using HTTP Basic authentication. Set the scope as a space-separated list. The token endpoint uses system trust independently of the broker. Redirects and retries are disabled. The CLI caches Bearer tokens in memory, renewing them 30 seconds before expiry or after one hour at most.
+
+Use `oauth2-refresh` with a dedicated refresh token. If the issuer rotates it, the replacement stays in memory only for this run. The old token may become unusable. For interactive sign-in, supply an access token through `oauthbearer`.
+
+Omit `--sasl` for TLS alone. The process reads credentials once per run. When passing an access token directly, use one valid for the duration of the checks. The JavaScript worker receives neither the process environment nor the TLS configuration.
 
 ## Limits
 

@@ -1,5 +1,7 @@
 #[path = "kafka_msk.rs"]
 mod msk;
+#[path = "kafka_oauth.rs"]
+mod oauth;
 
 use super::{Result, TRANSPORT};
 use rskafka::client::{
@@ -13,7 +15,8 @@ use std::sync::Arc;
 
 const BAD_TLS: &str = "Invalid Kafka certificate, key or trust store";
 const BAD_AUTH: &str = "Missing or invalid Kafka credentials";
-const MECHANISMS: &str = "Use plain, scram-sha-256, scram-sha-512, oauthbearer or aws-msk-iam";
+const MECHANISMS: &str =
+    "Use plain, scram-sha-256, scram-sha-512, oauthbearer, oauth2, oauth2-refresh or aws-msk-iam";
 
 #[derive(Default)]
 pub(super) struct Settings {
@@ -72,16 +75,15 @@ fn sasl(mechanism: &str) -> Result<SaslConfig> {
         "scram-sha-512" => SaslConfig::ScramSha512(login()?),
         "oauthbearer" => {
             let token = credential("RUSTSOMNIA_KAFKA_TOKEN")?;
-            if !token
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b"-._~+/=".contains(&c))
-            {
+            if !oauth::valid_token(&token) {
                 return Err(BAD_AUTH);
             }
             bearer(Arc::new(move || {
                 Box::pin(std::future::ready(Ok(token.clone())))
             }))
         }
+        "oauth2" => oauth::mechanism(false)?,
+        "oauth2-refresh" => oauth::mechanism(true)?,
         "aws-msk-iam" => msk::mechanism()?,
         _ => return Err(MECHANISMS),
     })
