@@ -354,6 +354,9 @@ impl InsomniaAppView {
         let result = if save {
             self.plan(r, cx)
                 .and_then(|_| {
+                    if r.entries.iter().any(|e| e.selected && e.rpc.is_some()) {
+                        return Err("gRPC steps are temporary. Save the call in the gRPC client.");
+                    }
                     if r.entries
                         .iter()
                         .any(|e| e.selected && locate(&self.ws().collections, e.id).is_none())
