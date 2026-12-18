@@ -23,7 +23,10 @@ pub struct Dataset {
 }
 
 impl Dataset {
-    pub fn from_view(name: &str, bytes: &[u8]) -> Result<Self, &'static str> {
+    pub fn add_view(&mut self, name: &str, bytes: &[u8]) -> Result<(), &'static str> {
+        if self.views.contains_key(name) || self.views.len() >= 4 {
+            return Err("Duplicate or excess Postman view");
+        }
         const BAD: &str = "Invalid Postman view result";
         let value: Value = serde_json::from_slice(bytes).map_err(|_| BAD)?;
         if value["ok"] == false || value.get("error").is_some_and(|e| !e.is_null()) {
@@ -73,11 +76,19 @@ impl Dataset {
         if table.is_empty() && names.is_empty() {
             return Err(BAD);
         }
-        let mut data = Self::default();
-        data.tables.insert("rows".into(), table);
-        data.columns.insert("rows".into(), names);
-        data.views.insert(name.into(), "SELECT * FROM rows".into());
-        Ok(data)
+        let key = if self.tables.is_empty() {
+            "rows".to_owned()
+        } else {
+            format!("rows_{}", self.tables.len() + 1)
+        };
+        if self.tables.contains_key(&key) {
+            return Err(BAD);
+        }
+        self.views
+            .insert(name.into(), format!("SELECT * FROM {key}"));
+        self.tables.insert(key.clone(), table);
+        self.columns.insert(key, names);
+        Ok(())
     }
 }
 
@@ -325,7 +336,8 @@ mod tests {
             r#"[{"id":5}]"#,
             r#"{"columns":[{"name":"id"}],"rows":[]}"#,
         ] {
-            let data = Dataset::from_view("orders", raw.as_bytes()).unwrap();
+            let mut data = Dataset::default();
+            data.add_view("orders", raw.as_bytes()).unwrap();
             let result = execute(
                 &data,
                 Query {
@@ -340,7 +352,41 @@ mod tests {
             assert!(result.contains("\"id\""));
             assert_eq!(result.contains('5'), raw.contains('5'));
         }
-        assert!(Dataset::from_view("orders", br#"{"ok":false,"error":"private"}"#).is_err());
+        assert!(
+            Dataset::default()
+                .add_view("orders", br#"{"ok":false,"error":"private"}"#)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn selects_two_snapshots_by_name_and_joins_them_locally() {
+        let mut data = Dataset::default();
+        data.add_view("orders", br#"[{"id":7,"product":4}]"#)
+            .unwrap();
+        data.add_view("products", br#"[{"id":4,"title":"Tea"}]"#)
+            .unwrap();
+        assert!(data.add_view("orders", br#"[{"id":3}]"#).is_err());
+        let run = |method: &str, statement: &str| {
+            execute(
+                &data,
+                Query {
+                    dataset: "shop".into(),
+                    method: method.into(),
+                    statement: statement.into(),
+                    params: None,
+                    source: None,
+                },
+            )
+            .unwrap()
+        };
+        assert!(run("executeView", "orders").contains("\"id\":7"));
+        assert!(run("executeView", "products").contains("Tea"));
+        let joined = run(
+            "executeQuery",
+            "SELECT title FROM rows JOIN rows_2 ON rows.product = rows_2.id",
+        );
+        assert_eq!(joined, r#"{"columns":["title"],"rows":[{"title":"Tea"}]}"#);
     }
 
     #[test]

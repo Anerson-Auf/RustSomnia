@@ -84,6 +84,11 @@ impl Bundle {
     }
 }
 
+pub fn verify_postman() -> Result<(), &'static str> {
+    let path = installed()?.ok_or("Install the Postman sandbox before loading dataset views")?;
+    load(&path).map(drop)
+}
+
 pub(super) fn load(path: &Path) -> Result<String, &'static str> {
     SDK.read(path)
 }

@@ -195,19 +195,27 @@ async fn run() -> Result<bool, &'static str> {
     if options.origin.is_empty() {
         return Err(USAGE);
     }
+    options.validate_settings()?;
+    if let Some(path) = &visualizer
+        && (Some(path) == junit.as_ref() || std::path::Path::new(path).try_exists().unwrap_or(true))
+    {
+        return Err("Choose an unused path for the HTML preview");
+    }
+    if let Some(path) = &junit
+        && std::path::Path::new(path).try_exists().unwrap_or(true)
+    {
+        return Err("Choose an unused path for the JUnit report");
+    }
     if !views.is_empty() || cli.is_some() {
         if !options.allow_scripts || !(1..=4).contains(&views.len()) || options.skip_postman_scripts
         {
             return Err("Supply up to four saved views and --allow-scripts");
         }
-        let program = cli.ok_or("Specify an absolute Postman CLI path with --postman-cli")?;
-        for view in views {
-            if options.datasets.contains_key(&view.alias) {
-                return Err("Duplicate dataset name");
-            }
-            let data = view.load(&program).await?;
-            options.datasets.insert(view.alias, data);
-        }
+        let program = cli
+            .as_deref()
+            .ok_or("Specify an absolute Postman CLI path with --postman-cli")?;
+        views::View::validate(&views, program, &options.datasets)?;
+        batch::verify_postman()?;
     }
     let bytes = if let Some(file) = manifest {
         let config = cloud::Config::parse(&read(&file, 64 * 1024)?)?;
@@ -225,15 +233,11 @@ async fn run() -> Result<bool, &'static str> {
     } else {
         read(&path, 16 * 1024 * 1024)?
     };
-    if let Some(path) = &visualizer
-        && (Some(path) == junit.as_ref() || std::path::Path::new(path).try_exists().unwrap_or(true))
-    {
-        return Err("Choose an unused path for the HTML preview");
-    }
-    if let Some(path) = &junit
-        && std::path::Path::new(path).try_exists().unwrap_or(true)
-    {
-        return Err("Choose an unused path for the JUnit report");
+    if let Some(program) = cli {
+        for view in views {
+            let dataset = options.datasets.entry(view.alias.clone()).or_default();
+            view.load(&program, dataset).await?;
+        }
     }
     let services =
         Arc::new(AppContainer::in_memory().map_err(|_| "Cannot initialize isolated session")?);

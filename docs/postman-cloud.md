@@ -27,6 +27,18 @@ rustsomnia-run collection.json --origin https://api.example.com --allow-scripts 
 
 Replace the example ID and view name. The CLI runs `postman dataset view run orders --dataset ID --json` once before the collection. Scripts can read the snapshot using `await pm.datasets("shop").executeView("orders")` or query the local `rows` table with `pm.datasets("shop").executeQuery(...)`. The external CLI uses its own login. No API key appears in the arguments. The limits are four snapshots, 1 MiB and 4,096 rows each. Only run trusted views. They may query external services.
 
+Repeat `--postman-view` with the same alias and dataset ID to load multiple saved views. Runner checks the origin, timeout, concurrency, report paths, sandbox archive and view bindings before requesting a snapshot. Each call to `executeView` uses its own snapshot. SQL table names follow the argument order for that alias, starting with `rows`, then `rows_2`, `rows_3` and `rows_4`.
+
+```powershell
+rustsomnia-run collection.json --origin https://api.example.com --allow-scripts --postman-cli C:\Tools\postman.exe --postman-view shop=00000000-0000-4000-abcd-000000000001/orders --postman-view shop=00000000-0000-4000-abcd-000000000001/products
+```
+
+```js
+const shop = pm.datasets("shop")
+const products = await shop.executeView("products")
+const orders = await shop.executeQuery("SELECT title FROM rows JOIN rows_2 ON rows.product = rows_2.id")
+```
+
 ## Collection manifest
 
 Save a local manifest as `cloud.json`. Replace the IDs with your own. Only the collection ID is required.
