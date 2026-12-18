@@ -14,7 +14,7 @@ const LIMIT: &str = "Postman API response is too large";
 const KEY: &str = "Set POSTMAN_API_KEY for Postman Cloud";
 const MIB: usize = 1024 * 1024;
 
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Region {
     #[default]
@@ -22,7 +22,7 @@ enum Region {
     Eu,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Config {
     #[serde(default)]
@@ -107,11 +107,15 @@ impl<'a> Api<'a> {
             .client
             .get(format!("{}/{path}", self.base))
             .header("X-API-Key", self.key.clone());
-        let mut res = req.send().await.map_err(|_| FAILED)?;
+        Self::decode(req.send().await.map_err(|_| FAILED)?, max).await
+    }
+
+    async fn decode(mut res: reqwest::Response, max: usize) -> Result<Value> {
         match res.status().as_u16() {
             200 => {}
             401 | 403 => return Err("Postman rejected the API key or resource permission"),
             404 => return Err("Postman resource not found"),
+            409 | 412 => return Err("Postman changed during sync. Review the new plan"),
             429 => return Err("Postman API rate limit reached"),
             _ => return Err(FAILED),
         }
@@ -128,6 +132,10 @@ impl<'a> Api<'a> {
         serde_json::from_slice::<Value>(&bytes).map_err(|_| FORMAT)
     }
 }
+
+#[path = "cloud_sync.rs"]
+mod sync;
+pub(super) use sync::{local, synchronize};
 
 #[path = "catalog.rs"]
 mod catalog;
