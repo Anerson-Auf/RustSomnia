@@ -9,6 +9,8 @@ use std::{
 #[cfg(feature = "kafka")]
 #[path = "rustsomnia-run/kafka.rs"]
 mod kafka;
+#[path = "rustsomnia-run/live_html.rs"]
+mod live_html;
 
 #[path = "rustsomnia-run/cloud.rs"]
 mod cloud;
@@ -87,6 +89,7 @@ async fn run() -> Result<bool, &'static str> {
         #[cfg(feature = "kafka")]
         println!("{}", kafka::USAGE);
         println!("{USAGE}");
+        println!("Add --live-html with --allow-scripts to serve an interactive report on loopback");
         return Ok(true);
     }
     let mut options = batch::Options {
@@ -114,6 +117,7 @@ async fn run() -> Result<bool, &'static str> {
     };
     let mut junit = None;
     let mut visualizer = None;
+    let mut live = false;
     let mut seen = std::collections::HashSet::new();
     let mut cli = None;
     let mut views = Vec::new();
@@ -132,6 +136,10 @@ async fn run() -> Result<bool, &'static str> {
         }
         if !seen.insert(arg.clone()) {
             return Err(USAGE);
+        }
+        if arg == "--live-html" {
+            live = true;
+            continue;
         }
         if arg == "--allow-actions" {
             options.allow_actions = true;
@@ -194,6 +202,9 @@ async fn run() -> Result<bool, &'static str> {
         .any(|flag| seen.contains(*flag))
     {
         return Err("The scenario supplies checks, timeout, concurrency, status and media type");
+    }
+    if live && (!options.allow_scripts || options.skip_postman_scripts) {
+        return Err("Use --live-html with --allow-scripts");
     }
     if options.origin.is_empty() {
         return Err(USAGE);
@@ -275,7 +286,11 @@ async fn run() -> Result<bool, &'static str> {
             result.skipped_scripts
         );
     }
-    Ok(result.failures == 0)
+    let success = result.failures == 0;
+    if live {
+        live_html::serve(result).await?;
+    }
+    Ok(success)
 }
 
 #[tokio::main(flavor = "current_thread")]

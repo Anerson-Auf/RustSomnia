@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RustSomnia preview</title>
+<style>
+:root { color-scheme:light dark; font:16px/1.5 system-ui,sans-serif; --line:color-mix(in srgb,CanvasText 18%,Canvas) }
+body { margin:auto; padding:1.75rem; max-width:76rem }
+header,nav,#controls,label { display:flex; flex-wrap:wrap; align-items:center; gap:.65rem }
+header { justify-content:space-between; padding-bottom:1rem; border-bottom:1px solid var(--line) }
+h1 { margin:0; font-size:1.3rem; font-weight:600 }
+button,input,select { color:inherit; font:inherit; padding:.35rem .7rem; border:1px solid var(--line); background:Canvas; border-radius:.4rem }
+button { cursor:pointer }
+button:hover:not(:disabled) { background:color-mix(in srgb,CanvasText 8%,Canvas) }
+button:disabled { opacity:.4; cursor:default }
+button:focus-visible,input:focus-visible,select:focus-visible { outline:2px solid #3183cf; outline-offset:2px }
+#controls:not(:empty) { padding:1rem 0 }
+article { overflow:auto; overflow-wrap:anywhere; padding-top:.5rem }
+table { border-collapse:collapse; width:100% }
+th,td { border-bottom:1px solid var(--line); text-align:left; padding:.55rem .8rem }
+thead { background:color-mix(in srgb,CanvasText 5%,Canvas) }
+pre { white-space:pre-wrap }
+</style></head>
+<body><header><h1 id="title">RustSomnia</h1><nav aria-label="Report">
+<button id="prev" disabled>Previous</button><span id="page"></span><button id="next" disabled>Next</button>
+<button id="reset">Reset</button><button id="close">Close</button></nav></header>
+<main><div id="status" role="status">Loading preview…</div><div id="controls"></div><article id="output" aria-live="polite"></article></main>
+<script>/*client*/</script></body></html>

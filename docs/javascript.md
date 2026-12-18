@@ -93,6 +93,16 @@ The desktop displays sanitized formatting, lists and tables with up to 32 native
 
 For an offline install place [handlebars-4.7.10.tgz](https://registry.npmjs.org/handlebars/-/handlebars-4.7.10.tgz) and [linkedom-0.18.15.tgz](https://registry.npmjs.org/linkedom/-/linkedom-0.18.15.tgz) next to the sandbox archive. Runner verifies both before use. With only the older sandbox installed Runner shows the template and data as text.
 
+### Live CLI report
+
+Add `--live-html` to a trusted run with `--allow-scripts`. The CLI prints a private loopback URL and stays open. Open the link in a browser to interact with the current result. The page has Previous, Next, Reset and Close controls. Changing results starts a new visualizer session. No request in the collection is repeated.
+
+```powershell
+rustsomnia-run orders.json --origin https://api.example.com --allow-scripts --live-html
+```
+
+Keep the link private. Anyone with the link on this machine can read the report until it closes. Use Close or Ctrl+C to stop the server. It also stops after 15 minutes without an interaction. The page runs only the bundled client script. Template code stays in the isolated worker. The server verifies the host, origin and random access key before returning data. For an unattended run, use `--visualizer FILE` to write the static snapshot.
+
 ## Packages and datasets
 
 To use `pm.require("npm:my-helper")`, pass `--postman-packages packages.json` with reviewed CommonJS source. Runner only loads modules you supply and the SDK's built-ins. The package file limit is 1 MiB.
