@@ -56,7 +56,13 @@ pub struct Login {
     pub scopes: String,
     pub issuer: String,
 }
+pub mod cloud;
+
 pub trait AppServices: Send + Sync + 'static {
+    fn postman_cloud(
+        &self,
+        job: cloud::Job,
+    ) -> BoxFuture<'_, Result<cloud::Response, &'static str>>;
     fn temporary_http(&self) -> SharedServices;
     fn script_cookies(
         &self,

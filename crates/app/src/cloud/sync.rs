@@ -13,7 +13,12 @@ use std::{
     time::Duration,
 };
 
-#[path = "cloud_merge.rs"]
+use insomnia_ui::bridge::cloud::{
+    Action, Change, Choices, Job, Response, Review, Row, Side, Stamp,
+};
+use ring::digest::{self, SHA256};
+
+#[path = "merge.rs"]
 mod merge;
 use merge::Choice;
 
@@ -22,6 +27,8 @@ const INVALID: &str = "Invalid mirror or Postman resource identity";
 const IO: &str = "Cannot access the Postman mirror or its state";
 const CHANGED: &str = "A local or remote document changed during sync. Review the new plan";
 const MAX: usize = 24 * MIB;
+const UPLOAD: &str = "Review the sync plan and add --allow-writes to upload changes";
+const REMOVE: &str = "Review removals and add --allow-deletions to apply them";
 
 #[derive(Default)]
 struct Options {
@@ -31,6 +38,7 @@ struct Options {
     choice: Choice,
     by_resource: BTreeMap<String, Choice>,
     interval: Option<u64>,
+    expected: Option<Stamp>,
 }
 
 impl Options {
@@ -406,7 +414,7 @@ fn validate(mirror: &Mirror, cfg: &Config) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn local(path: &Path, allow_scripts: bool) -> Result<Source> {
+pub fn local(path: &Path, allow_scripts: bool) -> Result<Source> {
     let doc = read(path)?.ok_or(IO)?;
     let config = Config::parse(&serde_json::to_vec(&doc.binding).map_err(|_| INVALID)?)?;
     validate(&doc, &config)?;
@@ -469,6 +477,40 @@ impl WritePlan<'_> {
 }
 
 async fn reconcile(api: &Api<'_>, cfg: &Config, opts: &Options, path: &Path) -> Result<()> {
+    let report = sync(api, cfg, opts, path).await?;
+    for row in &report.rows {
+        let action = match row.change {
+            Change::Conflict => {
+                eprintln!("Conflict in {}", row.name);
+                continue;
+            }
+            Change::Merge => "merge and upload",
+            Change::Upload => "upload",
+            Change::Download => "download",
+            Change::Unchanged => "unchanged",
+        };
+        println!(
+            "{}  {action}{}",
+            row.name,
+            if row.removes {
+                " (includes removals)"
+            } else {
+                ""
+            }
+        );
+    }
+    if report.rows.iter().any(|r| r.change == Change::Conflict) {
+        return Err(merge::CONFLICT);
+    }
+    Ok(())
+}
+
+fn fingerprint(value: &impl Serialize) -> Result<Stamp> {
+    let bytes = serde_json::to_vec(value).map_err(|_| INVALID)?;
+    Ok(digest::digest(&SHA256, &bytes).as_ref().try_into().unwrap())
+}
+
+async fn sync(api: &Api<'_>, cfg: &Config, opts: &Options, path: &Path) -> Result<Review> {
     let baseline = sibling(path, ".base");
     let base = read(&baseline)?;
     let local = read(path)?;
@@ -482,6 +524,11 @@ async fn reconcile(api: &Api<'_>, cfg: &Config, opts: &Options, path: &Path) -> 
         binding: binding(cfg)?,
         resources: BTreeMap::new(),
     };
+    let mut report = Review::default();
+    let mut digest = digest::Context::new(&SHA256);
+    digest.update(&fingerprint(&next.binding)?);
+    digest.update(&fingerprint(&base)?);
+    digest.update(&fingerprint(&local)?);
     let mut pending = Vec::new();
     let mut deletions = false;
     let mut conflicts = false;
@@ -495,13 +542,18 @@ async fn reconcile(api: &Api<'_>, cfg: &Config, opts: &Options, path: &Path) -> 
     }
     for resource in selected {
         let (remote, _) = resource.fetch(api).await?;
+        digest.update(&fingerprint(&remote)?);
         let name = resource.name;
         let original = base.as_ref().map(|b| &b.resources[name]);
         let edited = local.as_ref().map(|d| &d.resources[name]);
         let choice = opts.by_resource.get(name).copied().unwrap_or(opts.choice);
         let candidate = match merge::merge(original, edited, Some(&remote), "", choice) {
             Err(merge::CONFLICT) => {
-                eprintln!("Conflict in {name}");
+                report.rows.push(Row {
+                    name: name.into(),
+                    change: Change::Conflict,
+                    removes: false,
+                });
                 conflicts = true;
                 continue;
             }
@@ -511,16 +563,17 @@ async fn reconcile(api: &Api<'_>, cfg: &Config, opts: &Options, path: &Path) -> 
         let upload = candidate != remote;
         let download = edited != Some(&candidate);
         let removes = upload && merge::removed(&remote, &candidate, "");
-        let action = match (upload, download) {
-            (true, true) => "merge and upload",
-            (true, false) => "upload",
-            (false, true) => "download",
-            (false, false) => "unchanged",
+        let change = match (upload, download) {
+            (true, true) => Change::Merge,
+            (true, false) => Change::Upload,
+            (false, true) => Change::Download,
+            (false, false) => Change::Unchanged,
         };
-        println!(
-            "{name}  {action}{}",
-            if removes { " (includes removals)" } else { "" }
-        );
+        report.rows.push(Row {
+            name: name.into(),
+            change,
+            removes,
+        });
         if upload {
             deletions |= removes;
             let body =
@@ -534,19 +587,29 @@ async fn reconcile(api: &Api<'_>, cfg: &Config, opts: &Options, path: &Path) -> 
         next.resources.insert(name.to_owned(), candidate);
     }
     if conflicts {
-        return Err(merge::CONFLICT);
+        return if opts.apply {
+            Err(merge::CONFLICT)
+        } else {
+            Ok(report)
+        };
+    }
+    // Require a new review if either copy, the baseline or the proposed result changed.
+    digest.update(&fingerprint(&next)?);
+    report.stamp = digest.finish().as_ref().try_into().unwrap();
+    if opts.expected.is_some_and(|stamp| stamp != report.stamp) {
+        return Err(CHANGED);
     }
     if serde_json::to_vec_pretty(&next).map_err(|_| INVALID)?.len() > MAX {
         return Err(LIMIT);
     }
     if !opts.apply {
-        return Ok(());
+        return Ok(report);
     }
     if !pending.is_empty() && !opts.writes {
-        return Err("Review the sync plan and add --allow-writes to upload changes");
+        return Err(UPLOAD);
     }
     if deletions && !opts.deletions {
-        return Err("Review removals and add --allow-deletions to apply them");
+        return Err(REMOVE);
     }
     // Finish validation for every resource before the first irreversible call.
     for plan in pending {
@@ -558,31 +621,141 @@ async fn reconcile(api: &Api<'_>, cfg: &Config, opts: &Options, path: &Path) -> 
     }
     save(path, local.as_ref(), &next)?;
     save(&baseline, base.as_ref(), &next)?;
-    Ok(())
+    Ok(report)
 }
 
-pub(crate) async fn synchronize(mut args: impl Iterator<Item = String>) -> Result<bool> {
+fn lock(path: &Path) -> Result<File> {
+    let p = sibling(path, ".lock");
+    regular(&p)?;
+    let file = File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(p)
+        .map_err(|_| IO)?;
+    file.try_lock()
+        .map_err(|_| "Postman mirror is already in use")?;
+    Ok(file)
+}
+
+fn resolutions(choices: Choices) -> BTreeMap<String, Choice> {
+    choices
+        .into_iter()
+        .map(|(name, side)| {
+            (
+                name,
+                match side {
+                    Side::Local => Choice::Local,
+                    Side::Remote => Choice::Remote,
+                },
+            )
+        })
+        .collect()
+}
+
+fn online(action: Action) -> Result<Options> {
+    let mut opts = Options::default();
+    match action {
+        Action::Preview(choices) => opts.by_resource = resolutions(choices),
+        Action::Apply {
+            stamp,
+            choices,
+            uploads,
+            removals,
+        } => {
+            opts.apply = true;
+            opts.expected = Some(stamp);
+            opts.by_resource = resolutions(choices);
+            opts.writes = uploads;
+            opts.deletions = uploads && removals;
+        }
+        Action::Watch { uploads } => {
+            opts.apply = true;
+            opts.writes = uploads;
+        }
+        _ => return Err(INVALID),
+    }
+    Ok(opts)
+}
+
+fn edit(cfg: &Config, path: &Path, update: Option<(Stamp, String)>) -> Result<Response> {
+    let _lock = update.is_some().then(|| lock(path)).transpose()?;
+    let doc = read(path)?.ok_or(IO)?;
+    validate(&doc, cfg)?;
+    let stamp = fingerprint(&doc)?;
+    if let Some((expected, text)) = update {
+        if stamp != expected {
+            return Err(CHANGED);
+        }
+        if text.len() > MAX {
+            return Err(LIMIT);
+        }
+        let next: Mirror = serde_json::from_str(&text).map_err(|_| INVALID)?;
+        validate(&next, cfg)?;
+        save(path, Some(&doc), &next)?;
+        return Ok(Response::Saved);
+    }
+    let text = serde_json::to_string_pretty(&doc).map_err(|_| INVALID)?;
+    if text.len() > MAX {
+        return Err(LIMIT);
+    }
+    Ok(Response::Editor { stamp, text })
+}
+
+pub(crate) async fn desktop(job: Job) -> Result<Response> {
+    let Job {
+        manifest,
+        path,
+        key,
+        action,
+    } = job;
+    if !path.is_absolute() || path.file_name().is_none() {
+        return Err("Choose an absolute path for the mirror");
+    }
+    if manifest.len() > 64 * 1024 {
+        return Err(super::INVALID);
+    }
+    let cfg = Config::parse(manifest.as_bytes())?;
+    let opts = match action {
+        Action::Edit => return edit(&cfg, &path, None),
+        Action::Save { stamp, text } => return edit(&cfg, &path, Some((stamp, text))),
+        other => online(other)?,
+    };
+    let key = if key.is_empty() {
+        std::env::var("POSTMAN_API_KEY").map_err(|_| KEY)?
+    } else {
+        key
+    };
+    let api = Api::new(cfg.region.base(), &key)?;
+    let _lock = opts.apply.then(|| lock(&path)).transpose()?;
+    let plan = match sync(&api, &cfg, &opts, &path).await {
+        Err(merge::CONFLICT | UPLOAD | REMOVE) if opts.apply && opts.expected.is_none() => {
+            return Err("Auto sync paused. Review the changes manually.");
+        }
+        other => other?,
+    };
+    Ok(if opts.apply {
+        Response::Synced(plan)
+    } else {
+        Response::Preview(plan)
+    })
+}
+
+pub async fn synchronize(mut args: impl Iterator<Item = String>) -> Result<bool> {
     let manifest = args.next().ok_or(USAGE)?;
     let path = PathBuf::from(args.next().ok_or(USAGE)?);
     let options = Options::parse(args)?;
-    let cfg = Config::parse(&super::super::read(&manifest, 64 * 1024)?)?;
+    let mut bytes = Vec::new();
+    File::open(manifest)
+        .and_then(|f| f.take(65537).read_to_end(&mut bytes))
+        .map_err(|_| "Cannot read input file")?;
+    if bytes.len() > 65536 {
+        return Err("Input file too large");
+    }
+    let cfg = Config::parse(&bytes)?;
     let key = std::env::var("POSTMAN_API_KEY").map_err(|_| KEY)?;
     let api = Api::new(cfg.region.base(), &key)?;
-    let _lock = if options.apply {
-        let p = sibling(&path, ".lock");
-        regular(&p)?;
-        let file = File::options()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(p)
-            .map_err(|_| IO)?;
-        file.try_lock()
-            .map_err(|_| "Postman mirror is already in use")?;
-        Some(file)
-    } else {
-        None
-    };
+    let _lock = options.apply.then(|| lock(&path)).transpose()?;
     loop {
         reconcile(&api, &cfg, &options, &path).await?;
         let Some(seconds) = options.interval else {
@@ -593,5 +766,5 @@ pub(crate) async fn synchronize(mut args: impl Iterator<Item = String>) -> Resul
 }
 
 #[cfg(test)]
-#[path = "cloud_sync_tests.rs"]
+#[path = "sync_tests.rs"]
 mod tests;

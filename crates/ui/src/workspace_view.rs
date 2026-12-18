@@ -22,6 +22,7 @@ mod git_sync;
 mod migration;
 mod panels;
 mod portable;
+mod postman;
 mod responses;
 mod runner;
 use responses::Response;
@@ -133,6 +134,7 @@ pub struct InsomniaAppView {
     writing: bool,
     saved_revision: u64,
     git_sync: Option<git_sync::Client>,
+    postman: Option<postman::Panel>,
     sidebar: bool,
     inherited: std::cell::OnceCell<Environment>,
     stack: bool,
@@ -200,6 +202,7 @@ impl InsomniaAppView {
             writing: false,
             saved_revision: 0,
             git_sync: None,
+            postman: None,
             sidebar: true,
             inherited: Default::default(),
             stack: false,

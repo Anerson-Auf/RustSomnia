@@ -234,6 +234,13 @@ pub fn default_database_path() -> PathBuf {
 }
 
 impl AppServices for AppContainer {
+    fn postman_cloud(
+        &self,
+        job: insomnia_ui::bridge::cloud::Job,
+    ) -> BoxFuture<'_, Result<insomnia_ui::bridge::cloud::Response, &'static str>> {
+        Box::pin(crate::cloud::desktop(job))
+    }
+
     fn temporary_http(&self) -> insomnia_ui::bridge::SharedServices {
         Arc::new(Self {
             storage: self.storage.clone(),

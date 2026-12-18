@@ -5,6 +5,93 @@ use tokio::{
 };
 
 const COLLECTION: &str = "/collections/c";
+
+#[tokio::test]
+async fn desktop_requires_an_unchanged_review_and_rechecks_local_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mirror.json");
+    let manifest = r#"{"collection":"c"}"#;
+    let cfg = Config::parse(manifest.as_bytes()).unwrap();
+    let preview = online(Action::Preview(Choices::new())).unwrap();
+    let c = collection("Shop");
+    let fetch = || vec![get(COLLECTION, &c)];
+    let plan = run(fetch(), &cfg, &preview, &path, false).await.unwrap();
+    assert_eq!(plan.rows[0].change, Change::Download);
+    assert!(plan.ready(false, false));
+    let apply = |stamp, uploads| {
+        online(Action::Apply {
+            stamp,
+            choices: Choices::new(),
+            uploads,
+            removals: false,
+        })
+        .unwrap()
+    };
+    let pull = apply(plan.stamp, false);
+    let stale = vec![get(COLLECTION, &collection("Changed"))];
+    assert_eq!(
+        run(stale, &cfg, &pull, &path, false).await.unwrap_err(),
+        CHANGED
+    );
+    assert!(!path.exists());
+    run(fetch(), &cfg, &pull, &path, false).await.unwrap();
+    let job = |action| Job {
+        manifest: manifest.to_owned(),
+        path: path.clone(),
+        key: String::new(),
+        action,
+    };
+    let Response::Editor { stamp, text } = desktop(job(Action::Edit)).await.unwrap() else {
+        panic!()
+    };
+    let save_edit = |text| desktop(job(Action::Save { stamp, text }));
+    assert!(
+        save_edit(text.replace("\"_postman_id\": \"c\"", "\"_postman_id\": \"other\""))
+            .await
+            .is_err()
+    );
+    let lock = lock(&path).unwrap();
+    assert!(save_edit(text.clone()).await.is_err());
+    drop(lock);
+    save_edit(text.replace("Shop", "Local")).await.unwrap();
+    assert_eq!(save_edit(text).await.err(), Some(CHANGED));
+    let plan = run(fetch(), &cfg, &preview, &path, false).await.unwrap();
+    assert_eq!(plan.rows[0].change, Change::Upload);
+    assert!(!plan.ready(false, false));
+    let other = collection("Other");
+    let conflict = || vec![get(COLLECTION, &other)];
+    let plan = run(conflict(), &cfg, &preview, &path, false).await.unwrap();
+    assert!(!plan.ready(true, true));
+    let watch = online(Action::Watch { uploads: true }).unwrap();
+    assert!(!watch.deletions);
+    assert_eq!(
+        run(conflict(), &cfg, &watch, &path, false)
+            .await
+            .unwrap_err(),
+        merge::CONFLICT
+    );
+    let choices = Choices::from([("collection".to_owned(), Side::Local)]);
+    let review = online(Action::Preview(choices.clone())).unwrap();
+    let plan = run(conflict(), &cfg, &review, &path, false).await.unwrap();
+    assert!(plan.ready(true, false));
+    let opts = online(Action::Apply {
+        stamp: plan.stamp,
+        choices,
+        uploads: true,
+        removals: false,
+    })
+    .unwrap();
+    let local = collection("Local");
+    let calls = vec![
+        get(COLLECTION, &other),
+        get(COLLECTION, &other),
+        put(COLLECTION, &local),
+        get(COLLECTION, &local),
+    ];
+    run(calls, &cfg, &opts, &path, false).await.unwrap();
+    assert!(run(fetch(), &cfg, &pull, &path, false).await.is_err());
+}
+
 const ENV: &str = "/environments/e";
 const GLOBALS: &str = "/workspaces/w/global-variables";
 const PACKAGE: &str = "/packages/p";
@@ -21,6 +108,16 @@ fn put(path: &'static str, body: &Value) -> Call {
 }
 
 async fn serve(calls: Vec<Call>, cfg: &Config, opts: &Options, path: &Path) -> Result<()> {
+    run(calls, cfg, opts, path, true).await.map(|_| ())
+}
+
+async fn run(
+    calls: Vec<Call>,
+    cfg: &Config,
+    opts: &Options,
+    path: &Path,
+    cli: bool,
+) -> Result<Review> {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move {
@@ -61,7 +158,14 @@ async fn serve(calls: Vec<Call>, cfg: &Config, opts: &Options, path: &Path) -> R
             client.write_all(response.as_bytes()).await.unwrap();
         }
     });
-    let outcome = reconcile(&Api::new(&base, "fixture-token")?, cfg, opts, path).await;
+    let api = Api::new(&base, "fixture-token")?;
+    let outcome = if cli {
+        reconcile(&api, cfg, opts, path)
+            .await
+            .map(|_| Review::default())
+    } else {
+        sync(&api, cfg, opts, path).await
+    };
     tokio::time::timeout(Duration::from_secs(3), server)
         .await
         .unwrap()

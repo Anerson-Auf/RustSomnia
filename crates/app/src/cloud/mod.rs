@@ -24,7 +24,7 @@ enum Region {
 
 #[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Config {
+pub struct Config {
     #[serde(default)]
     region: Region,
     collection: String,
@@ -35,7 +35,7 @@ pub(super) struct Config {
 }
 
 #[derive(Default)]
-pub(super) struct Source {
+pub struct Source {
     pub collection: Vec<u8>,
     pub environment: HashMap<String, String>,
     pub globals: HashMap<String, String>,
@@ -50,7 +50,7 @@ fn id(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
-pub(super) fn vault(binding: &str) -> Result<(String, String)> {
+pub fn vault(binding: &str) -> Result<(String, String)> {
     let invalid = "Expected a vault binding NAME=ENV_VARIABLE";
     let (name, var) = binding.split_once('=').ok_or(invalid)?;
     if name.is_empty()
@@ -133,13 +133,12 @@ impl<'a> Api<'a> {
     }
 }
 
-#[path = "cloud_sync.rs"]
 mod sync;
-pub(super) use sync::{local, synchronize};
+pub(crate) use sync::desktop;
+pub use sync::{local, synchronize};
 
-#[path = "catalog.rs"]
 mod catalog;
-pub(super) use catalog::list;
+pub use catalog::list;
 
 impl Config {
     pub fn parse(raw: &[u8]) -> Result<Self> {
@@ -208,7 +207,7 @@ impl Config {
     }
 }
 
-pub(super) fn variables(input: &Value) -> Result<HashMap<String, String>> {
+pub fn variables(input: &Value) -> Result<HashMap<String, String>> {
     let mut vars = HashMap::new();
     for field in input["values"].as_array().ok_or(FORMAT)? {
         if field["enabled"] == false || field["disabled"] == true {

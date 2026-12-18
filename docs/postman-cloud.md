@@ -1,6 +1,18 @@
 # Run a collection from Postman Cloud
 
-Use a Postman API key with access to the selected resources. Supply it to the process as `POSTMAN_API_KEY` through your secret manager. The Runner calls the [Postman API](https://learning.postman.com/api-docs/api-reference/) over HTTPS. Downloads use the account's API quota. The run and list commands keep inputs in memory. Only the sync command can upload edits. The collection's own requests still run against your chosen origin.
+Use a Postman API key with access to the selected resources. Supply it to the process as `POSTMAN_API_KEY` through your secret manager. The Runner calls the [Postman API](https://learning.postman.com/api-docs/api-reference/) over HTTPS. Downloads use the account's API quota. The run and list commands keep inputs in memory. The desktop sync panel and the sync command can upload edits. The collection's own requests still run against your chosen origin.
+
+## Desktop sync
+
+Open the command palette and select `Postman Cloud`. Enter a session key in the masked field or leave it empty to use `POSTMAN_API_KEY`. Paste a manifest into the editor or open a JSON file. Set the region to `us` or `eu` and enter a collection UID. The other resources are optional.
+
+1. Choose a new mirror in a private folder or open an existing mirror for this manifest. Both the mirror and the adjacent `.base` file contain plaintext shared values. Keep them out of source control.
+2. Select `Preview changes`. Choose a side for each conflict. The panel recalculates the plan with those choices. A fresh preview clears all choices.
+3. Check each direction before selecting `Apply changes`. Uploads and removals require separate permission. A change to either copy or the baseline invalidates the plan.
+4. Use `Edit mirror` to change the local JSON without a network call. Keep the binding and IDs intact. Save locally, then preview and apply again to publish. The mirror stays separate from your RustSomnia workspace. Sync never executes collection scripts.
+5. After a successful pass, optionally enable uploads and select `Start auto sync`. The first poll follows in five minutes. Conflicts, cloud removals and errors pause polling. Reopen the panel from the status bar to review changes.
+
+Closing the panel while auto sync is active keeps the session key in memory. Stop auto sync and close the panel, switch workspaces or quit to discard the session. Polls use the account API quota. The same API limits and concurrent write risks described below apply to the desktop.
 
 ## Two-way sync
 

@@ -484,6 +484,94 @@ pub(super) fn tr(text: &str) -> &str {
         "Generate code template…" => "Сгенерировать пример кода…",
         "Copy redacted cURL" => "Скопировать cURL без значений",
         "Git sync" => "Синхронизация Git",
+        "Postman paused" => "Postman приостановлен",
+        "Postman Auto" => "Автосинхронизация Postman",
+        "Resolve conflicts before syncing" => "Разрешите конфликты перед синхронизацией",
+        "Review the changes before applying" => "Проверьте изменения перед записью",
+        "Mirror synced" => "Локальная копия синхронизирована",
+        "Edit resources only. Keep the binding and original IDs." => {
+            "Правьте только resources. Сохраните binding и исходные ID."
+        }
+        "Saved locally. Preview to upload edits." => {
+            "Сохранено локально. Для отправки сначала проверьте изменения."
+        }
+        "API key or leave blank for POSTMAN_API_KEY" => {
+            "Ключ API или пустое поле для POSTMAN_API_KEY"
+        }
+        "Save or discard your local edits first" => "Сначала сохраните или отмените правки",
+        "Private mirror path" => "Путь к локальной копии",
+        "Cannot open the selected file" => "Не удалось открыть выбранный файл",
+        "Sync interrupted" => "Синхронизация прервана",
+        "Keep the mirror and its .base file private. They store shared variables in plain text. Cloud calls use your API quota." => {
+            "Храните локальную копию и файл .base в закрытой папке. Общие переменные записываются открытым текстом. Обращения к облаку расходуют квоту API."
+        }
+        "Edit mirror" => "Изменить копию",
+        "Discard edits" => "Отменить правки",
+        "Save locally" => "Сохранить локально",
+        "Change settings" => "Изменить настройки",
+        "Postman API key" => "Ключ API Postman",
+        "Enter the collection UID and optional resource IDs" => {
+            "Укажите UID коллекции и при необходимости ID других ресурсов"
+        }
+        "Open manifest" => "Открыть манифест",
+        "Postman manifest" => "Манифест Postman",
+        "Open mirror" => "Открыть копию",
+        "New mirror" => "Создать копию",
+        "Download" => "Скачать",
+        "Upload" => "Отправить",
+        "Merge and upload" => "Объединить и отправить",
+        "Conflict" => "Конфликт",
+        "Includes removals" => "Есть удаления",
+        "Allow uploads" => "Разрешить отправку",
+        "Allow removals" => "Разрешить удаления",
+        "Auto sync runs every 5 minutes while this workspace is open. It pauses on conflicts, cloud removals or errors. Closing this panel keeps auto sync running." => {
+            "Синхронизация каждые 5 минут, пока открыто рабочее пространство. Конфликты, удаления в облаке и ошибки останавливают её. Закрытие панели оставляет синхронизацию включённой."
+        }
+        "Preview changes" => "Проверить изменения",
+        "Stop auto sync" => "Остановить автосинхронизацию",
+        "Start auto sync" => "Включить автосинхронизацию",
+        "Apply changes" => "Применить изменения",
+        "Invalid Postman Cloud manifest" => "Проверьте манифест Postman Cloud",
+        "Invalid mirror or Postman resource identity" => {
+            "Проверьте формат локальной копии и ID ресурсов Postman"
+        }
+        "Cannot access the Postman mirror or its state" => {
+            "Нет доступа к локальной копии Postman или её состоянию"
+        }
+        "A local or remote document changed during sync. Review the new plan" => {
+            "Данные изменились во время синхронизации. Проверьте изменения ещё раз"
+        }
+        "Postman mirror is already in use" => "Локальная копия Postman уже занята",
+        "Choose an absolute path for the mirror" => "Укажите полный путь к локальной копии",
+        "Set POSTMAN_API_KEY for Postman Cloud" => {
+            "Введите ключ API Postman или задайте POSTMAN_API_KEY"
+        }
+        "Unexpected Postman API response" => "Неожиданный ответ API Postman",
+        "Postman API request failed" => "Запрос к API Postman не выполнен",
+        "Postman API response is too large" => "Слишком большой ответ API Postman",
+        "Postman rejected the API key or resource permission" => {
+            "Postman отклонил ключ API или ограничил доступ"
+        }
+        "Postman resource not found" => "Ресурс Postman не найден",
+        "Postman changed during sync. Review the new plan" => {
+            "Данные Postman изменились. Проверьте изменения ещё раз"
+        }
+        "Postman API rate limit reached" => "Достигнут лимит запросов Postman",
+        "Auto sync paused. Review the changes manually." => {
+            "Автосинхронизация приостановлена. Проверьте изменения вручную."
+        }
+        "Missing local mirror. Restore it or choose a new path" => {
+            "Восстановите локальную копию или укажите новый путь"
+        }
+        "Supply the unmasked shared secret before replacing variables" => {
+            "Перед заменой переменных укажите полное значение общего секрета"
+        }
+        "Use one alias per Postman package" => {
+            "Укажите по одному псевдониму для каждого пакета Postman"
+        }
+        "Postman returned different content after saving. Inspect both copies" => {
+            "После записи данные в Postman отличаются. Сверьте обе копии"
+        }
         "Git conflict" => "Конфликт Git",
         "Use the remote destination and request data together?" => {
             "Взять адрес и данные запроса из Git вместе?"

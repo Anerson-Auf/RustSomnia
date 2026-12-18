@@ -118,7 +118,7 @@ fn project(kind: &str, data: &Value) -> Result<Value> {
     Ok(page)
 }
 
-pub(crate) async fn list(args: impl Iterator<Item = String>) -> Result<bool> {
+pub async fn list(args: impl Iterator<Item = String>) -> Result<bool> {
     let page = Page::parse(args)?;
     let key = std::env::var("POSTMAN_API_KEY").map_err(|_| KEY)?;
     let api = Api::new(page.region.base(), &key)?;
