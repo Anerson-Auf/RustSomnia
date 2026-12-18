@@ -61,6 +61,87 @@ struct Item {
     detail: String,
     action: Pick,
 }
+struct Choices {
+    items: std::sync::Arc<[Item]>,
+    rows: Option<std::sync::Arc<[usize]>>,
+}
+impl Choices {
+    fn get(&self, i: usize) -> Option<&Item> {
+        self.items.get(match &self.rows {
+            Some(indices) => *indices.get(i)?,
+            None => i,
+        })
+    }
+    fn len(&self) -> usize {
+        self.rows.as_ref().map_or(self.items.len(), |r| r.len())
+    }
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+#[derive(Default)]
+pub(super) struct SearchIndex {
+    workspace: Option<(Uuid, u64)>,
+    items: std::sync::Arc<[Item]>,
+    keys: Vec<String>,
+    last: Option<(String, std::sync::Arc<[usize]>)>,
+}
+impl SearchIndex {
+    fn build(id: Uuid, revision: u64, collections: &[Collection]) -> Self {
+        let mut items_list = Vec::new();
+        items(collections, "", Menu::Search, &mut items_list);
+        let keys = items_list
+            .iter()
+            .map(|item| {
+                let mut s = item.label.to_lowercase();
+                s.push(' ');
+                s.push_str(&item.detail.to_lowercase());
+                s
+            })
+            .collect();
+        Self {
+            workspace: Some((id, revision)),
+            items: items_list.into(),
+            keys,
+            last: None,
+        }
+    }
+    fn select(&mut self, query: &str, favorites: Option<&HashSet<Uuid>>) -> Choices {
+        let normalized = query.trim().to_lowercase();
+        let indices = if normalized.is_empty() && favorites.is_none() {
+            None
+        } else if favorites.is_none()
+            && let Some((q, rows)) = &self.last
+            && q == &normalized
+        {
+            Some(rows.clone())
+        } else {
+            let tokens = normalized.split_whitespace().collect::<Vec<_>>();
+            let matches = |&i: &usize| {
+                favorites.is_none_or(
+                    |set| matches!(&self.items[i].action,Pick::Open(id) if set.contains(id)),
+                ) && tokens.iter().all(|term| self.keys[i].contains(term))
+            };
+            let rows: std::sync::Arc<[usize]> = if let Some((q, rows)) = &self.last
+                && normalized.starts_with(q)
+            {
+                rows.iter().copied().filter(matches).collect()
+            } else {
+                (0..self.keys.len()).filter(matches).collect()
+            };
+            if favorites.is_none() {
+                self.last = Some((normalized, rows.clone()));
+            }
+            Some(rows)
+        };
+        Choices {
+            items: self.items.clone(),
+            rows: indices,
+        }
+    }
+}
+
 pub(super) struct Panel {
     menu: Option<Menu>,
     form: Option<Form>,
@@ -71,14 +152,40 @@ pub(super) struct Panel {
     scroll: gpui::UniformListScrollHandle,
     error: Option<String>,
 }
+fn search_url(raw: &str) -> &str {
+    let url = raw.trim().split(['?', '#']).next().unwrap_or_default();
+    let rest = url
+        .strip_prefix("//")
+        .or_else(|| url.split_once("://").map(|(_, tail)| tail));
+    if let Some(tail) = rest
+        && tail.split('/').next().is_some_and(|s| s.contains('@'))
+    {
+        return tail
+            .split_once('@')
+            .map(|(_, s)| s.rsplit_once('@').map_or(s, |(_, host)| host))
+            .unwrap_or_default();
+    }
+    url
+}
 fn items(nodes: &[Collection], path: &str, menu: Menu, out: &mut Vec<Item>) {
     for c in nodes {
         let path = format!("{path}{}", c.name);
         if menu == Menu::Search {
             for r in &c.requests {
                 out.push(Item {
-                    label: format!("{}  {}", method(&r.method), r.name),
-                    detail: format!("{path}  ·  {}", r.url.split('?').next().unwrap_or_default()),
+                    label: format!(
+                        "{}  {}",
+                        method(&r.method),
+                        if r.name.contains("://")
+                            || r.name.trim_start().starts_with("//")
+                            || r.name == r.url
+                        {
+                            search_url(&r.name)
+                        } else {
+                            &r.name
+                        }
+                    ),
+                    detail: format!("{path}  {}", search_url(&r.url)),
                     action: Pick::Open(r.id),
                 })
             }
@@ -258,7 +365,7 @@ impl InsomniaAppView {
         focus(&input, w, cx);
         cx.notify()
     }
-    fn choices(&self, menu: Menu, cx: &App) -> Vec<Item> {
+    fn choices(&self, menu: Menu, cx: &App) -> Choices {
         let mut list = Vec::new();
         let mut add = |label: &str, detail: &str, action| {
             let translate = matches!(
@@ -358,11 +465,23 @@ impl InsomniaAppView {
                     add(title, self.binding(a), Pick::Form(Form::Key(a)))
                 }
             }
-            Menu::Favorites => {
-                items(&self.ws().collections, "", Menu::Search, &mut list);
-                list.retain(|item|matches!(&item.action,Pick::Open(id) if self.desktop.favorites.contains(id)))
+            Menu::Search | Menu::Favorites => {
+                let mut index = self.request_search.borrow_mut();
+                let ws = self.ws();
+                if index.workspace != Some((ws.id, self.saved_revision)) {
+                    *index = SearchIndex::build(ws.id, self.saved_revision, &ws.collections)
+                }
+                let term = self
+                    .panel
+                    .as_ref()
+                    .map(|p| read(&p.input, cx))
+                    .unwrap_or_default();
+                return index.select(
+                    &term,
+                    (menu == Menu::Favorites).then_some(&self.desktop.favorites),
+                );
             }
-            Menu::Search | Menu::Destination(..) | Menu::Move(_) => {
+            Menu::Destination(..) | Menu::Move(_) => {
                 items(&self.ws().collections, "", menu, &mut list)
             }
             Menu::Commands | Menu::Request(_) => {
@@ -538,7 +657,10 @@ impl InsomniaAppView {
                 })
             }
         }
-        list
+        Choices {
+            items: list.into(),
+            rows: None,
+        }
     }
     fn pick(&mut self, action: Pick, w: &mut Window, cx: &mut Cx) {
         let Some(p) = self.panel.as_ref() else { return };
@@ -1521,9 +1643,8 @@ impl InsomniaAppView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn search_index_ten_thousand() {
-        let mut folder = Collection::new("Development");
+    fn fixture() -> Collection {
+        let mut folder = Collection::new("Разработка");
         folder.requests = (0..10000)
             .map(|i| {
                 let mut r = transfer::blank();
@@ -1532,13 +1653,81 @@ mod tests {
                 r
             })
             .collect();
-        let start = std::time::Instant::now();
-        let mut list = Vec::new();
-        items(&[folder], "", Menu::Search, &mut list);
-        let elapsed = start.elapsed();
-        assert_eq!(list.len(), 10000);
-        assert!(list.iter().all(|i| !i.detail.contains("private")));
-        assert!(list[9999].detail.contains("/9999"));
-        println!("Indexing 10000 requests without window rendering: {elapsed:?}");
+        folder
+    }
+    #[test]
+    fn search_index_ten_thousand() {
+        let mut folder = fixture();
+        folder.requests[0].url = "//user:private@example.test/items/0#private".into();
+        folder.requests[0].name = "https://user:private@example.test/zero?private".into();
+        let last = folder.requests[9999].id;
+        let mut index = SearchIndex::build(Uuid::new_v4(), 0, &[folder]);
+        let all = index.select("", None);
+        assert_eq!(all.len(), 10000);
+        assert!(all.items.iter().all(|i| !i.detail.contains("private")));
+        assert!(index.select("PRIVATE", None).is_empty());
+        let few = index.select("зраБотКА Request /999", None);
+        let one = index.select("зраБотКА Request /9999", None);
+        let same = index.select("зраБотКА Request /9999", None);
+        assert_eq!(few.len(), 11);
+        assert_eq!(one.len(), 1);
+        assert!(matches!(one.get(0).unwrap().action,Pick::Open(id) if id==last));
+        assert!(std::sync::Arc::ptr_eq(
+            one.rows.as_ref().unwrap(),
+            same.rows.as_ref().unwrap()
+        ));
+        assert!(std::sync::Arc::ptr_eq(&all.items, &one.items));
+        assert_eq!(index.select("/999", None).len(), 11);
+        assert_eq!(index.select("/999", Some(&HashSet::from([last]))).len(), 1);
+        assert!(index.select("/999", Some(&HashSet::new())).is_empty());
+        assert_eq!(index.select("", None).len(), 10000);
+        assert!(all.get(10000).is_none());
+    }
+    #[test]
+    #[ignore = "manual filter benchmark"]
+    fn time_request_filter() {
+        let collection = [fixture()];
+        let queries = [
+            "r",
+            "re",
+            "req",
+            "requ",
+            "reque",
+            "reques",
+            "request",
+            "request 9",
+            "request 99",
+            "request 999",
+            "request 9999",
+        ];
+        let mut index = SearchIndex::build(Uuid::new_v4(), 0, &collection);
+        let mut old = Vec::new();
+        let mut cached = Vec::new();
+        for _ in 0..5 {
+            let mut baseline = Vec::new();
+            let start = std::time::Instant::now();
+            for term in queries {
+                let mut list = Vec::new();
+                items(&collection, "", Menu::Search, &mut list);
+                list.retain(|i| {
+                    let title = i.label.to_lowercase();
+                    let detail = i.detail.to_lowercase();
+                    term.split_whitespace()
+                        .all(|token| title.contains(token) || detail.contains(token))
+                });
+                baseline.push(list.len());
+            }
+            old.push(start.elapsed());
+            let start = std::time::Instant::now();
+            let filtered = queries.map(|q| index.select(q, None).len());
+            cached.push(start.elapsed());
+            assert_eq!(baseline, filtered);
+        }
+        old.sort();
+        cached.sort();
+        println!(
+            "10000 requests, 11 filters, median of five: rebuild {:?}, cached {:?}",
+            old[2], cached[2]
+        );
     }
 }
