@@ -9,11 +9,11 @@ use std::{
 #[cfg(feature = "kafka")]
 #[path = "rustsomnia-run/kafka.rs"]
 mod kafka;
+#[path = "rustsomnia-run/live_html.rs"]
+mod live_html;
 
 #[path = "rustsomnia-run/cloud.rs"]
 mod cloud;
-#[path = "rustsomnia-run/live_html.rs"]
-mod live_html;
 #[path = "rustsomnia-run/views.rs"]
 mod views;
 const USAGE: &str = "rustsomnia-run --postman-list RESOURCE [--region us|eu] [--workspace ID] [--cursor VALUE | --offset N]\nrustsomnia-run --postman-cloud MANIFEST.json --origin URL [OPTIONS]\nrustsomnia-run --install-postman-sandbox\nrustsomnia-run COLLECTION.json --origin URL [--env-file FILE] [--postman-globals FILE] [--vault-env NAME=VARIABLE] [--postman-packages FILE] [--postman-datasets FILE] [--postman-cli PATH --postman-view ALIAS=DATASET_ID/VIEW] [--checks FILE | --scenario FILE] [--junit FILE] [--visualizer FILE] [--status 2xx] [--content-type MIME] [--timeout SECONDS] [--concurrency N] [--allow-writes] [--allow-actions] [--allow-scripts | --skip-postman-scripts]";
