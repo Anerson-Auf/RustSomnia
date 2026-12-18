@@ -49,6 +49,7 @@ struct Report {
     plan: Arc<Plan>,
     rows: Vec<Outcome>,
     timings: Vec<u64>,
+    extra: usize,
     elapsed: Duration,
     summary: String,
     failed: usize,
@@ -117,7 +118,11 @@ impl InsomniaAppView {
     }
     pub(super) fn runner_label(&self) -> String {
         if let Some(report) = self.runner.as_ref().and_then(|r| r.report.as_ref()) {
-            return format!("Runner  {}/{}", report.rows.len(), report.plan.order.len());
+            return format!(
+                "Runner  {}/{}",
+                report.rows.len(),
+                report.plan.order.len() + report.extra
+            );
         }
         "Runner".into()
     }
@@ -717,6 +722,7 @@ impl InsomniaAppView {
             plan,
             rows: Vec::new(),
             timings: Vec::new(),
+            extra: 0,
             elapsed: Duration::ZERO,
             summary: String::new(),
             failed: 0,
@@ -732,9 +738,13 @@ impl InsomniaAppView {
                     .update(cx, |v, cx| {
                         if let Some(report) = v.runner.as_mut().and_then(|r| r.report.as_mut()) {
                             report.failed += batch.iter().filter(|row| !row.record.success).count();
-                            report
-                                .timings
-                                .extend(batch.iter().map(|row| row.record.elapsed_ms));
+                            report.timings.extend(
+                                batch
+                                    .iter()
+                                    .filter(|row| !row.record.skipped())
+                                    .map(|row| row.record.elapsed_ms),
+                            );
+                            report.extra = batch.last().unwrap().extra;
                             report.elapsed = batch.last().unwrap().finished;
                             report.rows.append(&mut batch);
                             report.summary = report.stats();
@@ -757,7 +767,7 @@ impl InsomniaAppView {
                 if let Some(r) = &mut v.runner {
                     r.job = None;
                     if let Some(report) = &mut r.report {
-                        report.stopped = report.rows.len() < report.plan.order.len();
+                        report.stopped = report.rows.len() < report.plan.order.len() + report.extra;
                     }
                     match result {
                         Err(e) if !e.is_cancelled() => {

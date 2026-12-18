@@ -380,7 +380,8 @@ impl Report {
         let t = Theme::default();
         let count = self.rows.len();
         let failed = self.failed;
-        let total = self.plan.order.len();
+        let total = self.plan.order.len() + self.extra;
+        let skipped = count - self.timings.len();
         let paused = job.is_some_and(|job| *job.pause.borrow());
         let status = match job {
             Some(_) if paused => "Paused",
@@ -407,13 +408,16 @@ impl Report {
                     .child(
                         div()
                             .text_color(t.success)
-                            .child(format!("✓ {}", count - failed)),
+                            .child(format!("✓ {}", count - failed - skipped)),
                     )
                     .child(
                         div()
                             .text_color(t.danger)
                             .child(format!("{} {failed}", tr("Errors"))),
                     )
+                    .when(skipped > 0, |r| {
+                        r.child(format!("{} {skipped}", tr("Skipped")))
+                    })
                     .child(div().text_xs().child(self.summary.clone())),
             )
             .child(
@@ -438,7 +442,9 @@ impl Report {
                     div()
                         .flex_1()
                         .max_w(px(12.))
-                        .bg(if out.record.success {
+                        .bg(if out.record.skipped() {
+                            t.border
+                        } else if out.record.success {
                             t.success
                         } else {
                             t.danger
@@ -499,7 +505,9 @@ impl Report {
                             )
                             .child(
                                 div()
-                                    .text_color(if rec.success {
+                                    .text_color(if rec.skipped() {
+                                        t.text_primary
+                                    } else if rec.success {
                                         t.success
                                     } else if out.failure.as_ref().is_some_and(|f| f.name.is_some())
                                     {
@@ -507,7 +515,11 @@ impl Report {
                                     } else {
                                         t.danger
                                     })
-                                    .child(status),
+                                    .child(if rec.skipped() {
+                                        tr("Skipped").to_owned()
+                                    } else {
+                                        status
+                                    }),
                             )
                             .when_some(rec.stream.as_ref(), |line, stats| {
                                 line.child(div().text_xs().child(format!(

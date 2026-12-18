@@ -144,9 +144,55 @@ pub(super) async fn preflight(plan: &Plan) -> Result<(), &'static str> {
     Ok(())
 }
 
+#[derive(Deserialize)]
+enum Next {
+    End,
+    Request(String),
+}
+
+impl Next {
+    fn resolve(self, plan: &Plan, index: usize) -> Result<usize, &'static str> {
+        let steps = plan.targets.len();
+        let start = index / steps * steps;
+        let end = (start + steps).min(plan.order.len());
+        let Next::Request(key) = self else {
+            return Ok(end);
+        };
+        if key.is_empty() || key.len() > 4096 {
+            return Err("Invalid next request");
+        }
+        // IDs take priority over display names. Never pick an arbitrary duplicate.
+        for by_id in [true, false] {
+            let mut matching = (start..end).filter(|&n| {
+                let t = &plan.targets[plan.order[n]];
+                if by_id {
+                    t.request.id.to_string() == key
+                        || t.step
+                            .javascript
+                            .location
+                            .as_ref()
+                            .is_some_and(|l| l.id == key)
+                } else {
+                    t.request.name == key
+                }
+            });
+            if let Some(position) = matching.next() {
+                if matching.next().is_some() {
+                    return Err("Ambiguous next request");
+                }
+                return Ok(position);
+            }
+        }
+        Err("Next request is outside the selection")
+    }
+}
+
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Delta {
+    next: Option<Next>,
+    #[serde(default)]
+    skip: bool,
     changes: HashMap<String, Option<String>>,
     edits: Vec<(String, Option<String>)>,
     body: Option<String>,
@@ -157,6 +203,8 @@ struct Delta {
 
 #[derive(Default)]
 pub(super) struct Run {
+    pub next: Option<usize>,
+    pub skip: bool,
     pub changes: HashMap<String, Option<String>>,
     pub state: Option<serde_json::Value>,
     pub visualizer: Option<String>,
@@ -247,6 +295,13 @@ impl Run {
             if origin(req, env.as_ref())? != fixed {
                 return Err(DEST);
             }
+        }
+        if delta.skip && reply.is_some() {
+            return Err("Cannot skip a completed request");
+        }
+        self.skip = delta.skip;
+        if let Some(next) = delta.next {
+            self.next = Some(next.resolve(plan, index)?);
         }
         self.state = delta.state;
         if reply.is_some()

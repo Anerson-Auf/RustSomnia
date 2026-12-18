@@ -53,6 +53,16 @@ To use `pm.require("npm:my-helper")`, pass `--postman-packages packages.json` wi
 {"npm:my-helper":"exports.next = n => n + 1"}
 ```
 
+### Collection flow
+
+In a pre-request script, `pm.execution.skipRequest()` skips the current send and its tests. Use `pm.execution.setNextRequest("id-or-name")` in either phase to choose a request in the same selection and iteration. IDs take precedence over names. Unknown and ambiguous destinations fail the step. The last choice wins. Passing `null` finishes the current iteration.
+
+```js
+if (pm.response.code === 204) pm.execution.setNextRequest(null)
+```
+
+Backward jumps share a budget of 100 additional steps within the 10,000-row run limit. Runner preserves iteration variables across a loop. The desktop and JUnit reports mark skipped steps and number repeat visits separately.
+
 The SDK uses a 64 MiB QuickJS heap, a 3 MiB stack limit and a two-second evaluation budget. To test it after installation, run `cargo test --locked -p insomnia-app --test postman -- --ignored`.
 
 ## Built-in APIs without the optional bundle

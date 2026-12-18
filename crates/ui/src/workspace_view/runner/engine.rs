@@ -46,12 +46,35 @@ pub(super) struct Record {
     pub success: bool,
 }
 
+impl Record {
+    pub(super) fn skipped(&self) -> bool {
+        self.success && self.issue == Some("Skipped")
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Outcome {
+    pub next: Option<usize>,
+    pub extra: usize,
     pub failure: Option<insomnia_plugin_host::Failure>,
     pub record: Record,
     pub preview: Option<String>,
     pub finished: Duration,
+}
+
+fn skipped(index: usize, target: usize, extra: usize, finished: Duration) -> Outcome {
+    Outcome {
+        record: Record {
+            number: index + 1 + extra,
+            target,
+            issue: Some("Skipped"),
+            success: true,
+            ..Default::default()
+        },
+        extra,
+        finished,
+        ..Default::default()
+    }
 }
 
 const PREVIEW_SIZE: usize = 32 * 1024;
@@ -100,6 +123,16 @@ async fn execute(
             },
             ..Default::default()
         };
+    }
+    if js.skip {
+        let mut out = skipped(index, target, 0, Duration::ZERO);
+        if let Err(issue) = outputs.publish(js.changes) {
+            out.record.issue = Some(issue);
+            out.record.success = false;
+        } else {
+            outputs.save_state(js.state);
+        }
+        return out;
     }
     let mut after = (!scripts.after.trim().is_empty()).then(|| (request.clone(), env.clone()));
     let expected = item.step.expected_variable(env.as_ref());
@@ -188,6 +221,8 @@ async fn execute(
             success: status.is_some() && failure.is_none() && issue.is_none(),
         },
         failure,
+        next: js.next,
+        extra: 0,
         preview: Some(js.visualizer.unwrap_or(body)),
         finished: Duration::ZERO,
     }
@@ -254,6 +289,8 @@ where
     let mut ready = None;
     let mut budget = PREVIEW_BUDGET;
     let mut halted = false;
+    let mut extra = 0;
+    let allowance = 100.min(10_000usize.saturating_sub(plan.order.len()));
     loop {
         let queued = !halted && next < plan.order.len();
         if !queued && workers.is_empty() {
@@ -272,6 +309,17 @@ where
             }
             Some(result) = workers.join_next(), if !workers.is_empty() => {
                 let mut out = result.map_err(|_| "Worker interrupted")?;
+                let mut jump = None;
+                if plan.parallel == 1 && out.record.success && let Some(to) = out.next {
+                    if to < next && extra + (next-to) > allowance {
+                        out.record.success = false;
+                        out.record.issue = Some("Postman loop limit exceeded");
+                    } else {
+                        jump = Some(to);
+                    }
+                }
+                out.record.number += extra;
+                out.extra = extra;
                 halted |= plan.stop_on_error && !out.record.success;
                 if let Some(text) = &out.preview {
                     if text.len() <= budget {
@@ -282,6 +330,14 @@ where
                 }
                 out.finished=started.elapsed();
                 if tx.send(out).await.is_err() { return Ok(()); }
+                if let Some(to)=jump {
+                    // Forward jumps still produce a report row for each omitted request.
+                    for i in next..to {
+                        if tx.send(skipped(i,plan.order[i],extra,started.elapsed())).await.is_err(){return Ok(())}
+                    }
+                    extra += next.saturating_sub(to);
+                    next=to;
+                }
             }
             _ = async {
                 if let Some(at) = ready && at > now { sleep_until(at).await; }
@@ -382,6 +438,8 @@ mod tests {
 
     fn result(index: usize, success: bool) -> Outcome {
         Outcome {
+            next: None,
+            extra: 0,
             failure: None,
             record: Record {
                 number: index + 1,
@@ -514,5 +572,26 @@ mod tests {
         assert!(!batches.recv().await.unwrap()[0].record.success);
         assert!(batches.recv().await.is_none());
         collector.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn repeated_jump_stops_at_the_extra_step_budget() {
+        let p = plan(1);
+        let (_control, paused) = watch::channel(false);
+        let (tx, mut rx) = mpsc::channel(128);
+        schedule(&p, paused, tx, |i| async move {
+            Outcome {
+                next: Some(0),
+                ..result(i, true)
+            }
+        })
+        .await
+        .unwrap();
+        for n in 1..=101 {
+            let out = rx.recv().await.unwrap();
+            assert_eq!(out.record.number, n);
+            assert_eq!(out.record.success, n <= 100);
+        }
+        assert!(rx.recv().await.is_none());
     }
 }
