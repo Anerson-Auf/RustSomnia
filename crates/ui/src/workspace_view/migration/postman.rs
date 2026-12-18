@@ -194,13 +194,76 @@ fn request(item: &Value, parent_auth: &Value) -> Option<Request> {
     Some(r)
 }
 
+fn enabled(e: &Value) -> bool {
+    if e["disabled"] == true {
+        return false;
+    }
+    let script = &e["script"];
+    if !script["src"].is_null() {
+        return true;
+    }
+    match &script["exec"] {
+        Value::String(line) => !line.trim().is_empty(),
+        Value::Array(lines) => lines
+            .iter()
+            .any(|line| line.as_str().is_none_or(|s| !s.trim().is_empty())),
+        _ => true,
+    }
+}
+
+fn inherit_scripts(node: &Value, parent: &Scripts, preview: &mut Preview) -> Scripts {
+    let mut scripts = parent.clone();
+    if let Some(events) = node.get("event").filter(|v| !v.is_null()) {
+        let Some(events) = events.as_array() else {
+            preview.unsupported_js = true;
+            return scripts;
+        };
+        for event in events.iter().filter(|e| enabled(e)) {
+            let script = &event["script"];
+            let phase = match event["listen"].as_str() {
+                Some("test") => false,
+                Some("prerequest") => true,
+                _ => {
+                    preview.unsupported_js = true;
+                    continue;
+                }
+            };
+            let source = match &script["exec"] {
+                Value::String(s) => Some(s.clone()),
+                Value::Array(lines) => lines
+                    .iter()
+                    .map(Value::as_str)
+                    .collect::<Option<Vec<_>>>()
+                    .map(|v| v.join("\n")),
+                _ => None,
+            };
+            if let Some(source) = source
+                && script["src"].is_null()
+                && (script["type"].is_null()
+                    || matches!(
+                        script["type"].as_str(),
+                        Some("text/javascript" | "application/javascript" | "javascript")
+                    ))
+                && source.len() + scripts.before.len() + scripts.after.len() + 32 <= 128 * 1024
+            {
+                scripts.append(phase, &source);
+            } else {
+                preview.unsupported_js = true;
+            }
+        }
+    }
+    scripts
+}
+
 struct Budget {
+    script_bytes: usize,
     items: usize,
     auth_bytes: usize,
 }
 fn populate(
     items: &[Value],
     parent: &Value,
+    scripts: &Scripts,
     folder: &mut Collection,
     preview: &mut Preview,
     depth: usize,
@@ -214,6 +277,15 @@ fn populate(
             .items
             .checked_sub(1)
             .ok_or("Collection exceeds 10,000 items")?;
+        let hooks = inherit_scripts(item, scripts, preview);
+        let size = hooks.before.len() + hooks.after.len();
+        let hooks = if let Some(left) = budget.script_bytes.checked_sub(size) {
+            budget.script_bytes = left;
+            hooks
+        } else {
+            preview.unsupported_js = true;
+            Scripts::default()
+        };
         if let Some(children) = item["item"].as_array() {
             let mut child = Collection::new(text(item, "name"));
             let inherited = if item["auth"].is_null() {
@@ -221,7 +293,15 @@ fn populate(
             } else {
                 &item["auth"]
             };
-            populate(children, inherited, &mut child, preview, depth + 1, budget)?;
+            populate(
+                children,
+                inherited,
+                &hooks,
+                &mut child,
+                preview,
+                depth + 1,
+                budget,
+            )?;
             folder.collections.push(child);
         } else if let Some(r) = request(item, parent) {
             let cost = match &r.auth {
@@ -234,6 +314,9 @@ fn populate(
                 .auth_bytes
                 .checked_sub(cost)
                 .ok_or("Too much inherited authentication data")?;
+            if !hooks.empty() {
+                preview.hooks.insert(r.id, hooks);
+            }
             folder.requests.push(r);
             preview.requests += 1;
         } else {
@@ -252,22 +335,6 @@ fn active_scripts(data: &Value) -> Result<Vec<String>, String> {
         }
         out.push(label);
         Ok(())
-    }
-    fn enabled(e: &Value) -> bool {
-        if e["disabled"] == true {
-            return false;
-        }
-        let script = &e["script"];
-        if !script["src"].is_null() {
-            return true;
-        }
-        match &script["exec"] {
-            Value::String(line) => !line.trim().is_empty(),
-            Value::Array(lines) => lines
-                .iter()
-                .any(|line| line.as_str().is_none_or(|s| !s.trim().is_empty())),
-            _ => true,
-        }
     }
     fn visit(node: &Value, path: &str, out: &mut Vec<String>) -> Result<(), String> {
         let scope = if path.is_empty() {
@@ -335,17 +402,22 @@ pub(super) fn parse(data: &Value) -> Result<Preview, String> {
         requests: 0,
         skipped: 0,
         scripts: vec![],
+        hooks: HashMap::new(),
+        unsupported_js: false,
     };
     let mut root = Collection::new(name);
+    let hooks = inherit_scripts(data, &Scripts::default(), &mut preview);
     populate(
         data["item"].as_array().ok_or("Missing collection items")?,
         &data["auth"],
+        &hooks,
         &mut root,
         &mut preview,
         0,
         &mut Budget {
             items: 10000,
             auth_bytes: 16 * 1024 * 1024,
+            script_bytes: 2 * 1024 * 1024,
         },
     )?;
     if preview.requests == 0 {

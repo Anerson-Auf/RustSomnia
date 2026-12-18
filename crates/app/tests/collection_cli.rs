@@ -37,6 +37,128 @@ fn fixture(dir: &tempfile::TempDir, items: &str) {
 }
 
 #[test]
+fn javascript_requires_consent_orders_scopes_and_propagates_only_successful_values() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+    socket.set_nonblocking(true).unwrap();
+    let origin = format!("http://{}", socket.local_addr().unwrap());
+    let event = |phase: &str, src: &str| json!({"listen":phase,"script":{"type":"text/javascript","exec":[src]}});
+    let mut doc = json!({"info":{"name":"private"},"event":[event("prerequest","pm.environment.set('stage','root')")],
+        "item":[{"event":[event("prerequest","pm.environment.set('stage',pm.variables.get('stage')+'-folder')")],
+        "item":[{"name":"first","request":{"method":"GET","url":"{{base_url}}/open/{{stage}}"},
+            "event":[event("prerequest","pm.request.headers.upsert({key:'X-Stage',value:pm.variables.get('stage')});"),
+                event("test",r#"pm.test('check private',async()=>{await Promise.resolve();pm.response.to.have.status(200);pm.expect(pm.response.json()).to.have.property('id',42);});
+                pm.collectionVariables.set('order',pm.response.json().id);"#)]},
+        {"name":"read","request":{"method":"GET","url":"{{base_url}}/read/{{order}}"}}]}]});
+    let save = |doc: &serde_json::Value| {
+        std::fs::write(dir.path().join("collection.json"), doc.to_string()).unwrap()
+    };
+    save(&doc);
+    for args in [
+        vec![],
+        vec!["--allow-scripts", "--skip-postman-scripts"],
+        vec!["--allow-scripts", "--concurrency", "2"],
+    ] {
+        assert_eq!(run(&dir, &origin, &args).status.code(), Some(2));
+    }
+    let mut broken = doc.clone();
+    broken["item"][0]["item"][1]["event"] = json!([event("test", "const x = ;")]);
+    save(&broken);
+    assert_eq!(
+        run(&dir, &origin, &["--allow-scripts"]).status.code(),
+        Some(2)
+    );
+    assert!(socket.accept().is_err());
+    let server = std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(25);
+        let mut paths = Vec::new();
+        while std::time::Instant::now() < deadline && paths.len() < 3 {
+            let Ok((mut stream, _)) = socket.accept() else {
+                std::thread::sleep(Duration::from_millis(10));
+                continue;
+            };
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut reader = std::io::BufReader::new(&stream);
+            let mut raw = String::new();
+            while !raw.ends_with("\r\n\r\n") {
+                if std::io::BufRead::read_line(&mut reader, &mut raw).unwrap() == 0 {
+                    break;
+                }
+            }
+            if raw.starts_with("GET /open/") {
+                assert!(raw.to_lowercase().contains("x-stage: root-folder"));
+            }
+            paths.push(raw.split_whitespace().nth(1).unwrap().to_string());
+            stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\nConnection: close\r\n\r\n{\"id\":42}",
+                )
+                .unwrap();
+        }
+        paths
+    });
+    save(&doc);
+    let pass = run(&dir, &origin, &["--allow-scripts", "--junit", "pass.xml"]);
+    assert_eq!(pass.status.code(), Some(0), "{pass:?}");
+    doc["item"][0]["item"][0]["event"][1] = event(
+        "test",
+        "pm.test('private',()=>pm.response.to.have.status(418));",
+    );
+    save(&doc);
+    let fail = run(&dir, &origin, &["--allow-scripts", "--junit", "fail.xml"]);
+    assert_eq!(fail.status.code(), Some(1), "{fail:?}");
+    assert_eq!(
+        server.join().unwrap(),
+        ["/open/root-folder", "/read/42", "/open/root-folder"]
+    );
+    let xml = std::fs::read_to_string(dir.path().join("fail.xml")).unwrap();
+    assert!(
+        xml.contains("After-response JavaScript failed")
+            && xml.contains("skipped=\"1\"")
+            && !xml.contains("private"),
+        "{xml}"
+    );
+}
+
+#[test]
+fn scripts_cannot_override_the_origin_or_run_disallowed_code_before_dispatch() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+    socket.set_nonblocking(true).unwrap();
+    let origin = format!("http://{}", socket.local_addr().unwrap());
+    fixture(
+        &dir,
+        r#"{"request":{"method":"GET","url":"{{base_url}}/orders"}}"#,
+    );
+    for before in [
+        "pm.environment.set('base_url','http://other.invalid')",
+        "pm.request.headers.upsert({key:'Host',value:'other.invalid'})",
+        "while(true){}",
+        "require('fs')",
+        "await import('std')",
+        "throw Error('private')",
+    ] {
+        std::fs::write(
+            dir.path().join("js.json"),
+            json!([{"javascript":{"before":before}}]).to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            run(&dir, &origin, &["--checks", "js.json"]).status.code(),
+            Some(2)
+        );
+        let out = run(&dir, &origin, &["--checks", "js.json", "--allow-scripts"]);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(!String::from_utf8_lossy(&out.stderr).contains("private"));
+        assert!(socket.accept().is_err());
+    }
+}
+
+#[test]
 fn command_checks_origin_and_writes_before_the_first_send() {
     let dir = tempfile::tempdir().unwrap();
     let socket = TcpListener::bind("127.0.0.1:0").unwrap();

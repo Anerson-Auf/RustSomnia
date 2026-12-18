@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-const USAGE: &str = "rustsomnia-run COLLECTION.json --origin URL [--env-file FILE] [--checks FILE | --scenario FILE] [--junit FILE] [--status 2xx] [--content-type MIME] [--timeout SECONDS] [--concurrency N] [--allow-writes] [--allow-actions] [--skip-postman-scripts]";
+const USAGE: &str = "rustsomnia-run COLLECTION.json --origin URL [--env-file FILE] [--checks FILE | --scenario FILE] [--junit FILE] [--status 2xx] [--content-type MIME] [--timeout SECONDS] [--concurrency N] [--allow-writes] [--allow-actions] [--allow-scripts | --skip-postman-scripts]";
 
 fn read(path: &str, max: u64) -> Result<Vec<u8>, &'static str> {
     let mut bytes = Vec::new();
@@ -37,6 +37,7 @@ async fn run() -> Result<bool, &'static str> {
         concurrency: 1,
         allow_writes: false,
         skip_postman_scripts: false,
+        allow_scripts: false,
         allow_actions: false,
         variables: Default::default(),
         rules: None,
@@ -54,6 +55,10 @@ async fn run() -> Result<bool, &'static str> {
         }
         if arg == "--allow-writes" {
             options.allow_writes = true;
+            continue;
+        }
+        if arg == "--allow-scripts" {
+            options.allow_scripts = true;
             continue;
         }
         if arg == "--skip-postman-scripts" {
@@ -124,6 +129,9 @@ async fn run() -> Result<bool, &'static str> {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
+    if insomnia_ui::workspace_view::run_script_worker() {
+        return ExitCode::SUCCESS;
+    }
     match run().await {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,

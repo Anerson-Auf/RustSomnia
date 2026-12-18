@@ -80,6 +80,31 @@ async fn execute(
             .actions
             .prepare(env.get_or_insert_with(|| Environment::new("Runner")));
     }
+    let scripts = &item.step.javascript;
+    let mut js = javascript::Run::default();
+    let mut request = item.request.clone();
+    if let Err(issue) = js
+        .phase(
+            &scripts.before,
+            index,
+            plan.targets.len(),
+            &mut request,
+            &mut env,
+            None,
+        )
+        .await
+    {
+        return Outcome {
+            record: Record {
+                number: index + 1,
+                target,
+                issue: Some(issue),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+    }
+    let mut after = (!scripts.after.trim().is_empty()).then(|| (request.clone(), env.clone()));
     let expected = item.step.expected_variable(env.as_ref());
     if let Some(rpc) = &item.rpc {
         return rpc.execute(&plan, index, expected.as_deref()).await;
@@ -89,7 +114,7 @@ async fn execute(
         plan.timeout,
         services.execute_request(
             plan.workspace,
-            item.request.clone(),
+            request,
             env,
             item.options.clone(),
             crate::bridge::ResponseCapture::Preview(item.step.capture_bytes(PREVIEW_SIZE)),
@@ -98,7 +123,22 @@ async fn execute(
     .await;
     let elapsed_ms = start.elapsed().as_millis() as u64;
     let rule = match &result {
-        Ok(Ok(response)) => item.step.check(response, elapsed_ms, expected.as_deref()),
+        Ok(Ok(response)) => {
+            let result = if let Some((req, vars)) = &mut after {
+                js.phase(
+                    &scripts.after,
+                    index,
+                    plan.targets.len(),
+                    req,
+                    vars,
+                    Some((response, elapsed_ms)),
+                )
+                .await
+            } else {
+                Ok(())
+            };
+            result.and_then(|_| item.step.check(response, elapsed_ms, expected.as_deref()))
+        }
         _ => Ok(Vec::new()),
     };
     let (status, bytes, body, failure) = match result {
@@ -125,11 +165,15 @@ async fn execute(
         ),
     };
     let issue = match rule {
-        Ok(values) if failure.is_none() => {
-            for (key, value) in values {
-                outputs.put(&key, value);
+        Ok(values) if failure.is_none() && status.is_some() => {
+            if let Err(issue) = outputs.publish(js.changes) {
+                Some(issue)
+            } else {
+                for (key, value) in values {
+                    outputs.put(&key, value);
+                }
+                None
             }
-            None
         }
         Err(msg) => Some(msg),
         _ => None,
@@ -163,6 +207,7 @@ pub(super) async fn run(
     paused: watch::Receiver<bool>,
     tx: mpsc::Sender<Outcome>,
 ) -> Result<(), &'static str> {
+    javascript::preflight(&plan).await?;
     let outputs = Arc::new(scenario::Outputs::new());
     schedule(&plan, paused, tx, |index| {
         execute(services.clone(), plan.clone(), index, outputs.clone())

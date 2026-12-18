@@ -165,6 +165,15 @@ environments:
 #[test]
 fn folders_repeated_names_private_variables_and_explicit_auth_opt_out() {
     let p = parse(FILE.as_bytes()).unwrap();
+    assert_eq!(p.hooks.len(), 1);
+    assert!(
+        p.hooks
+            .values()
+            .next()
+            .unwrap()
+            .after
+            .contains("neverRun()")
+    );
     assert_eq!((p.requests, p.skipped), (2, 2));
     let ws = p.workspace;
     let group = &ws.collections[0].collections[0].collections[0];

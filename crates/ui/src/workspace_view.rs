@@ -26,6 +26,7 @@ mod responses;
 mod runner;
 use responses::Response;
 pub use runner::batch;
+pub use runner::javascript::run_script_worker;
 mod streams;
 mod tab;
 mod updates;

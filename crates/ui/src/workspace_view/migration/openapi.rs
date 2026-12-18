@@ -223,6 +223,8 @@ pub(super) fn parse(
         requests,
         skipped,
         scripts: vec![],
+        hooks: HashMap::new(),
+        unsupported_js: false,
     })
 }
 #[cfg(test)]

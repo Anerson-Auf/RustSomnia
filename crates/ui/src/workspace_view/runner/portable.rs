@@ -125,6 +125,9 @@ impl File {
         let mut names = HashSet::new();
         for link in &doc.steps {
             link.checks.validate()?;
+            if !link.checks.javascript.empty() && doc.concurrency != 1 {
+                return Err("Use concurrency 1 for JavaScript");
+            }
             for key in link.checks.outputs() {
                 if doc.concurrency != 1 || !names.insert(key) {
                     return Err("Use unique outputs with concurrency 1");
@@ -280,7 +283,7 @@ impl InsomniaAppView {
             w.prompt(
                 PromptLevel::Warning,
                 tr("Export scenario as plain JSON?"),
-                Some(tr("Includes names, built-in checks and all input rows. WebAssembly plugins stay local. Remove sensitive data first.")),
+                Some(tr("Includes names, script source, checks and all input rows. WebAssembly plugins stay local. Remove sensitive data first.")),
                 &[tr("Cancel"), tr("Export")],
                 cx,
             )

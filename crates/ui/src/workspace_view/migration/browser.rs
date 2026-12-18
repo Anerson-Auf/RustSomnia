@@ -13,6 +13,7 @@ pub(in crate::workspace_view) struct Browser {
     cursor: usize,
     picker: Option<choice::Picker>,
     scripts: Option<Code>,
+    import_scripts: bool,
 }
 
 const FILTER: &str = "Filter by method, path, name or folder";
@@ -47,6 +48,7 @@ impl InsomniaAppView {
             cursor: 0,
             picker: None,
             scripts: None,
+            import_scripts: false,
         });
         focus(&input, w, cx);
         cx.notify();
@@ -143,12 +145,15 @@ impl InsomniaAppView {
             );
             return;
         }
+        let mut hooks = std::mem::take(&mut b.catalog.preview.hooks);
+        hooks.retain(|id, _| b.import_scripts && b.catalog.selected.contains(id));
         let index = self.workspaces.len();
         let workspace = b.catalog.preview.workspace.id;
         let ids = b.catalog.preview.v5_ids.take();
         self.persist(
             b.catalog.into_workspace(),
             move |v, w, cx| {
+                v.desktop.runner_scripts.extend(hooks);
                 v.desktop.openapi.extend(links);
                 if let Some(ids) = ids {
                     v.desktop
@@ -313,16 +318,53 @@ impl InsomniaAppView {
             })
             .child(Input::new(&b.input).aria_label(tr(FILTER)))
             .child(tools)
-            .when_some(b.scripts.as_ref(), |card, editor| {
-                card.child(
-                    column().h(px(120.)).child(
-                        Editor::new(editor)
-                            .readonly(true)
-                            .aria_label(tr("Skipped Postman scripts"))
-                            .h_full(),
-                    ),
-                )
-            })
+            .when(
+                !c.preview.hooks.is_empty() || c.preview.unsupported_js,
+                |el| {
+                    el.child(
+                        row()
+                            .gap_1()
+                            .flex_wrap()
+                            .child(
+                                btn(
+                                    "collect-runner-scripts",
+                                    tr("Import scripts into Runner"),
+                                    "Import scripts into Runner",
+                                )
+                                .disabled(c.preview.unsupported_js)
+                                .selected(b.import_scripts)
+                                .on_click(cx.listener(
+                                    |v, _, _, cx| {
+                                        if let Some(b) = v.browser.as_mut() {
+                                            b.import_scripts = !b.import_scripts;
+                                            cx.notify();
+                                        }
+                                    },
+                                )),
+                            )
+                            .child(div().text_xs().child(tr(if c.preview.unsupported_js {
+                                "External or invalid scripts cannot be imported"
+                            } else if b.import_scripts {
+                                "Review JavaScript in step checks before running"
+                            } else {
+                                "JavaScript excluded by default"
+                            }))),
+                    )
+                },
+            )
+            .when_some(
+                b.scripts.as_ref().filter(|_| !b.import_scripts),
+                |card, editor| {
+                    card.child(
+                        column().h(px(120.)).child(
+                            Editor::new(editor)
+                                .readonly(true)
+                                .aria_label(tr("Skipped Postman scripts"))
+                                .h_full(),
+                        ),
+                    )
+                },
+            )
             .child(
                 column()
                     .flex_1()
@@ -348,10 +390,14 @@ impl InsomniaAppView {
                     ))
                     .child(format!(
                         "{} {}",
-                        tr("Skipped requests or scripts"),
+                        tr(if b.import_scripts {
+                            "Omissions before script import"
+                        } else {
+                            "Skipped requests or scripts"
+                        }),
                         c.preview.skipped + c.preview.scripts.len()
                     ))
-                    .when(!c.preview.scripts.is_empty(), |el| {
+                    .when(!b.import_scripts && !c.preview.scripts.is_empty(), |el| {
                         el.child(
                             btn(
                                 "show-postman-skips",

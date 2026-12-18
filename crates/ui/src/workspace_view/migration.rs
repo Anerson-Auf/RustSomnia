@@ -1,6 +1,7 @@
 //! Import passive HTTP definitions only. Never run scripts or open file paths
 //! contained in an export. All imported entities get fresh, local IDs.
 use super::*;
+use runner::javascript::Scripts;
 use serde_json::Value;
 use std::collections::HashMap;
 mod browser;
@@ -18,11 +19,14 @@ struct Preview {
     requests: usize,
     skipped: usize,
     scripts: Vec<String>,
+    hooks: HashMap<Uuid, Scripts>,
+    unsupported_js: bool,
 }
 pub(super) fn batch_collection(
     bytes: &[u8],
     skip_scripts: bool,
-) -> Result<(Workspace, Vec<String>), &'static str> {
+    allow_scripts: bool,
+) -> Result<(Workspace, Vec<String>, HashMap<Uuid, Scripts>), &'static str> {
     let data: Value = serde_json::from_slice(bytes).map_err(|_| "Invalid collection JSON")?;
     if !data["info"].is_object() {
         return Err("Expected Postman v2 JSON");
@@ -34,10 +38,19 @@ pub(super) fn batch_collection(
     if preview.skipped != 0 {
         return Err("Unsupported request in collection");
     }
-    if !preview.scripts.is_empty() && !skip_scripts {
-        return Err("Unsupported Postman scripts. Review them before using --skip-postman-scripts");
+    if skip_scripts && allow_scripts {
+        return Err("Choose either --allow-scripts or --skip-postman-scripts");
     }
-    Ok((preview.workspace, preview.scripts))
+    if allow_scripts {
+        if preview.unsupported_js {
+            return Err("External, malformed or oversized Postman script");
+        }
+        return Ok((preview.workspace, Vec::new(), preview.hooks));
+    }
+    if !preview.scripts.is_empty() && !skip_scripts {
+        return Err("Review Postman scripts and pass --allow-scripts or --skip-postman-scripts");
+    }
+    Ok((preview.workspace, preview.scripts, HashMap::new()))
 }
 fn string(v: &Value, key: &str) -> String {
     v[key]
@@ -195,8 +208,33 @@ fn parse_linked(
             _ => (),
         }
     }
+    #[derive(Default)]
+    struct LegacyScripts {
+        size: usize,
+        by_request: HashMap<Uuid, Scripts>,
+        count: usize,
+    }
+    impl LegacyScripts {
+        fn read(&mut self, node: &Value, parent: &Scripts) -> Result<Scripts, String> {
+            let mut scripts = parent.clone();
+            for (field, before) in [("preRequestScript", true), ("afterResponseScript", false)] {
+                if let Some(s) = node[field].as_str().filter(|s| !s.trim().is_empty()) {
+                    self.count += 1;
+                    scripts.append(before, s);
+                }
+            }
+            scripts.validate()?;
+            self.size += scripts.before.len() + scripts.after.len();
+            if self.size > 2 * 1024 * 1024 {
+                return Err("JavaScript exceeds 2 MiB per run".into());
+            }
+            Ok(scripts)
+        }
+    }
     fn populate(
         parent: &str,
+        js: &mut LegacyScripts,
+        inherited: &Scripts,
         folder: &mut Collection,
         tree: &HashMap<&str, Vec<&Value>>,
         depth: usize,
@@ -207,25 +245,42 @@ fn parse_linked(
             return Err("Folders nested too deeply".into());
         }
         for &v in tree.get(parent).into_iter().flatten() {
+            let scripts = js.read(v, inherited)?;
             if v["_type"] == "request" {
                 if let Some(r) = request(v) {
+                    if !scripts.empty() {
+                        js.by_request.insert(r.id, scripts);
+                    }
                     folder.requests.push(r);
                     *requests += 1;
                     *skipped -= 1
                 }
             } else if let Some(id) = v["_id"].as_str() {
                 let mut child = Collection::new(string(v, "name"));
-                populate(id, &mut child, tree, depth + 1, requests, skipped)?;
+                populate(
+                    id,
+                    js,
+                    &scripts,
+                    &mut child,
+                    tree,
+                    depth + 1,
+                    requests,
+                    skipped,
+                )?;
                 folder.collections.push(child);
                 *skipped -= 1;
             }
         }
         Ok(())
     }
+    let mut js = LegacyScripts::default();
+    let inherited = js.read(root, &Scripts::default())?;
     let mut folder = Collection::new("Imported requests");
     let mut requests = 0;
     populate(
         root["_id"].as_str().ok_or("Missing workspace ID")?,
+        &mut js,
+        &inherited,
         &mut folder,
         &by_parent,
         0,
@@ -243,8 +298,10 @@ fn parse_linked(
         v5_ids: None,
         workspace,
         requests,
-        skipped,
+        skipped: skipped + js.count,
         scripts: vec![],
+        hooks: js.by_request,
+        unsupported_js: false,
     })
 }
 impl InsomniaAppView {
@@ -311,6 +368,15 @@ impl InsomniaAppView {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn legacy_javascript_stays_in_a_separate_import_preview() {
+        let result=super::parse(br#"{"__export_format":4,"resources":[
+            {"_type":"workspace","_id":"w","name":"API","preRequestScript":"setup()"},
+            {"_type":"request","parentId":"w","url":"https://example.test/","method":"GET","afterResponseScript":"check()"}]}"#).unwrap();
+        let hooks = &result.hooks[&result.workspace.collections[0].requests[0].id];
+        assert!(hooks.before.contains("setup()") && hooks.after.contains("check()"));
+        assert_eq!(result.skipped, 2);
+    }
     #[test]
     fn imports_nested_requests_skips_files() {
         let data=br#"{"__export_format":4,"resources":[

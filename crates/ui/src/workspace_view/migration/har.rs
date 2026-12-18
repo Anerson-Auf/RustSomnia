@@ -99,6 +99,8 @@ pub(super) fn parse(entries: &Value) -> Result<Preview, String> {
         requests,
         skipped: entries.len() - requests,
         scripts: vec![],
+        hooks: HashMap::new(),
+        unsupported_js: false,
     })
 }
 

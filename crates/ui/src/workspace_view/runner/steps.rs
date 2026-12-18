@@ -25,6 +25,8 @@ pub(super) struct Editor {
     i: usize,
     fields: [Field; 7],
     advanced: Code,
+    scripts: [Code; 2],
+    page: usize,
 }
 impl Editor {
     fn new(i: usize, s: &Step, w: &mut Window, cx: &mut Cx) -> Self {
@@ -39,6 +41,9 @@ impl Editor {
         ];
         Self {
             i,
+            page: 0,
+            scripts: [&s.javascript.before, &s.javascript.after]
+                .map(|s| code(s.clone(), false, w, cx)),
             advanced: code(
                 if s.rules.empty() {
                     String::new()
@@ -64,7 +69,12 @@ impl Editor {
         } else {
             serde_json::from_str(&text).map_err(|_| "Invalid JSON rules")?
         };
+        let [before, after] = self
+            .scripts
+            .each_ref()
+            .map(|f| f.read(cx).value().to_string());
         let s = Step {
+            javascript: javascript::Scripts { before, after },
             rules,
             status: (!status.is_empty())
                 .then(|| status.parse())
@@ -108,17 +118,37 @@ impl Editor {
                     )
             })));
         }
+        let labels = [
+            "JSON rules (schema, numbers, captures)",
+            "Before request JS",
+            "After response JS",
+        ];
+        let editor = if self.page == 0 {
+            &self.advanced
+        } else {
+            &self.scripts[self.page - 1]
+        };
         card = card
             .child(
-                div()
-                    .text_xs()
-                    .child(tr("JSON rules (schema, numbers, captures)")),
+                row()
+                    .gap_1()
+                    .flex_wrap()
+                    .children(labels.iter().enumerate().map(|(i, &label)| {
+                        btn(("runner-script-page", i), tr(label), label)
+                            .selected(i == self.page)
+                            .on_click(cx.listener(move |v, _, _, cx| {
+                                if let Some(e) = v.runner.as_mut().and_then(|r| r.editor.as_mut()) {
+                                    e.page = i;
+                                    cx.notify()
+                                }
+                            }))
+                    })),
             )
             .child(
                 column().h(px(106.)).child(
-                    gpui_component::input::Editor::new(&self.advanced)
+                    gpui_component::input::Editor::new(editor)
                         .h(relative(1.))
-                        .aria_label(tr("JSON rules (schema, numbers, captures)")),
+                        .aria_label(tr(labels[self.page])),
                 ),
             );
         card.child(div().text_xs().text_color(t.text_secondary).child(tr("A pointer checks existence. Pass as creates a temporary variable for later steps. Use concurrency 1.")))
@@ -283,6 +313,10 @@ impl InsomniaAppView {
             .filter(|e| e.selected)
             .map(|e| &e.step)
             .collect::<Vec<_>>();
+        if selected.iter().any(|s| !s.javascript.empty()) {
+            r.message = Some(tr("Use Export scenario to include script source").into());
+            return cx.notify();
+        }
         let result = portable(&selected);
         r.message = Some(
             tr(match result {
