@@ -1,3 +1,4 @@
+mod script;
 use cookie_store::CookieStore;
 use reqwest::{Url, cookie::CookieStore as Provider, header::HeaderValue};
 use std::{collections::BTreeMap, sync::Mutex};

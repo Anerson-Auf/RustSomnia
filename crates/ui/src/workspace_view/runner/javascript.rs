@@ -318,7 +318,7 @@ impl Run {
         let fixed = origin(req, env.as_ref())?;
         let server = Url::parse(&fixed).map_err(|_| DEST)?;
         let mut variables = HashMap::new();
-        if let Some(e) = env {
+        if let Some(e) = env.as_ref() {
             for (key, value) in &e.variables {
                 if value.enabled {
                     variables.insert(key.as_str(), value.value.as_str());
@@ -340,17 +340,17 @@ impl Run {
             Some(Body::Raw(s) | Body::Json(s)) => Some(s),
             _ => None,
         };
-        let mut cookies = Vec::new();
-        if let Some((r, _)) = reply {
-            for h in &r.headers {
-                if h.name.eq_ignore_ascii_case("set-cookie")
-                    && let Some((name, value)) =
-                        h.value.split(';').next().unwrap_or("").split_once('=')
-                {
-                    cookies.push(json!({"name":name.trim(),"value":value.trim(),"domain":server.host_str(),"path":"/"}));
-                }
-            }
-        }
+        let cookies = self.services.as_ref().and_then(|services| {
+            let url = insomnia_application::request_preparation::RequestPreparation::prepare(
+                req,
+                env.as_ref(),
+            )
+            .map(|r| r.url)
+            .unwrap_or_else(|_| fixed.clone());
+            services
+                .script_cookies(&fixed, "snapshot", &json!([url]))
+                .ok()
+        });
         let grpc_reply = self.grpc.as_ref().is_some_and(|v| !v["response"].is_null());
         let message = self.grpc.as_ref().is_some_and(|v| !v["message"].is_null());
         let event = if message {
@@ -362,7 +362,7 @@ impl Run {
         };
         let input = json!({"grpc":self.grpc,"source":source,"variables":variables,"response":response,
             "state":self.state,"collection":plan.profile.collection,"overrides":plan.profile.overrides,
-            "datasets":plan.profile.datasets,"nested":self.nested, "packages":plan.profile.packages, "origin":fixed, "host":server.host_str(),"cookies":cookies,
+            "datasets":plan.profile.datasets,"nested":self.nested, "packages":plan.profile.packages, "origin":fixed, "host":server.host_str(),"managed":cookies.is_some(),"cookies":cookies.unwrap_or_else(||json!([])),
             "info":{"requestName":req.name,"requestId":id,"path":path,"iteration":index/steps,"iterationCount":plan.order.len().div_ceil(steps),"eventName":event},
             "request":{"method":method(&req.method),"url":req.url,"body":body,
                 "query":req.query.iter().map(|q|json!({"key":q.name,"value":q.value,"disabled":!q.enabled})).collect::<Vec<_>>(),

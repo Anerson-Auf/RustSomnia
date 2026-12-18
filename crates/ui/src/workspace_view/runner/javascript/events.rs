@@ -57,7 +57,7 @@ impl Context {
     ) -> Self {
         Self {
             id: Uuid::new_v4(),
-            services,
+            services: services.map(|s| s.temporary_http()),
             url: url.and_then(|s| Url::parse(s.trim()).ok()),
             limit,
             ..Default::default()
@@ -124,11 +124,24 @@ impl Context {
                 nested: true,
                 calls: Default::default(),
             });
+        let cookies = self
+            .services
+            .as_ref()
+            .zip(self.url.as_ref())
+            .and_then(|(services, url)| {
+                services
+                    .script_cookies(
+                        &url.origin().ascii_serialization(),
+                        "snapshot",
+                        &json!([url.as_str()]),
+                    )
+                    .ok()
+            });
         let input = json!({
             "source":source,
             "request":{"url":self.url.as_ref().map(Url::as_str).unwrap_or("https://stdio.invalid/"),"method":"GET","headers":[]},
             "info":{"eventName":event,"requestId":self.id,"requestName":protocol,"path":[protocol],"iteration":0,"iterationCount":1},
-            "variables":self.variables,"state":self.state,"cookies":[],"collection":{},"overrides":[],"packages":{},
+            "variables":self.variables,"state":self.state,"managed":cookies.is_some(),"cookies":cookies.unwrap_or_else(||json!([])),"collection":{},"overrides":[],"packages":{},
             "host":self.url.as_ref().and_then(Url::host_str),
             (protocol.to_ascii_lowercase()):{"request":request,"response":response,"message":message}
         });

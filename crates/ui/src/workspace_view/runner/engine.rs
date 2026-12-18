@@ -268,8 +268,25 @@ pub(super) async fn run(
 ) -> Result<(), &'static str> {
     javascript::preflight(&plan).await?;
     let outputs = Arc::new(scenario::Outputs::new());
+    let scripted = plan.targets.iter().any(|t| !t.step.javascript.empty())
+        && javascript::sandbox::installed()?.is_some();
+    let mut temporary = None::<(usize, SharedServices)>;
     schedule(&plan, paused, tx, |index| {
-        execute(services.clone(), plan.clone(), index, outputs.clone())
+        let session = if scripted {
+            // Scripted steps are sequential. A backward jump stays in the same iteration.
+            let round = index / plan.targets.len();
+            match &temporary {
+                Some((n, http)) if *n == round => http.clone(),
+                _ => {
+                    let http = services.temporary_http();
+                    temporary = Some((round, http.clone()));
+                    http
+                }
+            }
+        } else {
+            services.clone()
+        };
+        execute(session, plan.clone(), index, outputs.clone())
     })
     .await
 }
@@ -303,7 +320,7 @@ async fn schedule<F>(
     plan: &Plan,
     mut paused: watch::Receiver<bool>,
     tx: mpsc::Sender<Outcome>,
-    dispatch: impl Fn(usize) -> F,
+    mut dispatch: impl FnMut(usize) -> F,
 ) -> Result<(), &'static str>
 where
     F: std::future::Future<Output = Outcome> + Send + 'static,

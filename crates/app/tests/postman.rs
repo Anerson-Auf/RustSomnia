@@ -87,6 +87,43 @@ impl Run {
 
 #[test]
 #[ignore = "Requires the pinned sandbox. See docs/javascript.md"]
+fn cookies_are_shared_by_the_script_jar_and_http_client() {
+    let run = Run::new();
+    let server = run.server(4);
+    let doc = json!({"info":{"name":"Store"},"item":[
+        {"name":"Start","request":{"method":"GET","url":"{{base_url}}/one"},
+         "event":[event("prerequest",r#"
+            const jar=pm.cookies.jar(), url=pm.variables.get('base_url')
+            await new Promise((ok,fail)=>jar.set(url,'session','local',err=>err?fail(err):ok()))
+            await pm.sendRequest(url+'/aux')
+            await new Promise((ok,fail)=>jar.get(url,'id',(err,value)=>err||value!=='cookie'?fail(Error()):ok()))
+         "#),event("test",r#"
+            pm.expect(pm.cookies.get('session')).to.equal('local')
+            pm.expect(pm.cookies.get('id')).to.equal('cookie')
+         "#)]},
+        {"name":"Read","request":{"method":"GET","url":"{{base_url}}/two"},
+         "event":[event("prerequest",r#"
+            const jar=pm.cookies.jar(), url=pm.variables.get('base_url')
+            pm.expect(pm.cookies.has('session')).to.be.true
+            await new Promise((ok,fail)=>jar.unset(url,'session',err=>err?fail(err):ok()))
+         "#),event("test",r#"
+            pm.expect(pm.cookies.has('session')).to.be.false
+            const jar=pm.cookies.jar(), url=pm.variables.get('base_url')
+            await new Promise((ok,fail)=>jar.clear(url,err=>err?fail(err):ok()))
+         "#)]},
+        {"name":"End","request":{"method":"GET","url":"{{base_url}}/three"}}
+    ]});
+    run.run(doc, &[], 0);
+    let requests = server.join().unwrap();
+    assert_eq!(requests.len(), 4);
+    assert!(requests[0].contains("session=local"));
+    assert!(requests[1].contains("session=local") && requests[1].contains("id=cookie"));
+    assert!(!requests[2].contains("session=local") && requests[2].contains("id=cookie"));
+    assert!(!requests[3].to_ascii_lowercase().contains("cookie:"));
+}
+
+#[test]
+#[ignore = "Requires the pinned sandbox. See docs/javascript.md"]
 fn exposes_the_exact_bytes_on_direct_and_scripted_responses() {
     let run = Run::new();
     let listener = run.listener.try_clone().unwrap();
