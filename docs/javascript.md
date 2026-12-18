@@ -32,7 +32,30 @@ rustsomnia-run collection.json --origin http://127.0.0.1:8080 --allow-scripts --
 
 Inline Postman scripts follow [the collection, folder and request order](https://learning.postman.com/docs/tests-and-scripts/write-scripts/intro-to-scripts/) for both phases. Within each scope events run in file order. A check or scenario can supply a `javascript` object with string fields `before` and `after`. Extra code runs after imported code in that phase. Identical script sources are applied once. With no opt-in the CLI stops before sending. `--skip-postman-scripts` records omissions in JUnit and cannot be combined with `--allow-scripts`. External scripts, invalid events and unsupported phases cannot run.
 
-## Available APIs
+## Postman Sandbox
+
+To run the [Postman Sandbox](https://github.com/postmanlabs/postman-sandbox) in the desktop app and CLI, install the optional browser bundle once for the current user.
+
+```powershell
+rustsomnia-run --install-postman-sandbox
+rustsomnia-run collection.json --origin http://127.0.0.1:8080 --allow-scripts
+```
+
+The installer fetches the 6.9.0 npm archive without running package scripts. For an offline installation, point `RUSTSOMNIA_POSTMAN_SANDBOX` to an absolute path to the same unmodified [npm archive](https://registry.npmjs.org/postman-sandbox/-/postman-sandbox-6.9.0.tgz). Runner verifies SHA-256 before reading the browser bundle. An invalid archive stops the run before the first send. No Node installation or Postman sign-in is required.
+
+The SDK supplies request and response objects, Chai assertions, JSON Schema checks, callback tests, timers, legacy scripts and bundled modules such as `require("lodash")`. Use `pm.request.url.addQueryParams("page=2")` to change the query on the approved origin. `pm.info` includes the iteration count. Imported IDs and collection paths are available through `pm.info.requestId` and `pm.execution.location`.
+
+Local, data, environment, collection and global variables have separate scopes. Runner keeps changes, the script cookie jar and `pm.vault` in memory for the iteration. The vault starts empty. It has no connection to Postman Vault or the OS credential store. The desktop preview shows visualizer templates and data as plain text. It never executes embedded HTML.
+
+To use `pm.require("npm:my-helper")`, pass `--postman-packages packages.json` with reviewed CommonJS source. Runner only loads modules you supply and the SDK's built-ins. The package file limit is 1 MiB.
+
+```json
+{"npm:my-helper":"exports.next = n => n + 1"}
+```
+
+The SDK uses a 64 MiB QuickJS heap, a 3 MiB stack limit and a two-second evaluation budget. To test it after installation, run `cargo test --locked -p insomnia-app --test postman -- --ignored`.
+
+## Built-in APIs without the optional bundle
 
 The worker embeds [QuickJS](https://docs.rs/rquickjs/0.15.0/rquickjs/struct.Runtime.html). Both `pm` and `insomnia` expose the following methods. Each phase has a new context and supports async functions, top-level await and Promise-based tests.
 
@@ -43,4 +66,4 @@ The worker embeds [QuickJS](https://docs.rs/rquickjs/0.15.0/rquickjs/struct.Runt
 
 This API omits package loading, callback tests, timers, additional network requests, files, shell access and dynamic scheduling. Only run code you trust. A worker is a separate process with the current user's OS privileges. It starts with an empty inherited environment and no JavaScript host bindings. The parent enforces a three-second timeout and cancels the worker if the run stops. Each evaluation has a 32 MiB engine heap, 384 KiB stack limit and a 500 ms interruption budget. The input and result limits are 8 MiB and 256 KiB. Source is limited to 128 KiB per step and 2 MiB per plan. Response scripts require a complete UTF-8 body within the step capture limit.
 
-Scripted runs use one fixed HTTP origin. The address, method, Host, framing headers, `base_url` and row variables cannot be set by a script. File uploads are unavailable. Scripts cannot grant permission to perform writes. A script error fails the request in the report. Test names, script source, console output and exception text stay out of JUnit.
+Both modes use one fixed HTTP origin. The server, method, Host, framing headers, `base_url` and row variables cannot be set by a script. File uploads are unavailable. Scripts cannot grant permission to perform writes. A script error fails the request in the report. Test names, script source, console output and exception text stay out of JUnit.

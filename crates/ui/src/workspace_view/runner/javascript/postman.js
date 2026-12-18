@@ -1,0 +1,216 @@
+// Called once in a new QuickJS context. Only the pinned browser SDK runs at boot.
+((code, raw, wait) => {
+    const input = JSON.parse(raw)
+    if (input.validate) {
+        const AsyncFunction = (async () => {}).constructor
+        for (const source of input.validate) new AsyncFunction(source)
+        return () => "{}"
+    }
+    const timers = new Map(), listeners = new Map()
+    let sequence = 0, result, failed = false
+    function add(f, ms, repeat, args) {
+        if (timers.size >= 512) throw Error()
+        ms = Math.max(0, Math.min(3000, Number(ms) || 0))
+        const id = ++sequence
+        timers.set(id, {f, at: Date.now() + ms, ms, repeat, args})
+        return id
+    }
+    const later = (f, ms, ...args) => add(f, ms, false, args)
+    globalThis.setTimeout = later
+    globalThis.setInterval = (f, ms, ...args) => add(f, ms, true, args)
+    globalThis.setImmediate = (f, ...args) => later(f, 0, ...args)
+    globalThis.clearTimeout = globalThis.clearInterval = globalThis.clearImmediate = id => timers.delete(id)
+    globalThis.console = {log(){}, warn(){}, error(){}}
+    // The browser Buffer shim imports File and Blob. Keep their contents in memory.
+    globalThis.Blob = class Blob {
+        constructor(parts = [], options = {}) {
+            this.type = String(options.type || "").toLowerCase()
+            this.bytes = Uint8Array.from(parts.flatMap(p => Array.from(
+                p instanceof Blob ? p.bytes : typeof p === "string" ?
+                    unescape(encodeURIComponent(p)).split("").map(c => c.charCodeAt(0)) : new Uint8Array(p))))
+        }
+        get size() { return this.bytes.length }
+        async arrayBuffer() { return this.bytes.slice().buffer }
+        async text() { return decodeURIComponent(Array.from(this.bytes, b => "%" + b.toString(16).padStart(2, "0")).join("")) }
+        slice(a, b, type) { return new Blob([this.bytes.slice(a, b)], {type}) }
+    }
+    globalThis.File = class File extends Blob {
+        constructor(parts, name, options = {}) {
+            super(parts, options)
+            this.name = String(name)
+            this.lastModified = options.lastModified ?? Date.now()
+        }
+    }
+
+    const state = input.state || {}
+    const vault = new Map(Object.entries(state.vault || {}))
+    const jar = state.jar || []
+    const {info, request, response} = input
+    const host = input.host
+    const asMap = values => Object.fromEntries(values.filter(x => !x.disabled).map(x => [x.key, x.value]))
+    const vars = map => ({values: Object.entries(map).map(([key, value]) => ({key, value}))})
+    const data = Object.fromEntries(Object.entries(input.variables)
+        .filter(([k]) => k.startsWith("row.")).map(([k,v]) => [k.slice(4), v]))
+    const environment = Object.assign(Object.create(null), input.variables)
+    const collection = Object.assign(Object.create(null), state.collectionVariables || input.collection)
+    for (const name in input.collection) {
+        if (name !== "base_url" && !input.overrides.includes(name)) delete environment[name]
+    }
+    for (const [k,v] of Object.entries(state.shadow || {})) {
+        if (v === null) delete environment[k]
+        else environment[k] = v
+    }
+
+    function store(method, args) {
+        const [domain, path, key] = args
+        const match = (c, d, p, k) => c.domain === d && c.path === p && c.key === k
+        if (method === "putCookie" || method === "updateCookie") {
+            const c = args.at(-1)
+            if (c.domain !== host || jar.length >= 128) throw Error()
+            const i = jar.findIndex(x => match(x, c.domain, c.path, c.key))
+            if (i !== -1) jar.splice(i, 1)
+            jar.push(c)
+            return
+        }
+        if (method === "getAllCookies") return jar
+        if (domain !== host) throw Error()
+        if (method === "findCookie") return jar.find(c => match(c, domain, path, key))
+        if (method === "findCookies") return jar.filter(c => path.startsWith(c.path))
+        if (method === "removeCookie" || method === "removeCookies") {
+            for (let i=jar.length-1; i>=0; --i) {
+                if ((!path || jar[i].path === path) && (!key || jar[i].key === key)) jar.splice(i,1)
+            }
+            return
+        }
+        throw Error()
+    }
+    function emit(name, ...args) {
+        const listener = listeners.get(name)
+        if (!listener) throw Error()
+        listener(...args)
+    }
+    function respond(channel, id, f) {
+        later(() => {
+            let value
+            try { value = f() }
+            catch { return emit(channel, id, Error("Unavailable in this run")) }
+            emit(channel, id, null, value)
+        }, 0)
+    }
+    function dispatch(name, ...args) {
+        switch (name) {
+            case "initialize":
+                if (args[0]) throw Error()
+                break
+            case "execution.console":
+            case "execution.assertion": break
+            case "execution.assertion.r":
+                if (args[1].some(a => !a.skipped && !a.passed)) failed = true
+                break
+            case "execution.result.r":
+                if (args[0] || !args[1]) failed = true
+                else result = args[1]
+                break
+            case "execution.vault.r":
+                respond(name, args[0], () => {
+                    const [, op, key, value] = args
+                    if (op === "get") return vault.get(key)
+                    if (op === "unset") vault.delete(key)
+                    else if (op === "set") vault.set(key, value)
+                    else throw Error()
+                })
+                break
+            case "execution.cookies.r":
+                respond(name, args[0], () => store(args[2], args[3]))
+                break
+            default: failed = true
+        }
+    }
+    globalThis.bridge = {
+        on(name, f) { listeners.set(name, f) },
+        once(name, f) { listeners.set(name, (...a) => { listeners.delete(name); f(...a) }) },
+        off(name) { listeners.delete(name) },
+        dispatch
+    }
+    const req = {
+        method: request.method, url: request.url, header: request.headers,
+        body: request.body == null ? undefined : {mode:"raw", raw:request.body}
+    }
+    const context = {
+        request: req, data, cookies: input.cookies,
+        environment: vars(environment), collectionVariables: vars(collection),
+        globals: vars(state.globals || {}), _variables: vars(state.local || {})
+    }
+    if (response) context.response = {
+        code: response.status, body: response.body, header: response.headers,
+        responseTime: response.elapsed, responseSize: response.size, cookie: input.cookies
+    }
+    const options = {
+        cursor: {iteration:info.iteration, cycles:info.iterationCount},
+        legacy: {_itemId:info.requestId, _itemName:info.requestName, _itemPath:info.path,
+            _eventItemName:info.requestName},
+        allowSkipRequest: false, resolvedPackages: input.packages
+    }
+    const root = globalThis
+    ;(0, eval)(code)
+    // The browser bundle includes empty Node shims. Unsupported imports must fail the step.
+    const bundled = root.require
+    root.require = name => {
+        if (typeof name !== "string" || ["fs", "os", "_process"].includes(name)) throw Error()
+        return bundled(name)
+    }
+    emit("initialize", {})
+    const size = response ? "pm.response.responseSize = " + Number(response.size) + ";\n" : ""
+    const source = size + "const insomnia = pm, expect = pm.expect;\n" + input.source
+    emit("execute", "r", {listen:info.eventName, script:{exec:[source]}}, context, options)
+
+    function finish() {
+        if (Object.hasOwn(result.return, "nextRequest")) throw Error()
+        const serialized = result.toJSON()
+        const globals = asMap(serialized.globals.values)
+        const collectionVariables = asMap(serialized.collectionVariables.values)
+        const local = asMap(serialized._variables.values)
+        const env = asMap(serialized.environment.values)
+        const values = {...globals, ...collectionVariables, ...env, ...data, ...local}
+        const changes = Object.create(null), shadow = Object.create(null)
+        const names = new Set([...Object.keys(input.variables), ...Object.keys(values)])
+        const text = value => value == null ? null : typeof value === "object" ? JSON.stringify(value) : String(value)
+        for (const k of names) {
+            const next = Object.hasOwn(values,k) ? text(values[k]) : null
+            if (next !== (Object.hasOwn(input.variables,k) ? input.variables[k] : null)) changes[k] = next
+            const underlying = Object.hasOwn(env,k) ? env[k] : null
+            if (next !== underlying || Object.hasOwn(input.collection,k)) shadow[k] = underlying
+        }
+        const edits = []
+        let body, url
+        if (!response) {
+            const headers = result.request.headers.toJSON().filter(h => !h.disabled)
+            const keys = new Set([...request.headers, ...headers].map(h => h.key.toLowerCase()))
+            for (const key of keys) {
+                const get = list => list.filter(h => h.key.toLowerCase() === key).map(h => String(h.value))
+                const before = get(request.headers), after = get(headers)
+                if (JSON.stringify(before) === JSON.stringify(after)) continue
+                if (before.length) edits.push([key, null])
+                for (const value of after) edits.push([key, value])
+            }
+            const rawBody = result.request.body?.raw
+            if (rawBody != null && rawBody !== request.body) body = rawBody
+            const target = result.request.url.toString()
+            if (target !== request.url) url = target
+            if (result.request.method !== request.method) throw Error()
+        }
+        return JSON.stringify({changes, edits, body, url, visualizer: result.return.visualizer,
+            state:{globals, collectionVariables, local, shadow, jar, vault:Object.fromEntries(vault)}})
+    }
+    return () => {
+        if (failed) throw Error()
+        if (result) return finish()
+        if (!timers.size) throw Error()
+        const [id,t] = [...timers].sort((a,b) => a[1].at-b[1].at)[0]
+        if (t.at > Date.now()) wait(Math.max(0, t.at-Date.now()))
+        if (t.repeat) t.at = Date.now()+t.ms
+        else timers.delete(id)
+        t.f(...t.args)
+        return ""
+    }
+})

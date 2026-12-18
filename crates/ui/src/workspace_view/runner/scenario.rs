@@ -229,14 +229,22 @@ pub(super) fn validate_steps(entries: &[Entry], parallel: usize) -> Result<bool,
 
 // Owned by a single invocation, never by the plan kept for retry or by the desktop.
 pub(super) struct Outputs {
+    state: std::sync::Mutex<Option<serde_json::Value>>,
     id: Uuid,
     values: std::sync::Mutex<HashMap<String, Option<String>>>,
 }
 
 impl Outputs {
+    pub(super) fn script_state(&self) -> Option<serde_json::Value> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+    pub(super) fn save_state(&self, value: Option<serde_json::Value>) {
+        *self.state.lock().unwrap_or_else(|e| e.into_inner()) = value;
+    }
     pub(super) fn new() -> Self {
         Self {
             id: Uuid::new_v4(),
+            state: Default::default(),
             values: Default::default(),
         }
     }
@@ -253,6 +261,7 @@ impl Outputs {
             });
             let mut vars = self.values.lock().unwrap_or_else(|e| e.into_inner());
             if index % plan.targets.len() == 0 {
+                self.save_state(None);
                 vars.clear();
             }
             for (name, value) in vars.iter() {

@@ -30,6 +30,7 @@ uuid = { version = "1.26.1", features = ["v4","serde"] }
 gpui-component = { version = "=1.0.0", features = ["tree-sitter"] }
 tokio = { version = "1", features = ["rt", "time", "fs", "sync", "macros", "net", "io-util", "process"] }
 rquickjs = "0.15.0"
+flate2 = "1"
 shlex = "2"
 csv = "1.4"
 similar = "2.7"

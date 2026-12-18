@@ -18,6 +18,7 @@ pub(super) struct Target {
 
 #[derive(Clone, Default)]
 pub(super) struct Plan {
+    pub profile: Arc<javascript::Profile>,
     pub checks: Arc<insomnia_plugin_host::Checks>,
     pub workspace: Uuid,
     pub env: Option<Environment>,
@@ -81,17 +82,13 @@ async fn execute(
             .prepare(env.get_or_insert_with(|| Environment::new("Runner")));
     }
     let scripts = &item.step.javascript;
-    let mut js = javascript::Run::default();
+    let mut js = javascript::Run {
+        state: outputs.script_state(),
+        ..Default::default()
+    };
     let mut request = item.request.clone();
     if let Err(issue) = js
-        .phase(
-            &scripts.before,
-            index,
-            plan.targets.len(),
-            &mut request,
-            &mut env,
-            None,
-        )
+        .phase(&scripts.before, index, &plan, &mut request, &mut env, None)
         .await
     {
         return Outcome {
@@ -128,7 +125,7 @@ async fn execute(
                 js.phase(
                     &scripts.after,
                     index,
-                    plan.targets.len(),
+                    &plan,
                     req,
                     vars,
                     Some((response, elapsed_ms)),
@@ -169,6 +166,7 @@ async fn execute(
             if let Err(issue) = outputs.publish(js.changes) {
                 Some(issue)
             } else {
+                outputs.save_state(js.state);
                 for (key, value) in values {
                     outputs.put(&key, value);
                 }
@@ -190,7 +188,7 @@ async fn execute(
             success: status.is_some() && failure.is_none() && issue.is_none(),
         },
         failure,
-        preview: Some(body),
+        preview: Some(js.visualizer.unwrap_or(body)),
         finished: Duration::ZERO,
     }
 }
@@ -302,6 +300,7 @@ mod tests {
     use super::*;
     fn plan(parallel: usize) -> Plan {
         Plan {
+            profile: Default::default(),
             checks: Arc::new(insomnia_plugin_host::Checks::http("200-399", "").unwrap()),
             workspace: Uuid::nil(),
             env: None,

@@ -3367,6 +3367,7 @@ version = "0.2.8"
 dependencies = [
  "base64 0.23.1",
  "csv",
+ "flate2",
  "gpui",
  "gpui-component",
  "gpui-kit-assets",

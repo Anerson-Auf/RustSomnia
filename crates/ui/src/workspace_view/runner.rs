@@ -493,6 +493,7 @@ impl InsomniaAppView {
             }
         }
         Ok(Plan {
+            profile: Arc::new(javascript::Profile::from_collection(env.as_ref())),
             checks: Arc::new(checks),
             workspace: self.ws().id,
             env,
