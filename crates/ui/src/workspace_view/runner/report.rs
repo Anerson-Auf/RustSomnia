@@ -158,6 +158,7 @@ mod tests {
     #[test]
     fn exports_only_numeric_expectations_and_fixed_failure_reasons() {
         let target = engine::Target {
+            rpc: None,
             step: scenario::Step {
                 status: Some(201),
                 max_ms: Some(400),
@@ -175,6 +176,7 @@ mod tests {
             target: 0,
             status: Some(403),
             elapsed_ms: 47,
+            stream: None,
             bytes: 18,
             issue: Some("Step status mismatch"),
             success: false,
@@ -195,6 +197,7 @@ mod tests {
             target: 0,
             status: None,
             elapsed_ms: 50,
+            stream: None,
             bytes: 0,
             issue: None,
             success: false,

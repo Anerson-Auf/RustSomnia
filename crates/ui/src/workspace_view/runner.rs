@@ -5,16 +5,19 @@ pub(crate) mod javascript;
 mod plugins;
 mod portable;
 mod report;
+mod rpc;
 mod scenario;
 mod view;
 use super::*;
 use engine::{Outcome, Plan, Target};
+pub(super) use rpc::Call as RpcCall;
 use std::{collections::HashMap, sync::Arc};
 use tokio::sync::{mpsc, watch};
 
 pub mod batch;
 
 struct Entry {
+    rpc: Option<Arc<RpcCall>>,
     id: Uuid,
     label: String,
     selected: bool,
@@ -61,6 +64,7 @@ pub(super) struct Runner {
     entries: Vec<Entry>,
     preset: Uuid,
     scenario_name: Field,
+    stream: Option<rpc::Controls>,
     editor: Option<steps::Editor>,
     cursor: usize,
     scroll: gpui::UniformListScrollHandle,
@@ -224,6 +228,15 @@ impl InsomniaAppView {
         cx.notify();
     }
     pub(super) fn open_runner(&mut self, folder: Option<Uuid>, w: &mut Window, cx: &mut Cx) {
+        self.open_with_rpc(folder, None, w, cx)
+    }
+    pub(super) fn open_with_rpc(
+        &mut self,
+        folder: Option<Uuid>,
+        rpc: Option<RpcCall>,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) {
         if let Some(r) = &mut self.runner {
             r.visible = true;
             w.focus(&self.root, cx);
@@ -267,6 +280,7 @@ impl InsomniaAppView {
         let mut entries = Vec::new();
         let mut add = |id, label, inside| {
             entries.push(Entry {
+                rpc: None,
                 id,
                 label,
                 step: scenario::Step {
@@ -318,6 +332,25 @@ impl InsomniaAppView {
                 );
             }
         }
+        let stream = rpc
+            .as_ref()
+            .and_then(|call| rpc::Controls::new(call, w, cx));
+        if let Some(call) = rpc {
+            for entry in &mut entries {
+                entry.selected = false;
+            }
+            entries.insert(
+                0,
+                Entry {
+                    label: format!("gRPC  {}", call.method),
+                    rpc: Some(Arc::new(call)),
+                    id: Uuid::new_v4(),
+                    selected: true,
+                    step: scenario::Step::default(),
+                    delay: None,
+                },
+            );
+        }
         if entries.is_empty() {
             return self.note(
                 tr("Open or save an HTTP request first").to_owned(),
@@ -345,6 +378,7 @@ impl InsomniaAppView {
             confirming: false,
             entries,
             preset: folder.unwrap_or(self.ws().id),
+            stream,
             scenario_name: field("", tr("Scenario name"), false, w, cx),
             editor: None,
             settings,
@@ -383,6 +417,35 @@ impl InsomniaAppView {
         let mut targets = Vec::new();
         for entry in selected {
             let id = entry.id;
+            if let Some(call) = &entry.rpc {
+                if entry.step.status.is_some()
+                    || !entry.step.header.is_empty()
+                    || entry.step.chained()
+                    || !entry.step.rules.actions.empty()
+                    || inputs.is_some()
+                {
+                    return Err("gRPC supports JSON checks and time limits only");
+                }
+                let mut request = transfer::blank();
+                let mut call = call.clone();
+                if let Some(inputs) = &runner.stream {
+                    Arc::make_mut(&mut call).sequence = inputs.sequence(cx)?;
+                }
+                request.name = call.method.clone();
+                targets.push(Target {
+                    rpc: Some(call),
+                    request,
+                    step: entry.step.clone(),
+                    delay: entry
+                        .delay
+                        .as_ref()
+                        .map(|d| delay(d, cx))
+                        .transpose()?
+                        .unwrap_or_default(),
+                    ..Default::default()
+                });
+                continue;
+            }
             let request = if let Some(t) = open.get(&id) {
                 self.effective(t, cx)
             } else {
@@ -401,6 +464,7 @@ impl InsomniaAppView {
                 }
             }
             targets.push(Target {
+                rpc: None,
                 step: entry.step.clone(),
                 options: self.request_profile(
                     &request,
@@ -555,10 +619,11 @@ impl InsomniaAppView {
             .order
             .iter()
             .filter(|&&i| {
-                !matches!(
-                    plan.targets[i].request.method,
-                    SomniaMethod::Get | SomniaMethod::Head | SomniaMethod::Options
-                )
+                plan.targets[i].rpc.is_some()
+                    || !matches!(
+                        plan.targets[i].request.method,
+                        SomniaMethod::Get | SomniaMethod::Head | SomniaMethod::Options
+                    )
             })
             .count();
         let actions = plan
@@ -570,11 +635,18 @@ impl InsomniaAppView {
         let prod = self.is_production();
         if writes > 0 || prod || actions > 0 || js.is_some() {
             let detail = format!(
-                "{}\n{} HTTP, {} {}\n{} {}",
+                "{}\n{} HTTP, {} gRPC, {} {}\n{} {}",
                 plan.env
                     .as_ref()
                     .map_or_else(|| tr("No environment"), |e| e.name.as_str()),
-                plan.order.len(),
+                plan.order
+                    .iter()
+                    .filter(|&&i| plan.targets[i].rpc.is_none())
+                    .count(),
+                plan.order
+                    .iter()
+                    .filter(|&&i| plan.targets[i].rpc.is_some())
+                    .count(),
                 writes,
                 tr("potential writes"),
                 actions,
