@@ -198,6 +198,16 @@
         if (typeof name !== "string" || ["fs", "os", "_process"].includes(name)) throw Error()
         return bundled(name)
     }
+    const sdk = root.require("postman-collection")
+    const structured = request.query?.length > 0
+    let inline
+    if (structured) {
+        const url = new sdk.Url(request.url)
+        inline = url.query.toJSON() || []
+        for (const pair of request.query) url.query.add(pair)
+        req.url = url.toJSON()
+    }
+    const original = new sdk.Request({url:req.url, auth:req.auth}).toJSON()
     emit("initialize", {})
     const size = response ? "pm.response.responseSize = " + Number(response.size) + ";\n" : ""
     // This function is serialized into the SDK scope so that lists use its own constructors.
@@ -301,7 +311,7 @@
             if (next !== underlying || Object.hasOwn(input.collection,k)) shadow[k] = underlying
         }
         const edits = []
-        let body, url, method
+        let body, url, method, params, auth
         if (!response && !input.grpc && !input.mcp) {
             const headers = result.request.headers.toJSON().filter(h => !h.disabled)
             const keys = new Set([...request.headers, ...headers].map(h => h.key.toLowerCase()))
@@ -314,13 +324,27 @@
             }
             const rawBody = result.request.body?.raw
             if (rawBody != null && rawBody !== request.body) body = rawBody
-            const target = result.request.url.toString()
+            const changed = (a,b) => JSON.stringify(a) !== JSON.stringify(b)
+            const actualAuth = result.request.auth?.toJSON()
+            if (changed(actualAuth,original.auth)) auth = actualAuth || {type:"noauth"}
+            let target = result.request.url.toString()
+            if (structured) {
+                const current = result.request.url.toJSON()
+                const all = current.query || []
+                // Preserve the original wire encoding of any query already present in the URL.
+                if (changed(inline, all.slice(0,inline.length))) {
+                    params = []
+                } else {
+                    if (changed(all,original.url.query)) params = all.slice(inline.length)
+                    target = new sdk.Url({...current,query:inline}).toString()
+                }
+            }
             if (target !== request.url) url = target
             if (result.request.method !== request.method) method = result.request.method
         }
         const scopes = ["environment","collectionVariables","globals","_variables"]
         const mutations = input.nested ? Object.fromEntries(scopes.map(k=>[k,serialized[k].mutations])) : undefined
-        return JSON.stringify({changes, edits, body, url, method, skip, mutations,
+        return JSON.stringify({changes, edits, body, url, method, params, auth, skip, mutations,
             next: next === undefined ? undefined : next === null ? "End" : {Request:next},
             visualizer: result.return.visualizer,
             connection: input.mcp && result.request.connection,

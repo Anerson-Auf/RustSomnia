@@ -4,7 +4,7 @@ fn text(v: &Value, key: &str) -> String {
     v[key].as_str().unwrap_or_default().into()
 }
 
-fn auth(value: &Value) -> Option<Option<Auth>> {
+pub(in crate::workspace_view) fn auth(value: &Value) -> Option<Option<Auth>> {
     let Some(kind) = value["type"].as_str() else {
         return Some(None);
     };

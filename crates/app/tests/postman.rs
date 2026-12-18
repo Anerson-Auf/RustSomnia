@@ -87,6 +87,58 @@ impl Run {
 
 #[test]
 #[ignore = "Requires the pinned sandbox. See docs/javascript.md"]
+fn edits_structured_parameters_and_auth_once_without_sending_disabled_values() {
+    let run = Run::new();
+    let server = run.server(1);
+    let doc = json!({"info":{"name":"Browse"},"item":[{"name":"Page","request":{
+        "method":"GET",
+        "url":{"raw":"{{base_url}}/find?term=old&remove=yes","query":[
+            {"key":"term","value":"old"},{"key":"remove","value":"yes"},
+            {"key":"omit","value":"disabled","disabled":true},
+            {"key":"repeat","value":"one"},{"key":"repeat","value":"two"}
+        ]},
+        "auth":{"type":"bearer","bearer":[{"key":"token","value":"first"}]}
+    },"event":[event("prerequest",r#"
+        pm.expect(pm.request.url.query.get('term')).to.eql('old')
+        pm.request.url.query.upsert({key:'term',value:'a+b & c'})
+        pm.request.url.query.remove('remove')
+        pm.request.url.addQueryParams('page=3')
+        pm.request.auth.parameters().upsert({key:'token',value:'second'})
+    "#),event("test",r#"
+        pm.expect(pm.request.url.query.get('term')).to.eql('a+b & c')
+        pm.expect(pm.request.url.query.get('page')).to.eql('3')
+        pm.expect(pm.request.auth.parameters().get('token')).to.eql('second')
+    "#)]}]});
+    run.run(doc, &[], 0);
+    let requests = server.join().unwrap();
+    assert!(
+        requests[0].starts_with("GET /find?term=a%2Bb+%26+c&repeat=one&repeat=two&page=3 "),
+        "{}",
+        requests[0]
+    );
+    assert!(
+        requests[0]
+            .to_ascii_lowercase()
+            .contains("authorization: bearer second")
+    );
+}
+
+#[test]
+#[ignore = "Requires the pinned sandbox. See docs/javascript.md"]
+fn auth_edits_cannot_override_the_destination_or_framing() {
+    let run = Run::new();
+    for header in ["Host", "Content-Length", "Transfer-Encoding", "{{name}}"] {
+        let doc = json!({"info":{"name":"Browse"},"item":[{"name":"Page","request":{
+            "method":"GET","url":"{{base_url}}/items",
+            "auth":{"type":"apikey","apikey":[{"key":"key","value":"X-Test"},{"key":"value","value":"example"},{"key":"in","value":"header"}]}
+        },"event":[event("prerequest",&format!("pm.request.auth.parameters().upsert({{key:'key',value:'{header}'}})"))]}]});
+        run.run(doc, &[], 1);
+        assert!(run.listener.accept().is_err());
+    }
+}
+
+#[test]
+#[ignore = "Requires the pinned sandbox. See docs/javascript.md"]
 fn imports_graphql_variables_and_exposes_the_transport_and_errors() {
     use std::io::Read;
     let run = Run::new();
