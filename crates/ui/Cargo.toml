@@ -36,3 +36,8 @@ sha2 = "0.10"
 url = "2"
 gpui-kit-assets = "=1.0.0"
 rustsomnia-sync = { path = "../sync" }
+
+[dev-dependencies]
+tonic = { version = "0.14", features = ["transport","router"] }
+tonic-health = "0.14"
+tokio-stream = {version = "0.1",features=["net"]}

@@ -1,4 +1,4 @@
-use insomnia_protocol_grpc::{Schema, local, reflect};
+use insomnia_protocol_grpc::{CallOptions, Schema, Sequence, invoke_sequence, local, reflect};
 use std::time::Duration;
 use tokio::{sync::mpsc, time::timeout};
 use tokio_stream::wrappers::TcpListenerStream;
@@ -37,7 +37,39 @@ async fn read_each_reply_before_sending_the_next_message() {
             .serve_with_incoming(TcpListenerStream::new(listener)),
     );
     timeout(Duration::from_secs(8), async {
-        let (writer, call) = schema(REFLECTION).open_stream(BIDI, "").unwrap();
+        let reflection = schema(REFLECTION);
+        let batch = serde_json::to_string(&vec![
+            serde_json::from_str::<serde_json::Value>(QUERY)
+                .unwrap();
+            8
+        ])
+        .unwrap();
+        for wait_for_reply in [false, true] {
+            let reply = invoke_sequence(
+                &reflection,
+                &origin,
+                BIDI,
+                &batch,
+                CallOptions::default(),
+                Sequence {
+                    gap: Duration::from_millis(2),
+                    wait_for_reply,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!((reply.sent, reply.received, reply.sampled), (8, 8, false));
+            assert!(reply.first_ms.is_some());
+            let items: Vec<serde_json::Value> = serde_json::from_str(&reply.reply.json).unwrap();
+            assert_eq!(items.len(), 8);
+            assert!(
+                items
+                    .iter()
+                    .all(|i| i.to_string().contains("grpc.health.v1.Health"))
+            );
+        }
+        let (writer, call) = reflection.open_stream(BIDI, "").unwrap();
         let writer = writer.unwrap();
         let (tx, mut rx) = mpsc::channel(1);
         let job = tokio::spawn(async move { call.run(&origin, tx).await });
@@ -99,6 +131,31 @@ async fn server_stream_shows_changes_before_completion_and_can_be_cancelled() {
     server.abort();
 }
 
+#[tokio::test]
+async fn batch_limits_and_direction_errors_precede_connection() {
+    let s = schema(REFLECTION);
+    let addr = "http://127.0.0.1:1";
+    assert!(s.validate_batch(addr, BIDI, QUERY).is_err());
+    assert!(
+        s.validate_batch(addr, BIDI, &format!("[{}]", vec![QUERY; 129].join(",")))
+            .is_err()
+    );
+    assert!(s.validate_batch(addr, BIDI, "[{\"wrong\":1}]").is_err());
+    assert!(s.validate_batch("bad", BIDI, "[]").is_err());
+    let result = invoke_sequence(
+        &s,
+        addr,
+        BIDI,
+        "[]",
+        CallOptions::default(),
+        Sequence {
+            take: Some(1),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert!(result.err().unwrap().contains("server stream"));
+}
 #[test]
 fn sender_backpressure_and_invalid_messages_do_not_enqueue_extra_data() {
     let (writer, call) = schema(REFLECTION).open_stream(BIDI, "").unwrap();
@@ -176,6 +233,27 @@ async fn half_close_allows_client_stream_to_receive_its_final_reply() {
             r#"syntax="proto3"; message Number{ int32 value=1; }
             service Sum{rpc Total(stream Number) returns(Number);}"#,
         );
+        let batch = r#"[{"value":12},{"value":30}]"#;
+        let opts = CallOptions::parse(r#"{"x-team":"qa"}"#, "5").unwrap();
+        let reply = invoke_sequence(
+            &schema,
+            &origin,
+            "Sum/Total",
+            batch,
+            opts,
+            Sequence {
+                gap: Duration::from_millis(4),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!((reply.sent, reply.received, reply.sampled), (2, 1, false));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&reply.reply.json).unwrap()["value"],
+            42
+        );
+        assert!(reply.reply.metadata.contains("accepted"));
         let (writer, call) = schema.open_stream("Sum/Total", "").unwrap();
         let writer = writer.unwrap();
         let (tx, mut rx) = mpsc::channel(1);
