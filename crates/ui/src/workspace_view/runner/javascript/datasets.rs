@@ -18,6 +18,67 @@ pub struct Dataset {
     tables: BTreeMap<String, Vec<BTreeMap<String, Value>>>,
     #[serde(default)]
     views: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    columns: BTreeMap<String, Vec<String>>,
+}
+
+impl Dataset {
+    pub fn from_view(name: &str, bytes: &[u8]) -> Result<Self, &'static str> {
+        const BAD: &str = "Invalid Postman view result";
+        let value: Value = serde_json::from_slice(bytes).map_err(|_| BAD)?;
+        if value["ok"] == false || value.get("error").is_some_and(|e| !e.is_null()) {
+            return Err(BAD);
+        }
+        let result = value
+            .get("result")
+            .or_else(|| value.get("data"))
+            .unwrap_or(&value);
+        let rows = result.get("rows").unwrap_or(result).as_array().ok_or(BAD)?;
+        let names = result
+            .get("columns")
+            .or_else(|| value.get("columns"))
+            .and_then(Value::as_array)
+            .map(|cols| {
+                cols.iter()
+                    .map(|v| {
+                        v.as_str()
+                            .or_else(|| v["name"].as_str())
+                            .map(str::to_owned)
+                            .ok_or(BAD)
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .transpose()?
+            .unwrap_or_default();
+        if names.iter().collect::<BTreeSet<_>>().len() != names.len()
+            || names.len() > 128
+            || rows.len() > 4096
+        {
+            return Err(BAD);
+        }
+        let mut table = vec![];
+        for row in rows {
+            let fields: BTreeMap<String, Value> = match row {
+                Value::Object(map) => map.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+                Value::Array(values) if !names.is_empty() && values.len() == names.len() => {
+                    names.iter().cloned().zip(values.iter().cloned()).collect()
+                }
+                _ => return Err(BAD),
+            };
+            if fields.is_empty() || fields.values().any(|v| bind(v).is_none()) {
+                return Err(BAD);
+            }
+            table.push(fields);
+        }
+        if table.is_empty() && names.is_empty() {
+            return Err(BAD);
+        }
+        let mut data = Self::default();
+        data.tables.insert("rows".into(), table);
+        data.columns.insert("rows".into(), names);
+        data.views.insert(name.into(), "SELECT * FROM rows".into());
+        Ok(data)
+    }
 }
 
 #[derive(Deserialize)]
@@ -99,8 +160,12 @@ fn load(data: &Dataset, source: Option<&str>) -> Option<Connection> {
         if source.is_some_and(|s| s != name) {
             continue;
         }
+        let columns = rows
+            .iter()
+            .flat_map(|r| r.keys())
+            .chain(data.columns.get(name).into_iter().flatten())
+            .collect::<BTreeSet<_>>();
         let name = quote(name)?;
-        let columns = rows.iter().flat_map(|r| r.keys()).collect::<BTreeSet<_>>();
         if columns.is_empty() || columns.len() > 128 || rows.len() > 10000 {
             return None;
         }
@@ -253,6 +318,31 @@ pub(super) fn handler(raw: &str) -> Option<impl Fn(String) -> Option<String> + u
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn snapshot_queries_accept_row_objects_arrays_and_empty_results() {
+        for raw in [
+            r#"{"data":{"columns":["id"],"rows":[[5]]}}"#,
+            r#"[{"id":5}]"#,
+            r#"{"columns":[{"name":"id"}],"rows":[]}"#,
+        ] {
+            let data = Dataset::from_view("orders", raw.as_bytes()).unwrap();
+            let result = execute(
+                &data,
+                Query {
+                    dataset: "shop".into(),
+                    method: "executeView".into(),
+                    statement: "orders".into(),
+                    params: None,
+                    source: None,
+                },
+            )
+            .unwrap();
+            assert!(result.contains("\"id\""));
+            assert_eq!(result.contains('5'), raw.contains('5'));
+        }
+        assert!(Dataset::from_view("orders", br#"{"ok":false,"error":"private"}"#).is_err());
+    }
+
     #[test]
     fn only_reads_supplied_rows_and_binds_parameters() {
         let query = handler(r#"{"variables":{"row.id":"one"}}"#).unwrap();
