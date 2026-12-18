@@ -94,6 +94,7 @@ pub(super) fn parse(entries: &Value) -> Result<Preview, String> {
         return Err("No supported HTTP requests in this HAR".into());
     }
     Ok(Preview {
+        v5_ids: None,
         workspace,
         requests,
         skipped: entries.len() - requests,
