@@ -66,6 +66,29 @@ if (order) pm.expect(order.json()).to.have.property("id")
 
 `pm.execution.runRequest` runs a selected HTTP request with its own scripts. A skipped reference returns `null`. Overrides apply to that call. Script variable changes return to the caller. A reference can call `pm.sendRequest` but cannot start another reference. The step shares a budget of ten additional calls across both phases. Each response must fit in 512 KiB of UTF-8. Each worker has a 30-second wall clock limit including HTTP calls.
 
+### Local datasets
+
+Pass `--postman-datasets data.json` to make local tables and saved views available to [dataset scripts](https://learning.postman.com/docs/tests-and-scripts/write-scripts/postman-sandbox-reference/pm-datasets/). Each table is a nonempty array of objects with scalar values.
+
+```json
+{
+  "shop": {
+    "tables": {"items": [{"name": "lime", "price": 3}, {"name": "kiwi", "price": 4}]},
+    "views": {"one": "SELECT price FROM items WHERE name = ?"}
+  }
+}
+```
+
+```js
+const shop = pm.datasets("shop")
+const rows = await shop.executeQuery("SELECT name FROM items WHERE price > ?", [3])
+for await (const row of rows.rows) pm.environment.set("fruit", row.name)
+const prices = await shop.executeView("one", ["kiwi"])
+for await (const row of prices.rows) pm.expect(row.price).to.equal(4)
+```
+
+Runner also exposes the current data row through `pm.datasets("runner").executeQuery("SELECT * FROM iteration")`. The worker creates an in-memory SQLite database from the supplied data. Read-only queries support bound parameters and common aggregate, numeric and string functions. Writes, attached databases, extension loading and recursive queries are denied. Use up to 1 MiB of input data and 16 queries per phase. Each result can contain up to 4,096 rows within 256 KiB.
+
 ### Collection flow
 
 In a pre-request script, `pm.execution.skipRequest()` skips the current send and its tests. Use `pm.execution.setNextRequest("id-or-name")` in either phase to choose a request in the same selection and iteration. IDs take precedence over names. Unknown and ambiguous destinations fail the step. The last choice wins. Passing `null` finishes the current iteration.

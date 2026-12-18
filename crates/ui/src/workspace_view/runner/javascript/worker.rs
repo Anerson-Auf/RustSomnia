@@ -46,7 +46,8 @@ fn evaluate(input: &str, sdk: Option<String>) -> Option<String> {
                 result
             })
             .ok()?;
-            let tick: Function = api.call((code, input, wait, request)).ok()?;
+            let query = Function::new(ctx.clone(), super::datasets::handler(input)?).ok()?;
+            let tick: Function = api.call((code, input, wait, request, query)).ok()?;
             // Drain microtasks before each timer. An unfinished job without a timer fails.
             for _ in 0..4096 {
                 ctx.drain_jobs().ok()?;
@@ -78,6 +79,7 @@ fn worker(input: String) -> Option<String> {
     std::thread::Builder::new()
         .stack_size(12 * 1024 * 1024)
         .spawn(move || {
+            super::datasets::limit_worker()?;
             let code = super::sandbox::load(std::path::Path::new(&path)).ok()?;
             evaluate(&input, Some(code))
         })

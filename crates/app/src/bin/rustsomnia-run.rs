@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-const USAGE: &str = "rustsomnia-run --install-postman-sandbox\nrustsomnia-run COLLECTION.json --origin URL [--env-file FILE] [--postman-packages FILE] [--checks FILE | --scenario FILE] [--junit FILE] [--status 2xx] [--content-type MIME] [--timeout SECONDS] [--concurrency N] [--allow-writes] [--allow-actions] [--allow-scripts | --skip-postman-scripts]";
+const USAGE: &str = "rustsomnia-run --install-postman-sandbox\nrustsomnia-run COLLECTION.json --origin URL [--env-file FILE] [--postman-packages FILE] [--postman-datasets FILE] [--checks FILE | --scenario FILE] [--junit FILE] [--status 2xx] [--content-type MIME] [--timeout SECONDS] [--concurrency N] [--allow-writes] [--allow-actions] [--allow-scripts | --skip-postman-scripts]";
 
 fn read(path: &str, max: u64) -> Result<Vec<u8>, &'static str> {
     let mut bytes = Vec::new();
@@ -70,6 +70,7 @@ async fn run() -> Result<bool, &'static str> {
         allow_actions: false,
         variables: Default::default(),
         packages: Default::default(),
+        datasets: Default::default(),
         rules: None,
         scenario: None,
     };
@@ -101,6 +102,11 @@ async fn run() -> Result<bool, &'static str> {
             "--env-file" => {
                 options.variables = serde_json::from_slice(&read(&value, 1024 * 1024)?)
                     .map_err(|_| "Expected a JSON object with string values")?
+            }
+            "--postman-datasets" => {
+                options.datasets = serde_json::from_slice(&read(&value, 1024 * 1024)?).map_err(
+                    |_| "Expected named Postman datasets with tables and optional views",
+                )?;
             }
             "--postman-packages" => {
                 options.packages = serde_json::from_slice(&read(&value, 1024 * 1024)?)
