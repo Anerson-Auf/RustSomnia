@@ -89,6 +89,8 @@ async fn run() -> Result<bool, &'static str> {
         #[cfg(feature = "kafka")]
         println!("{}", kafka::USAGE);
         println!("{USAGE}");
+        #[cfg(windows)]
+        println!("Use --web-preview N with --allow-scripts to open result N in WebView2");
         println!("Add --live-html with --allow-scripts to serve an interactive report on loopback");
         return Ok(true);
     }
@@ -118,6 +120,7 @@ async fn run() -> Result<bool, &'static str> {
     let mut junit = None;
     let mut visualizer = None;
     let mut live = false;
+    let mut web: Option<usize> = None;
     let mut seen = std::collections::HashSet::new();
     let mut cli = None;
     let mut views = Vec::new();
@@ -159,6 +162,15 @@ async fn run() -> Result<bool, &'static str> {
         }
         let value = args.next().ok_or(USAGE)?;
         match arg.as_str() {
+            "--web-preview" => {
+                web = Some(
+                    value
+                        .parse()
+                        .ok()
+                        .filter(|n| *n > 0)
+                        .ok_or("Expected a positive result number")?,
+                )
+            }
             "--origin" => options.origin = value,
             "--postman-cli" => cli = Some(std::path::PathBuf::from(value)),
             "--postman-globals" if manifest.is_none() => {
@@ -202,6 +214,13 @@ async fn run() -> Result<bool, &'static str> {
         .any(|flag| seen.contains(*flag))
     {
         return Err("The scenario supplies checks, timeout, concurrency, status and media type");
+    }
+    if web.is_some()
+        && (!cfg!(windows) || !options.allow_scripts || options.skip_postman_scripts || live)
+    {
+        return Err(
+            "Web preview needs Windows and --allow-scripts and cannot be combined with --live-html",
+        );
     }
     if live && (!options.allow_scripts || options.skip_postman_scripts) {
         return Err("Use --live-html with --allow-scripts");
@@ -285,6 +304,14 @@ async fn run() -> Result<bool, &'static str> {
             "Skipped {} unsupported Postman scripts",
             result.skipped_scripts
         );
+    }
+    #[cfg(windows)]
+    if let Some(number) = web {
+        let input = result
+            .interactive
+            .get(&number)
+            .ok_or("No web preview for this result")?;
+        batch::open_web_preview(input).await?;
     }
     let success = result.failures == 0;
     if live {

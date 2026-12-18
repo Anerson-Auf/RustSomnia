@@ -93,6 +93,29 @@ The desktop displays sanitized formatting, lists and tables with up to 32 native
 
 For an offline install place [handlebars-4.7.10.tgz](https://registry.npmjs.org/handlebars/-/handlebars-4.7.10.tgz) and [linkedom-0.18.15.tgz](https://registry.npmjs.org/linkedom/-/linkedom-0.18.15.tgz) next to the sandbox archive. Runner verifies both before use. With only the older sandbox installed Runner shows the template and data as text.
 
+### Canvas and CSS on Windows
+
+Select a result and choose Open web preview for a trusted template. The window uses the installed WebView2 runtime for Canvas, CSS, SVG and browser events. Resize it to test responsive layouts. The preview uses the existing result without repeating the request. From the CLI use `--web-preview 1 --allow-scripts` for the first result. Close the window to finish the command.
+
+```js
+pm.visualizer.set(`
+  <style>
+    body { display: grid; place-items: center; min-height: 90vh; margin: 0 }
+    canvas { width: min(90vw, 40rem); aspect-ratio: 2 }
+  </style>
+  <canvas width="640" height="320" aria-label="Orders per day"></canvas>
+  <script>
+    pm.getData((err, { orders }) => {
+      const ctx = document.querySelector("canvas").getContext("2d")
+      ctx.fillStyle = "#187963"
+      orders.forEach((value, i) => ctx.fillRect(i * 80, 320, 64, -value * 4))
+    })
+  </script>
+`, { orders: [25, 30, 18, 54, 29, 47, 42, 68] })
+```
+
+The window uses a temporary private profile. It blocks network resources, new windows, downloads, permission requests and navigation. Include images and fonts as data URLs. Only script elements from the original template run. Use event listeners in those scripts. Response fields cannot supply scripts or event attributes. Use trusted code since a script can read all data supplied to the visualizer and consume CPU. The normal preview and exported file keep their existing restrictions.
+
 ### Live CLI report
 
 Add `--live-html` to a trusted run with `--allow-scripts`. The CLI prints a private loopback URL and stays open. Open the link in a browser to interact with the current result. The page has Previous, Next, Reset and Close controls. Changing results starts a new visualizer session. No request in the collection is repeated.

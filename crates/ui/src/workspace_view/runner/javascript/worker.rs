@@ -117,6 +117,23 @@ fn exchange(call: String) -> Option<String> {
 
 // Both binaries branch here before opening a database or creating any windows.
 pub fn run_script_worker() -> bool {
+    #[cfg(windows)]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|s| s == super::web::FLAG)
+    {
+        let ok = std::thread::Builder::new()
+            .stack_size(12 * 1024 * 1024)
+            .spawn(super::web::serve)
+            .ok()
+            .and_then(|t| t.join().ok())
+            .flatten()
+            .is_some();
+        if !ok {
+            std::process::exit(2);
+        }
+        return true;
+    }
     if std::env::args_os()
         .nth(1)
         .is_some_and(|s| s == super::visualizer::FLAG)

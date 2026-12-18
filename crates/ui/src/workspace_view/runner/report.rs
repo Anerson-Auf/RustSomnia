@@ -106,11 +106,32 @@ impl InsomniaAppView {
         report.show_html = !compare && out.html.is_some();
         if report.show_html
             && let Some(input) = &out.interactive
+            && !javascript::visualizer::needs_web(input)
         {
             report.live = Some(interaction::Panel::open(input.clone(), w, cx));
         }
         report.detail = Some(code(text, false, w, cx));
         cx.notify();
+    }
+
+    #[cfg(windows)]
+    pub(super) fn open_web_preview(&mut self, cx: &mut Cx) {
+        let Some(report) = self.runner.as_ref().and_then(|r| r.report.as_ref()) else {
+            return;
+        };
+        let Some(input) = report
+            .selected
+            .and_then(|i| report.rows.get(i))
+            .and_then(|out| out.interactive.clone())
+        else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            if let Err(message) = batch::open_web_preview(&input).await {
+                let _ = this.update(cx, |v, cx| v.note(tr(message), true, cx));
+            }
+        })
+        .detach();
     }
 
     pub(super) fn export_report(&mut self, json: bool, cx: &mut Cx) {

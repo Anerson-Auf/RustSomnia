@@ -600,20 +600,35 @@ impl Report {
                 } else {
                     "HTML"
                 };
-                pane = pane.child(
-                    row().flex_shrink_0().child(
-                        btn("runner-view-html", label, label)
-                            .secondary()
-                            .on_click(cx.listener(|v, _, _, cx| {
-                                if let Some(report) =
-                                    v.runner.as_mut().and_then(|r| r.report.as_mut())
-                                {
-                                    report.show_html = !report.show_html;
-                                    cx.notify();
-                                }
-                            })),
-                    ),
+                let actions = row().gap_2().flex_shrink_0().child(
+                    btn("runner-view-html", label, label)
+                        .secondary()
+                        .on_click(cx.listener(|v, _, _, cx| {
+                            if let Some(report) = v.runner.as_mut().and_then(|r| r.report.as_mut())
+                            {
+                                report.show_html = !report.show_html;
+                                cx.notify();
+                            }
+                        })),
                 );
+                #[cfg(windows)]
+                let actions = actions.when(
+                    self.selected
+                        .and_then(|i| self.rows[i].interactive.as_ref())
+                        .is_some(),
+                    |bar| {
+                        bar.child(
+                            btn(
+                                "runner-web-preview",
+                                tr("Open web preview"),
+                                tr("Run trusted template scripts in a private WebView2 window"),
+                            )
+                            .secondary()
+                            .on_click(cx.listener(|v, _, _, cx| v.open_web_preview(cx))),
+                        )
+                    },
+                );
+                pane = pane.child(actions);
             }
             if self.show_html
                 && let Some(html) = html

@@ -2,7 +2,9 @@
 pub use super::javascript::datasets::Dataset;
 pub use super::javascript::events::KafkaScripts;
 pub use super::javascript::sandbox::{MAX_ARCHIVE, POSTMAN_BUNDLES, verify_postman};
-pub use super::javascript::visualizer::{Frame, Session};
+pub use super::javascript::visualizer::{Frame, Session, needs_web};
+#[cfg(windows)]
+pub use super::javascript::web::open_web_preview;
 use super::*;
 use insomnia_application::{
     request_preparation::RequestPreparation, request_validation::RequestValidator,

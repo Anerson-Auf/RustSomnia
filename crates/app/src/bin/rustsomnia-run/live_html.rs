@@ -58,7 +58,12 @@ impl Live {
             session.dispatch(id, &event.value).await?
         } else {
             self.current = None;
-            if let Some(input) = self.report.interactive.get(number) {
+            if let Some(input) = self
+                .report
+                .interactive
+                .get(number)
+                .filter(|s| !super::batch::needs_web(s))
+            {
                 let (session, frame) = Session::start(input).await?;
                 self.current = Some((event.index, session));
                 frame

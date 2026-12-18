@@ -18,16 +18,48 @@ pub(super) fn render(output: String, sdk: &Path) -> Option<String> {
     let lower = template.to_ascii_lowercase();
     let scripted = lower.contains("<script");
     let input = delta["visualizer"].to_string();
-    let html = with_dom::<String>(sdk, scripted, |render, _| {
-        let job: Promise = render.call((input,))?;
-        job.finish()
-    })?;
+    let web_script = scripted
+        && (lower.contains("<canvas")
+            || lower.contains("getcontext(")
+            || lower.contains("getcomputedstyle(")
+            || lower
+                .split("<script")
+                .skip(1)
+                .filter_map(|s| s.split_once('>'))
+                .any(|(attrs, _)| {
+                    attrs
+                        .split_ascii_whitespace()
+                        .any(|a| a == "src" || a.starts_with("src="))
+                }));
+    let rich = web_script
+        || lower.contains("<canvas")
+        || lower.contains("<link")
+        || lower.contains("<style")
+        || lower.contains("style=")
+        || lower.contains("style ");
+    let native = if web_script {
+        None
+    } else {
+        with_dom::<String>(sdk, scripted, |render, _| {
+            let job: Promise = render.call((input.as_str(),))?;
+            job.finish()
+        })
+    };
+    let web_only = native.is_none();
+    let html = match native {
+        Some(html) => html,
+        None if rich => compile_markup(&input, sdk)?,
+        None => return None,
+    };
     if html.len() > MAX_HTML {
         return None;
     }
     let mut preview = serde_json::json!({"html":html});
-    if scripted || lower.contains("<summary") {
+    if rich || scripted || lower.contains("<summary") {
         preview["session"] = delta["visualizer"].take();
+        if web_only || (!scripted && !lower.contains("<summary")) {
+            preview["session"]["webOnly"] = true.into();
+        }
     }
     delta["visualizer"] = preview;
     let result = serde_json::to_string(&delta).ok()?;
@@ -38,9 +70,21 @@ pub(super) fn render(output: String, sdk: &Path) -> Option<String> {
     Some(result)
 }
 
+pub(super) fn compile_markup(input: &str, sdk: &Path) -> Option<String> {
+    with_dom::<String>(sdk, false, |render, _| {
+        let job: Promise = render.call((input,))?;
+        job.finish()
+    })
+    .filter(|html| html.len() <= MAX_HTML)
+}
+
+pub fn needs_web(input: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(input).is_ok_and(|v| v["webOnly"] == true)
+}
+
 const TURN: Duration = Duration::from_millis(1200);
 pub(super) const FLAG: &str = "--runner-visualizer";
-const MAX_FRAME: usize = 256 * 1024;
+pub(super) const MAX_FRAME: usize = 256 * 1024;
 #[path = "session.rs"]
 mod session;
 pub use session::{Frame, Session};
