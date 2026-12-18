@@ -115,7 +115,7 @@ impl InsomniaAppView {
     }
 
     #[cfg(windows)]
-    pub(super) fn open_web_preview(&mut self, cx: &mut Cx) {
+    pub(super) fn open_web_preview(&mut self, with_assets: bool, cx: &mut Cx) {
         let Some(report) = self.runner.as_ref().and_then(|r| r.report.as_ref()) else {
             return;
         };
@@ -126,8 +126,25 @@ impl InsomniaAppView {
         else {
             return;
         };
+        let path = with_assets.then(|| {
+            cx.prompt_for_paths(gpui::PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: false,
+                prompt: None,
+            })
+        });
         cx.spawn(async move |this, cx| {
-            if let Err(message) = batch::open_web_preview(&input).await {
+            let assets = if let Some(path) = path {
+                let Ok(Ok(Some(mut files))) = path.await else {
+                    return;
+                };
+                let Some(file) = files.pop() else { return };
+                Some(file)
+            } else {
+                None
+            };
+            if let Err(message) = batch::open_web_preview(&input, assets.as_deref()).await {
                 let _ = this.update(cx, |v, cx| v.note(tr(message), true, cx));
             }
         })

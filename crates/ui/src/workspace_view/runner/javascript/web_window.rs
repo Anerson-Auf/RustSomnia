@@ -242,6 +242,84 @@ fn evaluate(page: &str, expression: &'static str) -> Result<String> {
 
 #[test]
 #[ignore = "Requires an installed WebView2 runtime"]
+fn renders_verified_javascript_and_stylesheets() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = b"window.plotValue = value=>value*2";
+    let css = b"p { color: rgb(3, 5, 7) }";
+    let mut list = Vec::new();
+    for (name, bytes) in [
+        ("plot.js", script.as_slice()),
+        ("chart.css", css.as_slice()),
+    ] {
+        use sha2::Digest;
+        std::fs::write(dir.path().join(name), bytes).unwrap();
+        list.push(serde_json::json!({"url":format!("https://example.test/{name}"),"file":name,"sha256":format!("{:x}",sha2::Sha256::digest(bytes))}));
+    }
+    let file = dir.path().join("assets.json");
+    std::fs::write(&file, serde_json::to_string(&list).unwrap()).unwrap();
+    let bundle = super::assets::load(&file).unwrap();
+    let tpl = r#"<link rel="stylesheet" href="https://example.test/chart.css">
+    <p>Result</p><script src="https://example.test/plot.js"></script>
+    <script>window.result=plotValue(21)</script>"#;
+    let page = super::document(&serde_json::json!({"template":tpl}), tpl, &bundle).unwrap();
+    let result = evaluate(
+        &page,
+        "[window.result,getComputedStyle(document.querySelector('p')).color]",
+    )
+    .unwrap();
+    assert_eq!(result, r#"[42,"rgb(3, 5, 7)"]"#);
+}
+
+#[test]
+#[ignore = "Requires WebView2 and RUSTSOMNIA_TEST_CHART_JS with the documented Chart.js UMD bundle"]
+fn renders_chart_js_from_the_documented_manifest() {
+    let path = std::env::var_os("RUSTSOMNIA_TEST_CHART_JS").expect("Chart.js fixture");
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("chart.umd.min.js");
+    std::fs::copy(path, target).unwrap();
+    let file = dir.path().join("assets.json");
+    std::fs::write(&file,r#"[{"url":"https://cdn.jsdelivr.net/npm/chart.js@4.6.3/dist/chart.umd.min.js","file":"chart.umd.min.js","sha256":"aa7281a46b2bee72d57d87f710ff7d4e085b6c44681b0eb79556dd2513c96ea8"}]"#).unwrap();
+    let bundle = super::assets::load(&file).unwrap();
+    let tpl = r#"<canvas id="chart" width="360" height="180"></canvas>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.3/dist/chart.umd.min.js"></script>
+    <script>pm.getData((err,data)=>{window.graph=new Chart(document.getElementById('chart'),{
+        type:'bar',options:{animation:false,responsive:false},data:{labels:['Tea','Coffee'],datasets:[{data}]}
+    })})</script>"#;
+    let page = super::document(
+        &serde_json::json!({"template":tpl,"data":[18,27]}),
+        tpl,
+        &bundle,
+    )
+    .unwrap();
+    let result = evaluate(
+        &page,
+        "window.graph.getDatasetMeta(0).data.map(bar=>bar.height>0)",
+    )
+    .unwrap();
+    assert_eq!(result, "[true,true]");
+}
+
+#[test]
+#[ignore = "Requires an installed WebView2 runtime"]
+fn blocks_unknown_library_before_the_next_script() {
+    let tpl =
+        r#"<script src="https://example.test/chart.js"></script><script>window.ran=true</script>"#;
+    let page = super::document(
+        &serde_json::json!({"template":tpl}),
+        tpl,
+        &super::assets::Bundle::new(),
+    )
+    .unwrap();
+    let result = evaluate(
+        &page,
+        "!window.ran && document.body.textContent.includes('Missing script')",
+    )
+    .unwrap();
+    assert_eq!(result, "true");
+}
+
+#[test]
+#[ignore = "Requires an installed WebView2 runtime"]
 fn renders_canvas_css_and_data_in_a_hidden_control() {
     let template = r#"<style>.chart { display:grid; grid-template-columns: 2rem 1fr; color:rgb(8, 41, 90) }</style>
     <div class="chart"><canvas width="4" height="4"></canvas>{{{extra}}}</div>
@@ -255,6 +333,7 @@ fn renders_canvas_css_and_data_in_a_hidden_control() {
     let page = super::document(
         &serde_json::json!({"template":template,"data":{"color":"rgb(4,5,6)"}}),
         &template.replace("{{{extra}}}", extra),
+        &super::assets::Bundle::new(),
     )
     .unwrap();
     let result=evaluate(&page,r#"(()=>{
@@ -277,7 +356,11 @@ fn preview(
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
         let _ = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let class = w!("RustSomniaPreview");
+        let name = HSTRING::from(format!(
+            "RustSomniaPreview{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let class = PCWSTR(name.as_ptr());
         let instance = HINSTANCE(GetModuleHandleW(None)?.0);
         let wc = WNDCLASSW {
             lpfnWndProc: Some(procedure),

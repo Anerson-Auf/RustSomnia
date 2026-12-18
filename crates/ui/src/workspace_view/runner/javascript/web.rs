@@ -5,13 +5,18 @@ use serde_json::{Value, json};
 use std::process::Stdio;
 use tokio::{io::AsyncWriteExt, process::Command};
 
+#[path = "web_assets.rs"]
+mod assets;
 #[path = "web_window.rs"]
 mod window;
 
 pub(super) const FLAG: &str = "--runner-web-preview";
-const FAILED: &str = "Could not open web preview. Check the WebView2 runtime and template";
+const FAILED: &str = "Could not open web preview. Check WebView2, the template and asset hashes";
 
-pub async fn open_web_preview(input: &str) -> Result<(), &'static str> {
+pub async fn open_web_preview(
+    input: &str,
+    assets: Option<&std::path::Path>,
+) -> Result<(), &'static str> {
     if input.len() > visualizer::MAX_FRAME || input.contains(['\n', '\r']) {
         return Err(FAILED);
     }
@@ -38,6 +43,9 @@ pub async fn open_web_preview(input: &str) -> Result<(), &'static str> {
             cmd.env(name, value);
         }
     }
+    if let Some(path) = assets {
+        cmd.arg(path);
+    }
     let mut child = cmd.spawn().map_err(|_| FAILED)?;
     let mut pipe = child.stdin.take().ok_or(FAILED)?;
     pipe.write_all(input.as_bytes()).await.map_err(|_| FAILED)?;
@@ -55,15 +63,21 @@ pub(super) fn serve() -> Option<()> {
     let input = worker::read_frame(visualizer::MAX_FRAME + 1)?;
     let html = visualizer::compile_markup(&input, std::path::Path::new(&sdk))?;
     let payload: Value = serde_json::from_str(&input).ok()?;
-    let page = document(&payload, &html)?;
+    let files = match std::env::args_os().nth(3) {
+        None => assets::Bundle::new(),
+        Some(path) => assets::load(std::path::Path::new(&path))?,
+    };
+    let page = document(&payload, &html, &files)?;
     window::run(&page).ok()
 }
 
-fn document(payload: &Value, html: &str) -> Option<String> {
+fn document(payload: &Value, html: &str, files: &assets::Bundle) -> Option<String> {
     let template = payload.get("template")?.as_str()?;
     let data = payload.get("data").cloned().unwrap_or_else(|| json!({}));
-    let envelope = STANDARD
-        .encode(serde_json::to_vec(&json!({"template":template,"html":html,"data":data})).ok()?);
+    let envelope = STANDARD.encode(
+        serde_json::to_vec(&json!({"template":template,"html":html,"data":data,"files":files}))
+            .ok()?,
+    );
     let nonce = uuid::Uuid::new_v4().simple().to_string();
     let script = include_str!("web.js");
     let page = format!(
@@ -84,6 +98,7 @@ mod tests {
         let page = document(
             &json!({"template":"<p>{{a}}</p>","data":{"a":marker}}),
             marker,
+            &assets::Bundle::new(),
         )
         .unwrap();
         assert!(!page.contains("stolen"));
