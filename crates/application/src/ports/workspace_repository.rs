@@ -38,12 +38,14 @@ pub struct RequestPlacement {
     pub before: Option<Uuid>,
 }
 
+/// Only the background move operation requires a Send future.
 pub trait WorkspaceRepository {
-    async fn find_all(&self) -> Result<Vec<Workspace>, StorageError>;
+    fn find_all(&self) -> impl Future<Output = Result<Vec<Workspace>, StorageError>>;
 
-    async fn find_by_id(&self, id: Uuid) -> Result<Option<Workspace>, StorageError>;
+    fn find_by_id(&self, id: Uuid)
+    -> impl Future<Output = Result<Option<Workspace>, StorageError>>;
 
-    async fn save(&self, workspace: &Workspace) -> Result<(), StorageError>;
+    fn save(&self, workspace: &Workspace) -> impl Future<Output = Result<(), StorageError>>;
 
     /// Move only if the request still belongs to the source in this workspace.
     fn move_request(
@@ -51,5 +53,5 @@ pub trait WorkspaceRepository {
         placement: RequestPlacement,
     ) -> impl Future<Output = Result<(), StorageError>> + Send;
 
-    async fn delete(&self, id: Uuid) -> Result<(), StorageError>;
+    fn delete(&self, id: Uuid) -> impl Future<Output = Result<(), StorageError>>;
 }
