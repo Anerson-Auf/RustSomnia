@@ -78,6 +78,8 @@ fn javascript_requires_consent_orders_scopes_and_propagates_only_successful_valu
                 std::thread::sleep(Duration::from_millis(10));
                 continue;
             };
+            // Windows can inherit the nonblocking listener mode on accept.
+            stream.set_nonblocking(false).unwrap();
             stream
                 .set_read_timeout(Some(Duration::from_secs(3)))
                 .unwrap();
