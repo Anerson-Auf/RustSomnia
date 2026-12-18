@@ -6,6 +6,10 @@ use std::{
     sync::Arc,
 };
 
+#[cfg(feature = "kafka")]
+#[path = "rustsomnia-run/kafka.rs"]
+mod kafka;
+
 const USAGE: &str = "rustsomnia-run --install-postman-sandbox\nrustsomnia-run COLLECTION.json --origin URL [--env-file FILE] [--postman-packages FILE] [--postman-datasets FILE] [--checks FILE | --scenario FILE] [--junit FILE] [--status 2xx] [--content-type MIME] [--timeout SECONDS] [--concurrency N] [--allow-writes] [--allow-actions] [--allow-scripts | --skip-postman-scripts]";
 
 fn read(path: &str, max: u64) -> Result<Vec<u8>, &'static str> {
@@ -54,7 +58,13 @@ async fn run() -> Result<bool, &'static str> {
     if path == "--install-postman-sandbox" && args.len() == 0 {
         return install().await;
     }
+    #[cfg(feature = "kafka")]
+    if path == "--kafka" {
+        return kafka::run(args).await;
+    }
     if path == "--help" || path == "-h" {
+        #[cfg(feature = "kafka")]
+        println!("{}", kafka::USAGE);
         println!("{USAGE}");
         return Ok(true);
     }

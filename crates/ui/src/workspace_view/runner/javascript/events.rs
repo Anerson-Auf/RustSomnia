@@ -11,6 +11,36 @@ pub(in crate::workspace_view) struct Context {
     limit: Duration,
 }
 
+pub struct KafkaScripts(Context);
+
+impl Default for KafkaScripts {
+    fn default() -> Self {
+        Self(Context::new(None, None, Duration::ZERO))
+    }
+}
+
+impl KafkaScripts {
+    pub async fn validate(sources: &[String]) -> Result<(), &'static str> {
+        if sandbox::installed()?.is_none() {
+            return Err("Install the Postman sandbox to run Kafka scripts");
+        }
+        Context::validate(sources).await
+    }
+
+    pub async fn invoke(
+        &mut self,
+        event: &str,
+        source: &str,
+        request: &Value,
+        response: Value,
+        message: Value,
+    ) -> Result<Option<Value>, &'static str> {
+        self.0
+            .dispatch("Kafka", event, source, request, response, message)
+            .await
+    }
+}
+
 #[derive(Deserialize)]
 struct Output {
     changes: HashMap<String, Option<String>>,
@@ -35,7 +65,7 @@ impl Context {
     }
 
     pub(in crate::workspace_view) async fn validate(
-        sources: &[String; 4],
+        sources: &[String],
     ) -> Result<(), &'static str> {
         if sources.iter().map(String::len).sum::<usize>() > 128 * 1024 {
             return Err("JavaScript exceeds 128 KiB per step");
@@ -56,8 +86,22 @@ impl Context {
         request: &Value,
         response: Value,
     ) -> Result<Value, &'static str> {
+        self.dispatch("MCP", event, source, request, response, Value::Null)
+            .await?
+            .ok_or("MCP connection skipped")
+    }
+
+    async fn dispatch(
+        &mut self,
+        protocol: &str,
+        event: &str,
+        source: &str,
+        request: &Value,
+        response: Value,
+        message: Value,
+    ) -> Result<Option<Value>, &'static str> {
         if source.trim().is_empty() {
-            return Ok(request.clone());
+            return Ok(Some(request.clone()));
         }
         if source.len() > 128 * 1024 {
             return Err("JavaScript exceeds 128 KiB per step");
@@ -83,16 +127,20 @@ impl Context {
         let input = json!({
             "source":source,
             "request":{"url":self.url.as_ref().map(Url::as_str).unwrap_or("https://stdio.invalid/"),"method":"GET","headers":[]},
-            "info":{"eventName":event,"requestId":self.id,"requestName":"MCP","path":["MCP"],"iteration":0,"iterationCount":1},
+            "info":{"eventName":event,"requestId":self.id,"requestName":protocol,"path":[protocol],"iteration":0,"iterationCount":1},
             "variables":self.variables,"state":self.state,"cookies":[],"collection":{},"overrides":[],"packages":{},
             "host":self.url.as_ref().and_then(Url::host_str),
-            "mcp":{"request":request,"response":response}
+            (protocol.to_ascii_lowercase()):{"request":request,"response":response,"message":message}
         });
-        let output: Output = worker::invoke(&input, host)
-            .await
-            .map_err(|_| "MCP script failed")?;
+        let output: Output = worker::invoke(&input, host).await.map_err(|_| {
+            if protocol == "MCP" {
+                "MCP script failed"
+            } else {
+                "Kafka script failed"
+            }
+        })?;
         if output.skip {
-            return Err("MCP connection skipped");
+            return Ok(None);
         }
         let mut variables = self.variables.clone();
         for (k, v) in output.changes {
@@ -109,10 +157,14 @@ impl Context {
                 .sum::<usize>()
                 > 256 * 1024
         {
-            return Err("MCP script state exceeds its limit");
+            return Err(if protocol == "MCP" {
+                "MCP script state exceeds its limit"
+            } else {
+                "Kafka script state exceeds its limit"
+            });
         }
         self.variables = variables;
         self.state = Some(output.state);
-        Ok(output.connection)
+        Ok(Some(output.connection))
     }
 }

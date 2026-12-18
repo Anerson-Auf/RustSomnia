@@ -188,7 +188,8 @@
         cursor: {iteration:info.iteration, cycles:info.iterationCount},
         legacy: {_itemId:info.requestId, _itemName:info.requestName, _itemPath:info.path,
             _eventItemName:info.requestName},
-        allowSkipRequest: info.eventName === "prerequest" || info.eventName === "beforeConnect", resolvedPackages: input.packages
+        allowSkipRequest: ["prerequest","beforeConnect","beforeProduce","beforeConsume"].includes(info.eventName),
+        resolvedPackages: input.packages
     }
     const root = globalThis
     ;(0, eval)(code)
@@ -238,6 +239,33 @@
         pm.request.connection = mcp.request
         return {request:{value:mcp.request}, response:{value:mcp.response ?? undefined}}
     }
+    function kafkaFields(pm, event) {
+        function decode(record) {
+            if (!record) return undefined
+            for (const key of ["key","value"]) {
+                const bytes = key + "Bytes"
+                if (record[bytes]) {
+                    record[key] = Uint8Array.from(record[bytes])
+                    delete record[bytes]
+                }
+            }
+            return record
+        }
+        const request = decode(event.request)
+        Object.defineProperty(pm.request, "connection", {get() {
+            const out = {...request}
+            for (const key of ["key","value"]) {
+                if (out[key] instanceof Uint8Array) {
+                    out[key + "Bytes"] = Array.from(out[key])
+                    delete out[key]
+                }
+            }
+            return out
+        }})
+        const response = event.response ?? undefined
+        if (response?.messages) response.messages.forEach(decode)
+        return {request:{value:request}, message:{value:decode(event.message)}, response:{value:response}}
+    }
     function graphFields(pm) {
         const {query, variables} = JSON.parse(pm.request.body.raw)
         const request = Object.create(pm.request, {
@@ -275,6 +303,7 @@
     }
     const fields = input.grpc
         ? "(" + rpcFields.toString() + ")(pm,JSON.parse(" + JSON.stringify(JSON.stringify(input.grpc)) + "))"
+        : input.kafka ? "(" + kafkaFields.toString() + ")(pm,JSON.parse(" + JSON.stringify(JSON.stringify(input.kafka)) + "))"
         : input.mcp ? "(" + mcpFields.toString() + ")(pm,JSON.parse(" + JSON.stringify(JSON.stringify(input.mcp)) + "))"
         : isGraph() ? "(" + graphFields.toString() + ")(pm)" : "{}"
     const source = size + `
@@ -312,7 +341,7 @@
         }
         const edits = []
         let body, url, method, params, auth
-        if (!response && !input.grpc && !input.mcp) {
+        if (!response && !input.grpc && !input.mcp && !input.kafka) {
             const headers = result.request.headers.toJSON().filter(h => !h.disabled)
             const keys = new Set([...request.headers, ...headers].map(h => h.key.toLowerCase()))
             for (const key of keys) {
@@ -347,7 +376,7 @@
         return JSON.stringify({changes, edits, body, url, method, params, auth, skip, mutations,
             next: next === undefined ? undefined : next === null ? "End" : {Request:next},
             visualizer: result.return.visualizer,
-            connection: input.mcp && result.request.connection,
+            connection: (input.mcp || input.kafka) && result.request.connection,
             state:{globals, collectionVariables, local, shadow, jar, vault:Object.fromEntries(vault)}})
     }
     return () => {

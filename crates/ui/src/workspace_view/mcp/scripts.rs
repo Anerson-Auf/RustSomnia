@@ -1,6 +1,6 @@
 use super::*;
 use insomnia_mcp::Connection;
-use runner::javascript::mcp::Context as ScriptContext;
+use runner::javascript::events::Context as ScriptContext;
 use serde_json::{Value, json};
 use std::time::Instant;
 #[cfg(test)]
