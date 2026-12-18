@@ -123,7 +123,9 @@ fn digest_prefers_sha256_and_sends_a_write_only_after_the_challenge() {
     assert!(!post.contains("synthetic"));
     let auth = post
         .lines()
-        .find_map(|s| s.strip_prefix("Authorization: Digest "))
+        .filter_map(|s| s.split_once(": "))
+        .find(|(k, _)| k.eq_ignore_ascii_case("authorization"))
+        .and_then(|(_, v)| v.strip_prefix("Digest "))
         .unwrap();
     assert!(auth.contains("algorithm=SHA-256"));
     assert!(auth.contains("uri=\"/items?x=a%20b\""));
@@ -149,6 +151,41 @@ fn digest_prefers_sha256_and_sends_a_write_only_after_the_challenge() {
         listener.accept().unwrap_err().kind(),
         std::io::ErrorKind::WouldBlock
     );
+}
+
+#[test]
+fn cancels_a_stalled_response_and_bounds_the_bytes_read() {
+    for cancel in [true, false] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let call = Call::prepare(request(&format!(
+            "http://{}/",
+            listener.local_addr().unwrap()
+        )))
+        .unwrap();
+        let token = Cancel::default();
+        let worker = token.clone();
+        let task = std::thread::spawn(move || {
+            call.send(
+                Scheme::OAuth1,
+                fields(&["client", "synthetic", "access", "synthetic"]),
+                Duration::from_secs(4),
+                worker,
+            )
+            .err()
+        });
+        let (mut socket, _) = receive(&listener);
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        if cancel {
+            token.stop();
+            assert_eq!(task.join().unwrap(), Some("Cancelled"));
+        } else {
+            socket.write_all(&vec![b'x'; 1024 * 1024 + 1]).unwrap();
+            drop(socket);
+            assert_eq!(task.join().unwrap(), Some("Response exceeds 1 MiB"));
+        }
+    }
 }
 
 #[test]
@@ -191,16 +228,25 @@ fn signs_only_the_chosen_request() {
     assert!(
         aws.contains("AWS4-HMAC-SHA256 Credential=example/")
             && aws.contains("us-east-1/execute-api/aws4_request")
-            && aws.contains("X-Amz-Security-Token: temporary")
+            && aws
+                .to_ascii_lowercase()
+                .contains("x-amz-security-token: temporary")
     );
     let oauth = send(
         Scheme::OAuth1,
         &["client", "synthetic", "access", "synthetic"],
         false,
     );
-    assert!(oauth.contains("Authorization: OAuth ") && oauth.contains("oauth_signature="));
+    assert!(
+        oauth.to_ascii_lowercase().contains("authorization: oauth ")
+            && oauth.contains("oauth_signature=")
+    );
     let digest = send(Scheme::Digest, &["example", "synthetic"], true);
-    assert!(digest.contains("Authorization: Digest "));
+    assert!(
+        digest
+            .to_ascii_lowercase()
+            .contains("authorization: digest ")
+    );
     for header in [aws, oauth, digest] {
         assert!(!header.contains("synthetic"));
     }

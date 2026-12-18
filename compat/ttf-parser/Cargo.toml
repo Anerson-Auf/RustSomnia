@@ -1,0 +1,10 @@
+[package]
+name = "ttf-parser"
+version = "0.25.1+read.fonts.0.47"
+edition = "2024"
+publish = false
+license = "MIT"
+description = "GPUI glyph and color table queries backed by Fontations"
+
+[dependencies]
+read-fonts = "0.47"

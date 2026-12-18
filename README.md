@@ -117,7 +117,7 @@ Contributions and pull requests are welcome. For a bug fix, include steps to rep
 
 ### Build from source
 
-RustSomnia uses Rust and GPUI. On Windows, install a recent stable Rust toolchain for MSVC, the Visual Studio C++ build tools and the Windows SDK. Run these commands from the repository root.
+RustSomnia uses Rust and GPUI. On Windows, install Rust 1.100 or newer for MSVC, the Visual Studio C++ build tools and the Windows SDK. Run these commands from the repository root.
 
 ```powershell
 cargo run --release --locked -p insomnia-app

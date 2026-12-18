@@ -182,7 +182,7 @@ pub(super) fn examples(text: &str) -> Result<String, &'static str> {
         return Err("OpenAPI document exceeds 1 MiB");
     }
     let value: Value =
-        serde_yaml_ng::from_str(text).map_err(|_| "Expected OpenAPI YAML or JSON")?;
+        crate::yaml::parse(text.as_bytes()).map_err(|_| "Expected OpenAPI YAML or JSON")?;
     let paths = value["paths"].as_object().ok_or("Missing paths")?;
     let mut routes = Vec::new();
     for (path, operations) in paths {
@@ -240,6 +240,25 @@ mod tests {
         assert_eq!(reply.1, r#"{"active":true}"#);
         assert!(examples("paths: {}").is_err());
     }
+    #[test]
+    fn keeps_openapi_status_keys_and_example_types() {
+        let text = r#"paths:
+  /items:
+    get:
+      responses:
+        200:
+          content:
+            application/json:
+              example: {code: "001", mode: off, active: false}
+"#;
+        let routes: Value = serde_json::from_str(&examples(text).unwrap()).unwrap();
+        assert_eq!(routes[0]["status"], 200);
+        assert_eq!(
+            routes[0]["body"],
+            json!({"code":"001","mode":"off","active":false})
+        );
+    }
+
     #[test]
     fn reject_header_injection_and_invalid_routes() {
         for h in [
