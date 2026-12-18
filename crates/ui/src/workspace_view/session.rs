@@ -45,6 +45,7 @@ pub(crate) struct Desktop {
     pub favorites: HashSet<Uuid>,
     pub keys: HashMap<String, String>,
     pub openapi: HashMap<Uuid, migration::refresh::Source>,
+    pub insomnia_ids: HashMap<Uuid, Arc<portable::V5Ids>>,
     pub history: Vec<Arc<Recent>>,
     pub no_history: bool,
     pub no_restore: bool,
