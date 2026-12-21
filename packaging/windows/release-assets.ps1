@@ -19,7 +19,7 @@ function Get-RustsomniaDefender {
 }
 
 function Publish-RustsomniaAssets {
-    param([string[]]$Files, [string]$Repo, [string]$Tag, [string[]]$TargetArgs)
+    param([string[]]$Files, [string]$Repo, [string]$Tag, [string[]]$TargetArgs, [string]$ActionsCommit)
 
     $scanner = Get-RustsomniaDefender
     $expected = @{}
@@ -52,8 +52,12 @@ function Publish-RustsomniaAssets {
                 throw "Release asset changed during scanning. Rebuild and inspect $name"
             }
         }
-        & gh release create $Tag @Files --repo $Repo @TargetArgs --title "Rustsomnia $Tag" --generate-notes --latest | Out-Host
-        if ($LASTEXITCODE -ne 0) { throw "Release failed. Inspect GitHub Releases for an incomplete draft of $Tag." }
+        if ($ActionsCommit) {
+            Complete-ActionsDraft -Files $Files -Repo $Repo -Tag $Tag -Commit $ActionsCommit -Expected $expected
+        } else {
+            & gh release create $Tag @Files --repo $Repo @TargetArgs --title "Rustsomnia $Tag" --generate-notes --latest | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "Release failed. Inspect GitHub Releases for an incomplete draft of $Tag." }
+        }
     } finally {
         foreach ($handle in $handles) { $handle.Dispose() }
     }

@@ -5,6 +5,9 @@ param(
     [switch]$InitKey,
     [Parameter(Mandatory, ParameterSetName='Check')]
     [switch]$CheckOnly,
+    [Parameter(ParameterSetName='Check')]
+    [Parameter(ParameterSetName='Package')]
+    [switch]$FromActions,
     [Parameter(ParameterSetName='Init')]
     [Parameter(ParameterSetName='Package')]
     [string]$KeyPath = "$HOME\.rustsomnia-release\signing-key.dpapi",
@@ -95,6 +98,18 @@ try {
     $key = [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($KeyPath), $null, $scope)
     $consumed = 0
     try { $rsa.ImportPkcs8PrivateKey($key, [ref]$consumed) } finally { [Array]::Clear($key) }
+    if ($FromActions) {
+        $public = [IO.File]::ReadAllBytes("$PSScriptRoot\update-key.der")
+        if ([Convert]::ToHexString($public) -cne [Convert]::ToHexString($rsa.ExportRSAPublicKey())) {
+            throw 'The local signing key does not match the public key in the installer.'
+        }
+        $prefix = "Rustsomnia-$version-windows-x64"
+        if ([IO.Path]::GetFileName($binaryPath) -cne "$prefix-update.bin") { throw 'Unexpected update file.' }
+        $installer = Join-Path (Split-Path -Parent $binaryPath) "$prefix-setup.exe"
+        Write-ReleaseSignature $binaryPath 'Rustsomnia/windows-x64/app'
+        Write-ReleaseSignature $installer 'Rustsomnia/windows-x64'
+        return
+    }
     $out = New-Item -ItemType Directory -Force -Path "$root\target\installer"
     $public = Join-Path $out 'update-key.der'
     [IO.File]::WriteAllBytes($public, $rsa.ExportRSAPublicKey())
