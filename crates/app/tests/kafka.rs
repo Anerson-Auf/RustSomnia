@@ -138,7 +138,7 @@ fn skips_without_a_broker_and_denies_scripted_destination_changes() {
 fn all_five_hooks_share_state_on_a_loopback_mock_broker() {
     let dir = tempfile::tempdir().unwrap();
     let mut steps = json!([{
-        "mode":"produce","request":{"topic":"orders","partition":0,"value":{"id":123},"headers":{"source":"app"}},
+        "mode":"produce","request":{"topic":"orders","partition":0,"timestamp":1_734_567_890_123_i64,"value":{"id":123},"headers":{"source":"app"}},
         "before":r#"pm.expect(pm.info.eventName).to.eql("beforeProduce")
 pm.request.key=Uint8Array.of(254,255)
 pm.request.value.id+=1
@@ -146,6 +146,7 @@ pm.environment.set("id",String(pm.request.value.id))"#,
         "after":r#"pm.expect(pm.info.eventName).to.eql("afterProduce")
 pm.expect(pm.response.topic).to.eql("orders")
 pm.expect(pm.response.partition).to.eql(0)
+pm.expect(pm.response.timestamp).to.eql(1734567890123)
 pm.expect(pm.response.offset).to.be.at.least(0)"#
     },{
         "mode":"consume","request":{"topics":["orders"],"partition":0,"stopAfter":{"type":"count","value":2}},
@@ -162,6 +163,7 @@ pm.expect(records[0].key).to.be.undefined
 pm.expect(records[5].value.id).to.eql(Number(pm.environment.get("id")))
 for (let i=1;i<=5;i++) {
     pm.expect(records[i].value.id).to.eql(123+i)
+    pm.expect(records[i].timestamp).to.eql(1734567890123)
     pm.expect(records[i].key[0]).to.eql(254)
     pm.expect(records[i].headers.source).to.eql("app")
 }"#

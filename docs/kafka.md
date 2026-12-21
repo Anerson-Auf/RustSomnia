@@ -1,6 +1,6 @@
 # Kafka script checks
 
-The optional Kafka feature requires Rust 1.95 or later and the workspace minimum if higher. Cargo fetches [the pinned rskafka revision](https://github.com/influxdata/rskafka/commit/05b54f742451bc1a9a032095677e0b4359671b50) from GitHub on the first build. Record timestamps use signed Unix milliseconds within the range supported by Jiff.
+The optional Kafka feature uses the workspace Rust version and [rskafka 0.6.0](https://crates.io/crates/rskafka/0.6.0) from crates.io. Record timestamps use signed Unix milliseconds. The runner checks the Jiff range before converting them to the driver's UTC timestamp type.
 
 Build the optional Kafka client and [install the Postman sandbox](javascript.md#postman-sandbox). The CLI reads a JSON array of steps. Keep the broker and approved topics on the command line. Scripts cannot change which cluster you select or grant permission to write.
 
