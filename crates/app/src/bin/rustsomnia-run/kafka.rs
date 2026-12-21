@@ -452,11 +452,20 @@ mod tests {
 
     #[test]
     fn record_timestamps_round_trip_as_unix_milliseconds() {
-        for ms in [-1234_i64, -1, 0, 1, 1_734_567_890_123] {
+        let min = Timestamp::MIN.as_millisecond();
+        let max = Timestamp::MAX.as_millisecond();
+        for ms in [min, -1234, -1, 0, 1, 1_734_567_890_123, max] {
             let item = record(&json!({"timestamp": ms})).unwrap();
             assert_eq!(message("events", 0, 1, item).unwrap()["timestamp"], ms);
         }
-        for bad in [json!(i64::MAX), json!(i64::MIN), json!(1.5), json!("123")] {
+        for bad in [
+            json!(i64::MIN),
+            json!(min - 1),
+            json!(max + 1),
+            json!(i64::MAX),
+            json!(1.5),
+            json!("123"),
+        ] {
             assert!(record(&json!({"timestamp": bad})).is_err());
         }
     }

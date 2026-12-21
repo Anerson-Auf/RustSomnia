@@ -17,7 +17,8 @@ url = { version = "2", optional = true }
 aws-credential-types = { version = "1", optional = true }
 aws-sigv4 = { version = "1", optional = true }
 jiff = { version = "1.0.2", default-features = false, features = ["std"], optional = true }
-rskafka = { git = "https://github.com/influxdata/rskafka", rev = "05b54f742451bc1a9a032095677e0b4359671b50", default-features = false, features = [
+# Registry build of influxdata/rskafka 05b54f7 with Jiff timestamps.
+rskafka = { package = "jitpomi-rskafka", version = "=0.6.0", default-features = false, features = [
     "transport-tls",
     "compression-gzip",
     "compression-lz4",

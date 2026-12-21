@@ -1,7 +1,9 @@
 [workspace]
 resolver = "3"
-exclude = ["compat/ashpd", "compat/paste", "compat/fontdb", "compat/ttf-parser"]
 members = [
+    "compat/fontdb",
+    "compat/paste",
+    "compat/ttf-parser",
     "crates/domain",
     "crates/advanced-auth",
     "crates/application",
@@ -34,10 +36,9 @@ insomnia-protocol-http = { path = "crates/protocol-http" }
 insomnia-ui = { path = "crates/ui" }
 
 [patch.crates-io]
-# gpui-base still requests ashpd 0.13 for the Linux reduced-motion preference.
-ashpd = { path = "compat/ashpd" }
-# Only paste! and item! are used by gpui-component and rav1e.
-paste = { path = "compat/paste" }
-# Cosmic Text needs fontdb's 0.23 API. The two GPUI readers use read-fonts.
+# Cosmic Text still needs fontdb 0.23. Use 0.24 to avoid its legacy parser.
 fontdb = { path = "compat/fontdb" }
+# GPUI Component and rav1e use paste! and item! from pastey.
+paste = { path = "compat/paste" }
+# The SVG and WGPU renderers need glyph lookup and color table checks.
 ttf-parser = { path = "compat/ttf-parser" }

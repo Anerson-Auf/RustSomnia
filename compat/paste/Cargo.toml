@@ -1,6 +1,7 @@
 [package]
 name = "paste"
-version = "1.0.15+pastey.0.2.3"
+# Base release for this private API patch. See docs/dependency-audit.md.
+version = "1.0.15"
 edition = "2024"
 publish = false
 license = "MIT"

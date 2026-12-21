@@ -1,6 +1,7 @@
 [package]
 name = "fontdb"
-version = "0.23.0+fontdb.0.24"
+# Base release for this private API patch. See docs/dependency-audit.md.
+version = "0.23.0"
 edition = "2024"
 publish = false
 license = "MIT"
