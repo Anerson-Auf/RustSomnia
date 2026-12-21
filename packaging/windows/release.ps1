@@ -12,10 +12,15 @@ param(
     [switch]$Build,
     [Parameter(Mandatory, ParameterSetName='Publish')]
     [switch]$Publish,
+    [Parameter(Mandatory, ParameterSetName='Doctor')]
+    [switch]$Doctor,
+    [Parameter(ParameterSetName='Doctor')]
     [Parameter(ParameterSetName='Publish')]
     [string]$Binary,
+    [Parameter(ParameterSetName='Doctor')]
     [Parameter(ParameterSetName='Publish')]
     [string]$KeyPath,
+    [Parameter(ParameterSetName='Doctor')]
     [Parameter(ParameterSetName='Publish')]
     [string]$Compiler
 )
@@ -23,6 +28,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path -LiteralPath "$PSScriptRoot\..\..").Path
 $repo = 'Anerson-Auf/Rustsomnia'
+. "$PSScriptRoot\release-assets.ps1"
 $manifest = Join-Path $root 'Cargo.toml'
 $source = [IO.File]::ReadAllText($manifest)
 $section = [regex]::Match($source, '(?ms)^\[workspace\.package\][^\n]*\n(?<body>.*?)(?=^\[|\z)')
@@ -102,6 +108,45 @@ function Assert-ReleaseTarget([string]$Commit, [version]$ReleaseVersion) {
     return $tagRef -cin $refs
 }
 
+function Test-GitHubPublisher {
+    if (!(Get-Command gh -ErrorAction SilentlyContinue)) { throw 'Install GitHub CLI first.' }
+    $permission = & gh repo view $repo --json viewerPermission --jq '.viewerPermission'
+    if ($LASTEXITCODE -ne 0 -or $permission -notin @('WRITE','MAINTAIN','ADMIN')) {
+        throw "Check gh auth status and write access to $repo."
+    }
+}
+
+if ($Doctor) {
+    if (!$KeyPath) { $KeyPath = "$HOME\.rustsomnia-release\signing-key.dpapi" }
+    if (!$Compiler) { $Compiler = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Inno Setup 6\ISCC.exe' }
+    $check = @{ CheckOnly = $true }
+    if ($Binary) { $check.Binary = $Binary }
+    $checks = [ordered]@{
+        'Signing key file' = {
+            if (!(Test-Path -LiteralPath $KeyPath -PathType Leaf) -or !(Get-Item -LiteralPath $KeyPath).Length) {
+                throw "Restore the original key at $KeyPath or use -KeyPath. Run package.ps1 -InitKey only before the first release."
+            }
+        }
+        'Inno Setup' = { if (!(Get-Command $Compiler -CommandType Application -ErrorAction SilentlyContinue)) { throw "Install Inno Setup 6 or specify -Compiler. Missing $Compiler" } }
+        'Microsoft Defender' = { $null = Get-RustsomniaDefender }
+        'GitHub' = { Test-GitHubPublisher }
+        "Git v$current" = { $null = Assert-ReleaseTarget (Invoke-ReleaseGit rev-parse HEAD) $current }
+        'Windows x64 EXE' = { & "$PSScriptRoot\package.ps1" @check }
+    }
+    $failed = 0
+    foreach ($item in $checks.GetEnumerator()) {
+        try {
+            & $item.Value
+            Write-Output "[OK] $($item.Key)"
+        } catch {
+            Write-Output "[FAIL] $($item.Key) - $($_.Exception.Message)"
+            $failed++
+        }
+    }
+    if ($failed) { throw "$failed release checks failed." }
+    return
+}
+
 if (!$Publish -and (!$Build -or $Next -or $Version)) {
     $candidate = if ($Version) { [version]($Version -replace '^v\.?', '') } else { Get-NextReleaseVersion $current }
     if ($candidate -le $current) { throw "Choose a version newer than $current." }
@@ -139,11 +184,7 @@ $check = @{ CheckOnly = $true }
 if ($PSBoundParameters.ContainsKey('Binary')) { $check.Binary = $Binary }
 & "$PSScriptRoot\package.ps1" @check
 $tagExists = Assert-ReleaseTarget $commit $current
-if (!(Get-Command gh -ErrorAction SilentlyContinue)) { throw 'Install GitHub CLI first.' }
-$permission = & gh repo view $repo --json viewerPermission --jq '.viewerPermission'
-if ($LASTEXITCODE -ne 0 -or $permission -notin @('WRITE','MAINTAIN','ADMIN')) {
-    throw "Check gh auth status and write access to $repo."
-}
+Test-GitHubPublisher
 
 if ($tagExists) {
     $releases = @(& gh release list --repo $repo --limit 100 --json tagName --jq '.[].tagName')
@@ -155,17 +196,13 @@ foreach ($key in 'Binary','KeyPath','Compiler') {
     if ($PSBoundParameters.ContainsKey($key)) { $options[$key] = $PSBoundParameters[$key] }
 }
 & "$PSScriptRoot\package.ps1" @options
-foreach ($file in $files) {
-    if ((Get-Item -LiteralPath $file).Length -eq 0) { throw "Empty package asset: $file" }
-}
 
-# Pin the release to the checked commit even if main advances during upload.
+& "$PSScriptRoot\package.ps1" -CheckOnly -Binary $update
 if ((Assert-ReleaseTarget $commit $current) -ne $tagExists) {
     throw 'The remote tag changed during packaging. Verify it and retry.'
 }
 [string[]]$targetArgs = if ($tagExists) { '--verify-tag' } else { '--target', $commit }
-& gh release create $tag @files --repo $repo @targetArgs --title "Rustsomnia $tag" --generate-notes --latest
-if ($LASTEXITCODE -ne 0) { throw "Release failed. Inspect GitHub Releases for an incomplete draft of $tag." }
+$expected = Publish-RustsomniaAssets -Files $files -Repo $repo -Tag $tag -TargetArgs $targetArgs
 $json = & gh release view --repo $repo --json tagName,isDraft,isPrerelease,assets,url
 if ($LASTEXITCODE -ne 0) { throw "Published $tag but could not verify Latest." }
 $release = $json | ConvertFrom-Json
@@ -174,11 +211,5 @@ if ($release.tagName -cne $tag -or $release.isDraft -or $release.isPrerelease) {
 }
 $remote = Invoke-ReleaseGit ls-remote --refs origin "refs/tags/$tag"
 if ($remote -ne "$commit$([char]9)refs/tags/$tag") { throw "Verify the target of remote tag $tag." }
-foreach ($file in $files) {
-    $local = Get-Item -LiteralPath $file
-    $asset = $release.assets | Where-Object { $_.name -ceq $local.Name }
-    if (!$asset -or $asset.state -ne 'uploaded' -or $asset.size -ne $local.Length) {
-        throw "Check published asset $($local.Name) on $($release.url)"
-    }
-}
+Assert-RustsomniaPublishedAssets -Release $release -Expected $expected
 Write-Output "Verified $tag at $($release.url)"

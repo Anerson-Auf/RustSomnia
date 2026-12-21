@@ -1,0 +1,29 @@
+name: Windows release checks
+
+on:
+  pull_request:
+    paths:
+      - 'packaging/windows/**'
+      - '.github/workflows/windows-release-checks.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'packaging/windows/**'
+      - '.github/workflows/windows-release-checks.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  release-assets:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Test Windows release checks with local files
+        shell: pwsh
+        run: |
+          .\packaging\windows\release.ps1 -Publish -WhatIf
+          .\packaging\windows\tests\release-assets.ps1
