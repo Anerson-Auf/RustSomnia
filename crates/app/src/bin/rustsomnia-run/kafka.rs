@@ -167,8 +167,7 @@ fn record(req: &Value) -> Result<Record> {
     }
     let record = Record {
         headers,
-        timestamp: chrono::DateTime::from_timestamp_millis(timestamp.as_millisecond())
-            .ok_or(INPUT)?,
+        timestamp,
         key: bytes(req, "key")?,
         value: bytes(req, "value")?,
     };
@@ -182,10 +181,7 @@ fn message(topic: &str, partition: i32, offset: i64, record: Record) -> Result<V
     if record.approximate_size() > 256 * 1024 {
         return Err("Kafka record exceeds 256 KiB");
     }
-    // The driver's UTC type accepts dates outside the runner's Jiff range.
-    let timestamp = record.timestamp.timestamp_millis();
-    Timestamp::from_millisecond(timestamp).map_err(|_| TRANSPORT)?;
-    let mut msg = json!({"topic":topic,"partition":partition,"offset":offset,"timestamp":timestamp,"headers":{}});
+    let mut msg = json!({"topic":topic,"partition":partition,"offset":offset,"timestamp":record.timestamp.as_millisecond(),"headers":{}});
     for (name, data) in record.headers {
         msg["headers"][name] = match String::from_utf8(data) {
             Ok(s) => s.into(),
@@ -250,13 +246,13 @@ async fn produce(
         .partition_client(topic, *p, UnknownTopicHandling::Error)
         .await
         .map_err(|_| TRANSPORT)?;
-    let at = record.timestamp.timestamp_millis();
-    let offsets = output
+    let at = record.timestamp.as_millisecond();
+    let receipt = output
         .produce(vec![record], codec)
         .await
         .map_err(|_| TRANSPORT)?;
     Ok(
-        json!({"topic":topic,"partition":p,"offset":offsets.first().ok_or(TRANSPORT)?,"timestamp":at}),
+        json!({"topic":topic,"partition":p,"offset":receipt.offsets.first().ok_or(TRANSPORT)?,"timestamp":at}),
     )
 }
 
@@ -333,7 +329,7 @@ async fn consume(
             }
             let records =
                 match timeout_at(until, reader.fetch_records(*offset, 1..524288, 100)).await {
-                    Ok(Ok((records, _))) => records,
+                    Ok(Ok(batch)) => batch.records,
                     Ok(Err(_)) => return Err(TRANSPORT),
                     Err(_) => break 'read reason,
                 };
@@ -471,18 +467,6 @@ mod tests {
             json!("123"),
         ] {
             assert!(record(&json!({"timestamp": bad})).is_err());
-        }
-    }
-
-    #[test]
-    fn rejects_broker_timestamps_outside_the_runner_range() {
-        for ms in [
-            Timestamp::MIN.as_millisecond() - 1,
-            Timestamp::MAX.as_millisecond() + 1,
-        ] {
-            let mut item = record(&json!({})).unwrap();
-            item.timestamp = chrono::DateTime::from_timestamp_millis(ms).unwrap();
-            assert_eq!(message("events", 0, 1, item), Err(TRANSPORT));
         }
     }
 

@@ -1,6 +1,9 @@
 [workspace]
 resolver = "3"
 members = [
+    "compat/fontdb",
+    "compat/paste",
+    "compat/ttf-parser",
     "crates/domain",
     "crates/advanced-auth",
     "crates/application",
@@ -31,3 +34,11 @@ insomnia-plugin-api = { path = "crates/plugin-api" }
 insomnia-plugin-host = { path = "crates/plugin-host" }
 insomnia-protocol-http = { path = "crates/protocol-http" }
 insomnia-ui = { path = "crates/ui" }
+
+[patch.crates-io]
+# Cosmic Text still needs fontdb 0.23. Use 0.24 to avoid its legacy parser.
+fontdb = { path = "compat/fontdb" }
+# GPUI Component and rav1e use paste! and item! from pastey.
+paste = { path = "compat/paste" }
+# The SVG and WGPU renderers need glyph lookup and color table checks.
+ttf-parser = { path = "compat/ttf-parser" }

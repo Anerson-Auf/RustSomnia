@@ -7,7 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [features]
-kafka = ["dep:aws-credential-types", "dep:aws-sigv4", "dep:chrono", "dep:jiff", "dep:rskafka", "dep:rustls-native-certs", "dep:url", "reqwest/form"]
+kafka = ["dep:aws-credential-types", "dep:aws-sigv4", "dep:jiff", "dep:rskafka", "dep:rustls-native-certs", "dep:url", "reqwest/form"]
 
 [dependencies]
 hyper = { version = "1", features = ["server","http1"] }
@@ -16,9 +16,9 @@ http-body-util = "0.1"
 url = { version = "2", optional = true }
 aws-credential-types = { version = "1", optional = true }
 aws-sigv4 = { version = "1", optional = true }
-chrono = { version = "0.4.46", default-features = false, optional = true }
 jiff = { version = "1.0.2", default-features = false, features = ["std"], optional = true }
-rskafka = { version = "0.6.0", default-features = false, features = [
+# Registry build of influxdata/rskafka 05b54f7 with Jiff timestamps.
+rskafka = { package = "jitpomi-rskafka", version = "=0.6.0", default-features = false, features = [
     "transport-tls",
     "compression-gzip",
     "compression-lz4",

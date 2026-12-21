@@ -1,0 +1,11 @@
+[package]
+name = "paste"
+# Base release for this private API patch. See docs/dependency-audit.md.
+version = "1.0.15"
+edition = "2024"
+publish = false
+license = "MIT"
+description = "Use pastey for GPUI and rav1e token concatenation"
+
+[dependencies]
+pastey = "0.2.3"

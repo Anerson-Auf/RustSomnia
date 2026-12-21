@@ -1,0 +1,18 @@
+[package]
+name = "fontdb"
+# Base release for this private API patch. See docs/dependency-audit.md.
+version = "0.23.0"
+edition = "2024"
+publish = false
+license = "MIT"
+description = "Forward Cosmic Text font database calls to fontdb 0.24"
+
+[features]
+default = ["std", "fs", "memmap", "fontconfig"]
+std = ["database/std"]
+fs = ["database/fs"]
+memmap = ["database/memmap"]
+fontconfig = ["database/fontconfig"]
+
+[dependencies]
+database = { package = "fontdb", version = "0.24", default-features = false }
