@@ -1,4 +1,4 @@
-//! Only the installed Windows client has a release verification key.
+//! Installed Windows clients check the installer key against the publisher key built into the app.
 //! Version, platform and file digest are all covered by the publisher signature.
 #[cfg(windows)]
 pub(crate) mod windows;
@@ -17,6 +17,7 @@ const LATEST: &str = "https://api.github.com/repos/Anerson-Auf/Rustsomnia/releas
 const DOWNLOAD: &str = "https://github.com/Anerson-Auf/Rustsomnia/releases/download";
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const INVALID: &str = "Invalid release metadata";
+const RELEASE_KEY: &[u8] = include_bytes!("../../../packaging/windows/update-key.der");
 const LIMIT: usize = 256 * 1024 * 1024;
 
 fn directory() -> Result<PathBuf, String> {
@@ -154,6 +155,11 @@ pub async fn check(manual: bool) -> Result<Option<String>, String> {
     Ok(Some(v.to_string()))
 }
 fn verify(v: &Version, key: &[u8], data: &[u8], sig: &[u8]) -> Result<(), String> {
+    if key != RELEASE_KEY {
+        return Err(
+            "The installed update key does not match the publisher. Update stopped.".into(),
+        );
+    }
     let hash = digest::digest(&digest::SHA256, data);
     let hex: String = hash
         .as_ref()
@@ -170,7 +176,13 @@ pub async fn prepare(
     progress: watch::Sender<UpdateProgress>,
 ) -> Result<ApplyUpdate, String> {
     let dir = directory()?;
-    let key = tokio::fs::read(dir.join("update-key.der"))
+    use tokio::io::AsyncReadExt;
+    let mut key = Vec::new();
+    tokio::fs::File::open(dir.join("update-key.der"))
+        .await
+        .map_err(|e| e.to_string())?
+        .take(RELEASE_KEY.len() as u64 + 1)
+        .read_to_end(&mut key)
         .await
         .map_err(|e| e.to_string())?;
     let v = newer(&format!("v{version}"))?.ok_or(INVALID)?;
@@ -195,6 +207,13 @@ pub async fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rejects_replaced_installer_key_before_signature_check() {
+        let version = Version::new(1, 2, 3);
+        let result = verify(&version, b"wrong key", b"exe", &[]);
+        assert!(result.unwrap_err().contains("installed update key"));
+        assert!(verify(&version, RELEASE_KEY, b"exe", &[]).is_err());
+    }
     #[test]
     fn only_stable_newer_tags() {
         assert_eq!(newer(&format!("v{CURRENT}")).unwrap(), None);
