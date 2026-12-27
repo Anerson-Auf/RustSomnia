@@ -1,0 +1,100 @@
+name: Verify Windows installation
+on:
+  push:
+    branches: [verify/windows-0.3.2]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - name: Fetch and verify published release files
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $repo = $env:GITHUB_REPOSITORY
+          $tag = gh api "repos/$repo/commits/v0.3.2" --jq .sha
+          if ($tag -cne 'eeb0cb85b0a1193c84b2c6d79e7f7cd8708ff6e5') { throw 'Unexpected release commit' }
+          foreach ($version in '0.3.1','0.3.2') {
+              $release = gh api "repos/$repo/releases/tags/v$version" | ConvertFrom-Json
+              if ($release.prerelease -or $release.draft) { throw 'Expected a stable version' }
+              $base = "Rustsomnia-$version-windows-x64"
+              $files = @("$base-setup.exe")
+              if ($version -eq '0.3.2') { $files += "$base-update.bin", "$base-update.bin.sig" }
+              foreach ($file in $files) {
+                  $record = @($release.assets | Where-Object name -CEQ $file)
+                  if ($record.Count -ne 1) { throw "Missing $file" }
+                  gh release download "v$version" -R $repo -p $file
+                  $digest = 'sha256:' + (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
+                  if ($digest -cne $record[0].digest) { throw "Checksum mismatch for $file" }
+                  Write-Host "$file $digest"
+              }
+          }
+      - name: Check setup, signed upgrade, window startup and uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'test-install'
+          $app = Join-Path $root 'Rustsomnia.exe'
+          function Invoke-Setup([string]$Path, [string[]]$Options) {
+              $p = Start-Process -FilePath $Path -ArgumentList $Options -WindowStyle Hidden -PassThru
+              if (!$p.WaitForExit(90000)) { throw "Timed out waiting for $Path" }
+              if ($p.ExitCode -ne 0) { throw "$Path exited with $($p.ExitCode)" }
+          }
+          function Test-Window {
+              $limit = [DateTime]::UtcNow.AddSeconds(35)
+              do {
+                  $client = Get-Process -Name 'Rustsomnia' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $app -and $_.MainWindowHandle -ne 0 }
+                  if ($client -and $client.Responding) {
+                      Write-Host "Responsive window at $app"
+                      return
+                  }
+                  Start-Sleep -Milliseconds 500
+              } while ([DateTime]::UtcNow -lt $limit)
+              throw 'No responsive application window'
+          }
+          function Close-TestClient {
+              foreach ($p in Get-Process -Name 'Rustsomnia' -ErrorAction SilentlyContinue) {
+                  if ($p.Path -ne $app) { continue }
+                  $null = $p.CloseMainWindow()
+                  if (!$p.WaitForExit(5000)) { $p.Kill(); $p.WaitForExit() }
+              }
+          }
+          $opts = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',('/DIR="' + $root + '"'))
+          $base = 'Rustsomnia-0.3.2-windows-x64'
+          $uninstall = Join-Path $root 'unins000.exe'
+          $expected = (Get-FileHash "$base-update.bin").Hash
+          try {
+              Invoke-Setup ".\Rustsomnia-0.3.1-windows-x64-setup.exe" $opts
+              if (!(Test-Path $app) -or !(Test-Path "$root\update-key.der")) { throw 'Incomplete installation' }
+              if ([Diagnostics.FileVersionInfo]::GetVersionInfo($app).ProductVersion -ne '0.3.1') { throw 'Wrong initial version' }
+              Write-Host 'Previous release installed'
+              $id = [guid]::NewGuid().ToString()
+              $stage = New-Item -ItemType Directory -Path "$root\.rustsomnia-$id"
+              Copy-Item $app "$stage\updater.exe"
+              Copy-Item "$base-update.bin" "$stage\update.bin"
+              Copy-Item "$base-update.bin.sig" "$stage\update.sig"
+              $old = Start-Process -FilePath "$env:SystemRoot\System32\timeout.exe" -ArgumentList '/t 1' -WindowStyle Hidden -PassThru
+              Invoke-Setup "$stage\updater.exe" @('--apply-update',$id,$old.Id,'0.3.2')
+              if ((Get-FileHash $app).Hash -cne $expected) { throw 'Upgrade failed or rolled back' }
+              Test-Window
+              Write-Host 'Signed update and restart passed'
+              Close-TestClient
+              Invoke-Setup ".\$base-setup.exe" $opts
+              if ((Get-FileHash $app).Hash -cne $expected) { throw 'Installer and signed update disagree' }
+              Write-Host 'Current setup matches the signed update'
+              Start-Process -FilePath $app -WorkingDirectory $root
+              Test-Window
+          } finally {
+              Close-TestClient
+              if (Test-Path $uninstall) {
+                  Invoke-Setup $uninstall @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')
+                  Start-Sleep -Seconds 2
+                  if ((Test-Path $app) -or (Test-Path $uninstall)) { throw 'Incomplete removal' }
+                  Write-Host 'Removal passed'
+              }
+          }
